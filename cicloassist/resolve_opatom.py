@@ -152,7 +152,10 @@ def clipes_de(pasta):
     out = list(pasta.GetClipList() or [])
     for sub in pasta.GetSubFolderList() or []: out += clipes_de(sub)
     return out
-norm = lambda c: os.path.normcase(os.path.normpath(c))
+# ⛔ NFC: no exFAT do Mac a pasta lista o nome em NFD e o Resolve devolve o File Path em NFC — sem isto o clipe com
+# acento era importado e dado como "não importou" (medido 2026-11-27, Resolve 21.1, B30_CENA_AÇÃO)
+import unicodedata
+norm = lambda c: os.path.normcase(os.path.normpath(unicodedata.normalize("NFC", c)))
 ja = {norm(c.GetClipProperty("File Path") or ""): c for c in clipes_de(mp.GetRootFolder())}
 faltam = [v for v in videos if norm(v) not in ja]
 if faltam:

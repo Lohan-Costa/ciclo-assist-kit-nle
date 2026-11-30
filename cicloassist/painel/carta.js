@@ -1,24 +1,39 @@
-/* A janela da Carta Aberta (C2). Página REMOTA, sem IPC: fala com o serviço (/carta/*) e recebe o arrasto do NLE pelo
-   Rust (`arrasto_mac`/`arrasto_win` chamam `window.cartaArrasto`). Comportamento: o protótipo aprovado
-   (docs/plano/prototipos/janela-carta-aberta.html) e o plano, "C2 — proposta".
+/* A janela da Carta Aberta (C2) com o NAVEGADOR da etapa 5.2 (opção C do autor, 2026-11-28). Página REMOTA, sem IPC: fala
+   com o serviço (/carta/*, /carta/nav/*) e recebe o arrasto do NLE pelo Rust (`arrasto_mac`/`arrasto_win` chamam
+   `window.cartaArrasto`). Plano: docs/plano/2026-11-28-carta-navegador/construcao.md; esboço: o index.html de lá.
 
-   ⛔ Puxar uma LINHA para uma pasta (mover, a parte 2) é movimento do mouse DENTRO da página, nunca o arrasto HTML:
-      no Mac a webview registra `public.data` para o Premiere, e um arrasto HTML passaria pelo mesmo alvo do sistema. */
+   A moldura: Locais (volumes e favoritos) → colunas de pastas que andam para a direita → a barra de caminho → a bin em
+   TABELA (colunas escolhidas e salvas NA PASTA DA BIN). Entrar numa pasta de uma Carta abre a Carta (é o "Abrir projeto"
+   pelo caminho) e mostra a bin; com "Mostrar clipes referenciados", timeline/subclipe/multicam/nest viram GRUPOS com recuo,
+   os filhos pedidos ao serviço só ao abrir (em páginas). A timeline abre aberta; o resto, fechado (decisão 5).
+
+   ⛔ Puxar uma LINHA para uma pasta (mover) é movimento do mouse DENTRO da página, nunca o arrasto HTML: no Mac a webview
+      registra `public.data` para o Premiere, e um arrasto HTML passaria pelo mesmo alvo do sistema. */
 "use strict";
 
 var TAXAS = [["24000/1001", "23,976"], ["24", "24"], ["25", "25"], ["30000/1001", "29,97"], ["30", "30"]];
 var ST = { warn: "a decidir: um arquivo que chegou pode ser esta mídia", ok: "encontrada nesta máquina", err: "sem mídia nesta máquina", item: "item: aponta mídias do projeto" };
 var RANK = { err: 0, warn: 1, ok: 2, item: 3 };
 var ATUALIZAR_MS = 10000;
+var PAGINA = 200;
 
-var projeto = null;          // {raiz, nome, taxa}
+var projeto = null;          // {raiz, nome, taxa} — a Carta onde está a pasta aberta nas colunas (ou null)
 var recentes = [];
-var pastas = [];             // [{caminho, nome, nivel, n}] em ordem de árvore
-var fechadas = {};           // caminho → true: o ramo recolhido
-var abertas = [];            // a pasta virtual: as pastas selecionadas, na ordem da árvore
-var ancora = null;
-var vista = [];              // as linhas das pastas abertas
-var selecionadas = {};       // id → true
+var pastas = [];             // [{caminho, nome, nivel, n}] as bins da Carta aberta (nomes e os diálogos de mover)
+var caminhoAtual = "";       // a pasta aberta nas colunas (absoluta)
+var binAtual = null;         // {caminho (absoluto), rel} quando o aberto é uma BIN (o arquivo `.cartabin`) de uma Carta
+var pastaAqui = null;        // a pasta da Carta onde se está (a da bin aberta, ou a própria pasta aberta): "+ Nova pasta/bin"
+var cadeadoAtual = null;     // o cadeado da bin aberta: {estado: meu|de_outro|parado|livre, quem, maquina, desde}
+var marcaDaBin = "";         // data:tamanho do arquivo da bin: mudou = outra pessoa gravou, a lista relê
+function eBin(c) { return /\.cartabin$/i.test(c || ""); }
+var degraus = [];            // [{nome, caminho}] do volume até a pasta aberta
+var colunasNav = [];         // uma coluna por degrau: {caminho, nome, carta, pastas}
+var colunaGuardada = {};     // caminho → a coluna lida (os degraus de cima não mudam a cada clique)
+var locaisDados = { volumes: [], favoritos: [] };
+var topo = [], totalTopo = 0;          // a página (ou as páginas) da bin já lidas
+var grupos = {};             // chave do grupo → {linhas, total, lendo}
+var abertos = {};            // chave → true/false (o editor abriu ou fechou); sem chave = o padrão (timeline aberta)
+var selecionadas = {};       // chave da linha na tela → id (a mesma mídia aparece debaixo de cada um que a usa)
 var ordem = null;            // {col, dir}
 var lidoEm = 0;
 var ultimaLista = "", ultimaArvore = "", ultimosCasos = "";   // o que foi desenhado por último (o piscar)
@@ -33,8 +48,388 @@ function comProjeto(corpo) { corpo = corpo || {}; corpo.raiz = projeto && projet
 function taxaLegivel(t) { for (var i = 0; i < TAXAS.length; i++) { if (TAXAS[i][0] === t) { return TAXAS[i][1] + " qps"; } } return t ? t + " qps" : ""; }
 function nomeDaPasta(c) { for (var i = 0; i < pastas.length; i++) { if (pastas[i].caminho === c) { return pastas[i].nome; } } return c || (projeto ? projeto.nome : ""); }
 function caminhoLegivel(c) { return c ? c.split("/").join(" / ") : (projeto ? projeto.nome : ""); }
+function separador(c) { return c.indexOf("\\") >= 0 && c.indexOf("/") < 0 ? "\\" : "/"; }
+/* a bin (relativa à Carta aberta) de uma pasta absoluta, ou null se ela não for da Carta aberta */
+function relDe(abs) {
+  if (!projeto || !abs) { return null; }
+  var r = projeto.raiz;
+  if (abs === r) { return ""; }
+  var sep = separador(r), base = r.slice(-1) === sep ? r : r + sep;
+  if (abs.indexOf(base) !== 0) { return null; }
+  var rel = abs.slice(base.length).split("\\").join("/");
+  return rel.split("/")[0] === ".carta" ? null : rel;
+}
+function absDe(rel) {
+  if (!projeto) { return ""; }
+  if (!rel) { return projeto.raiz; }
+  var sep = separador(projeto.raiz);
+  return projeto.raiz.replace(/[\\/]$/, "") + sep + rel.split("/").join(sep);
+}
 
-/* ── o projeto ─────────────────────────────────────────────────────────── */
+/* ── os Locais ─────────────────────────────────────────────────────────── */
+
+var IC_VOLUME = '<svg width="14" height="12" viewBox="0 0 14 12" aria-hidden="true"><rect x="1" y="3" width="12" height="7" rx="1.5" fill="none" stroke="currentColor"/><circle cx="10.5" cy="6.5" r=".9" fill="currentColor"/></svg>';
+var IC_PASTA = '<svg width="14" height="12" viewBox="0 0 14 12" aria-hidden="true"><path d="M1 3h4l1 1h7v7H1z" fill="none" stroke="currentColor"/></svg>';
+/* ⭐ (autor, 2026-11-28) a CARTA é o arquivo `.cartabin` (o envelope); o PROJETO é a pasta com `.carta/` (a claquete,
+   verde-água — "como as scenes do Baselight": não é uma pasta qualquer). O FAVORITO tem o ícone CHEIO. */
+var IC_PROJ = '<svg class="ic-proj" width="14" height="12" viewBox="0 0 14 12" aria-hidden="true"><rect x="1.5" y="5" width="11" height="6" rx=".8" fill="none" stroke="currentColor"/><path d="M1.5 5 2.2 1.8l10.3 0.9L12.5 5" fill="none" stroke="currentColor"/><path d="M4.6 2 3.9 5M8 2.3 7.3 5M11.2 2.6 10.6 5" stroke="currentColor"/></svg>';
+var IC_PROJ_FAV = '<svg class="ic-proj fav" width="14" height="12" viewBox="0 0 14 12" aria-hidden="true"><rect x="1.5" y="5" width="11" height="6" rx=".8" fill="currentColor" stroke="currentColor"/><path d="M1.5 5 2.2 1.8l10.3 0.9L12.5 5z" fill="currentColor" stroke="currentColor"/><path class="miolo" d="M4.6 2 3.9 5M8 2.3 7.3 5M11.2 2.6 10.6 5"/></svg>';
+var IC_PASTA_FAV = '<svg class="fav" width="14" height="12" viewBox="0 0 14 12" aria-hidden="true"><path d="M1 3h4l1 1h7v7H1z" fill="currentColor" stroke="currentColor"/></svg>';
+/* ⭐ ABERTA × fechada (autor, 2026-11-28): a pasta e a Carta que estão NO CAMINHO (a aberta e as de cima dela) */
+var IC_PASTA_ABERTA = '<svg width="14" height="12" viewBox="0 0 14 12" aria-hidden="true"><path d="M1 10.5V2.5h4l1 1h5.5v1.5" fill="none" stroke="currentColor"/><path d="M1 10.5 3 5h10.3l-2 5.5z" fill="none" stroke="currentColor" stroke-linejoin="round"/></svg>';
+var IC_PASTA_ABERTA_FAV = '<svg class="fav" width="14" height="12" viewBox="0 0 14 12" aria-hidden="true"><path d="M1 10.5V2.5h4l1 1h5.5v1.5" fill="currentColor" stroke="currentColor"/><path d="M1 10.5 3 5h10.3l-2 5.5z" fill="currentColor" stroke="currentColor" stroke-linejoin="round"/><path class="miolo" d="M1 10.5 3 5h10.3" fill="none"/></svg>';
+var IC_BIN_ABERTA = '<svg width="14" height="12" viewBox="0 0 14 12" aria-hidden="true"><path d="M1.5 5.5 7 1.6l5.5 3.9V11h-11z" fill="none" stroke="currentColor" stroke-linejoin="round"/><path d="M1.8 5.8 7 9.2l5.2-3.4" fill="none" stroke="currentColor"/></svg>';
+var IC_BIN_ABERTA_FAV = '<svg class="fav" width="14" height="12" viewBox="0 0 14 12" aria-hidden="true"><path d="M1.5 5.5 7 1.6l5.5 3.9V11h-11z" fill="currentColor" stroke="currentColor" stroke-linejoin="round"/><path class="miolo" d="M1.8 5.8 7 9.2l5.2-3.4" fill="none" stroke-width="1.1"/></svg>';
+var IC_BIN = '<svg width="14" height="12" viewBox="0 0 14 12" aria-hidden="true"><rect x="1.5" y="2" width="11" height="8.5" rx="1" fill="none" stroke="currentColor"/><path d="M1.8 2.6 7 7l5.2-4.4" fill="none" stroke="currentColor"/></svg>';
+var IC_BIN_FAV = '<svg class="fav" width="14" height="12" viewBox="0 0 14 12" aria-hidden="true"><rect x="1.5" y="2" width="11" height="8.5" rx="1" fill="currentColor" stroke="currentColor"/><path class="miolo" d="M1.8 2.6 7 7l5.2-4.4" fill="none" stroke-width="1.1"/></svg>';
+
+function lerLocais() {
+  return postar("/carta/nav/locais", {}).then(function (d) {
+    if (d.ok) { locaisDados = { volumes: d.volumes || [], favoritos: d.favoritos || [] }; desenharLocais(); }
+  }, function () {});
+}
+
+function desenharLocais() {
+  var vol = degraus.length ? degraus[0].caminho : "";
+  $("volumes").innerHTML = locaisDados.volumes.map(function (v) {
+    return '<button type="button" class="local' + (v.caminho === vol ? " ativo" : "") + '" data-ir="' + esc(v.caminho) + '" title="' + esc(v.caminho) + '">' +
+      IC_VOLUME + '<span class="nome">' + esc(v.nome) + "</span></button>";
+  }).join("") || '<div class="vazio-local">nenhum volume</div>';
+  $("favoritos").innerHTML = locaisDados.favoritos.map(function (f) {
+    return '<button type="button" class="local' + (f.existe ? "" : " desligado") + (f.caminho === caminhoAtual ? " ativo" : "") + '" data-ir="' + esc(f.caminho) +
+      '" data-favorito="' + esc(f.caminho) + '" title="' + esc(f.existe ? f.caminho : f.caminho + " — não está acessível nesta máquina") + '"' + (f.existe ? "" : " disabled") + ">" +
+      IC_PASTA_FAV + '<span class="nome">' + esc(f.nome) + "</span>" + (f.existe ? "" : "<small>desligado</small>") + "</button>";
+  }).join("") || '<div class="vazio-local">clique com o botão direito numa pasta para guardá-la aqui</div>';
+}
+
+$("volumes").addEventListener("click", function (e) { var b = e.target.closest("[data-ir]"); if (b) { raizNav = null; guardarRaizNav(); navegar(b.dataset.ir); } });
+$("favoritos").addEventListener("click", function (e) { var b = e.target.closest("[data-ir]"); if (b && !b.disabled) { raizNav = null; guardarRaizNav(); navegar(b.dataset.ir); } });
+
+function mudarFavorito(caminho, guardar) {
+  postar("/carta/nav/favorito", { caminho: caminho, guardar: guardar }).then(function (d) {
+    if (!d.ok) { faixa("erro", "Favoritos", esc(d.motivo)); return; }
+    locaisDados.favoritos = d.favoritos || []; desenharLocais(); desenharColunas();   // o ícone cheio
+  });
+}
+function eFavorito(c) { return locaisDados.favoritos.some(function (f) { return f.caminho === c; }); }
+
+/* ── os TAMANHOS dos painéis (autor, 2026-11-28: tudo redimensionável, com mínimo e máximo; lembrado nesta máquina) ── */
+
+var TAMANHOS = {
+  locais:  { css: "--w-locais",  min: 130, max: 380, eixo: "x" },
+  colunas: { css: "--h-colunas", min: 70,  max: function () { return Math.round(window.innerHeight * 0.6); }, eixo: "y" },
+  detalhe: { css: "--h-detalhe", min: 90,  max: function () { return Math.round(window.innerHeight * 0.7); }, eixo: "y", inverso: true },
+  coluna:  { min: 120, max: 640 }
+};
+var tamanhos = {};            // {locais, colunas, detalhe: px; col: {k: px}}
+try { tamanhos = JSON.parse(localStorage.getItem("carta.tamanhos") || "{}") || {}; } catch (e) { tamanhos = {}; }
+tamanhos.col = tamanhos.col || {};
+function limite(v, t) { var max = typeof t.max === "function" ? t.max() : t.max; return Math.max(t.min, Math.min(max, Math.round(v))); }
+function aplicarTamanhos() {
+  ["locais", "colunas", "detalhe"].forEach(function (n) {
+    if (tamanhos[n]) { $("janela").style.setProperty(TAMANHOS[n].css, limite(tamanhos[n], TAMANHOS[n]) + "px"); }
+  });
+}
+function guardarTamanhos() { try { localStorage.setItem("carta.tamanhos", JSON.stringify(tamanhos)); } catch (e) { /* só não lembra */ } }
+function larguraDaColuna(k) { return limite(tamanhos.col[k] || 210, TAMANHOS.coluna); }
+aplicarTamanhos();
+
+/* arrastar um divisor (ou a alça de uma coluna): o tamanho acompanha o mouse, dentro do mínimo e do máximo */
+document.addEventListener("mousedown", function (e) {
+  if (e.button !== 0) { return; }
+  var alvo = e.target.closest("#divLocais, #divColunas, #divDetalhe, .alca-col");
+  if (!alvo) { return; }
+  e.preventDefault(); e.stopPropagation();
+  var nome = alvo.id === "divLocais" ? "locais" : alvo.id === "divColunas" ? "colunas" : alvo.id === "divDetalhe" ? "detalhe" : "coluna";
+  var t = TAMANHOS[nome], k = alvo.dataset.k;
+  var caixa = nome === "locais" ? document.querySelector(".locais") : nome === "colunas" ? $("colunas")
+            : nome === "detalhe" ? $("detalhe") : alvo.parentElement;
+  if (nome === "detalhe" && $("detalhe").hidden) { return; }
+  var inicio = nome === "coluna" || nome === "locais" ? caixa.offsetWidth : caixa.offsetHeight;
+  var x0 = e.clientX, y0 = e.clientY;
+  document.body.classList.add("redimensionando"); if (t.eixo === "y") { document.body.classList.add("vertical"); }
+  alvo.classList.add("ativa");
+  function mexer(ev) {
+    var d = (t.eixo === "y" ? ev.clientY - y0 : ev.clientX - x0) * (t.inverso ? -1 : 1);
+    var v = limite(inicio + d, t);
+    if (nome === "coluna") { tamanhos.col[k] = v; caixa.style.width = v + "px"; }
+    else { tamanhos[nome] = v; $("janela").style.setProperty(t.css, v + "px"); if (nome === "locais") { desenharCaminho(); } }
+  }
+  function soltar() {
+    document.removeEventListener("mousemove", mexer); document.removeEventListener("mouseup", soltar);
+    document.body.classList.remove("redimensionando", "vertical"); alvo.classList.remove("ativa");
+    guardarTamanhos();
+  }
+  document.addEventListener("mousemove", mexer); document.addEventListener("mouseup", soltar);
+}, true);
+// duplo clique numa alça: a coluna volta ao tamanho de partida
+document.addEventListener("dblclick", function (e) {
+  var a = e.target.closest(".alca-col"); if (!a) { return; }
+  delete tamanhos.col[a.dataset.k]; a.parentElement.style.width = larguraDaColuna(a.dataset.k) + "px"; guardarTamanhos();
+}, true);
+window.addEventListener("resize", aplicarTamanhos);
+
+/* ── ENTRAR numa pasta (autor, 2026-11-28): o duplo clique numa Carta ou pasta faz as colunas começarem nela ── */
+var raizNav = null;
+try { raizNav = localStorage.getItem("carta.raizNav") || null; } catch (e) { raizNav = null; }
+function guardarRaizNav() { try { if (raizNav) { localStorage.setItem("carta.raizNav", raizNav); } else { localStorage.removeItem("carta.raizNav"); } } catch (e) { /* só não lembra */ } }
+function dentroDe(c, raiz) { return !!raiz && (c === raiz || c.indexOf(raiz.replace(/[\\/]$/, "") + separador(raiz)) === 0); }
+
+/* ── o CAMINHO na barra (autor, 2026-11-28): apertado, mostra a primeira e a última, e as do meio viram "…" conforme o
+   espaço pede (das mais perto do começo para o fim). O "…" leva à mais funda das escondidas; o título lista todas. ── */
+function desenharCaminho() {
+  var barra = $("barraCaminho"), todos = acimaDaRaiz.concat(degraus);
+  function botao(g, k) {
+    var acima = k < acimaDaRaiz.length;
+    return '<button type="button" data-ir="' + esc(g.caminho) + '"' + (acima ? ' class="acima" data-subir="1"' : "") +
+      ' title="' + esc(acima ? "Subir até " + g.caminho : g.caminho) + '">' + esc(g.nome) + "</button>";
+  }
+  function montar(escondidas) {
+    var partes = [], k = 0;
+    while (k < todos.length) {
+      if (escondidas > 0 && k === 1) {
+        var fim = Math.min(todos.length - 2, k + escondidas - 1), meio = todos.slice(k, fim + 1);
+        var alvo = meio[meio.length - 1], acima = fim < acimaDaRaiz.length;
+        partes.push('<button type="button" class="reticencias' + (acima ? " acima" : "") + '" data-ir="' + esc(alvo.caminho) + '"' +
+          (acima ? ' data-subir="1"' : "") + ' title="' + esc(meio.map(function (g) { return g.nome; }).join(" › ")) + '">…</button>');
+        k = fim + 1;
+        continue;
+      }
+      partes.push(botao(todos[k], k));
+      k++;
+    }
+    barra.innerHTML = partes.join("<span>›</span>");
+  }
+  montar(0);
+  for (var n = 1; barra.scrollWidth > barra.clientWidth + 1 && n <= todos.length - 2; n++) { montar(n); }
+}
+window.addEventListener("resize", function () { if (degraus.length) { desenharCaminho(); } });
+
+/* ── voltar, avançar e subir ───────────────────────────────────────────── */
+
+function paiDeAgora() {
+  var todos = acimaDaRaiz.concat(degraus);
+  return todos.length > 1 ? todos[todos.length - 2].caminho : null;
+}
+function desenharNavBotoes() {
+  $("navVoltar").disabled = posHist <= 0;
+  $("navAvancar").disabled = posHist >= historico.length - 1;
+  var pai = paiDeAgora();
+  $("navSubir").disabled = !pai;
+  $("navSubir").title = pai ? "Subir um nível (" + pai.split(/[\\/]/).pop() + ")" : "Subir um nível";
+}
+$("navVoltar").addEventListener("click", function () {
+  if (posHist <= 0) { return; }
+  posHist--; navegar(historico[posHist], { doHistorico: true });
+});
+$("navAvancar").addEventListener("click", function () {
+  if (posHist >= historico.length - 1) { return; }
+  posHist++; navegar(historico[posHist], { doHistorico: true });
+});
+$("navSubir").addEventListener("click", function () {
+  var pai = paiDeAgora(); if (!pai) { return; }
+  // estava no começo das colunas (tinha "entrado" aqui): o começo sobe junto
+  if (raizNav && degraus.length === 1) { raizNav = acimaDaRaiz.length > 1 ? pai : null; guardarRaizNav(); }
+  navegar(pai);
+});
+
+/* ── as SETAS do teclado nas colunas (autor, 2026-11-28): ← → sobem e descem um nível; ↑ ↓ andam de pasta em pasta ── */
+
+var areaAtiva = "nav";       // onde o editor clicou por último: "nav" (lateral, colunas, barra) ou "tabela"
+document.addEventListener("mousedown", function (e) {
+  areaAtiva = e.target.closest("#caixa, #detalhe, .ferramentas") ? "tabela" : e.target.closest(".locais, #colunas, .cabeca") ? "nav" : areaAtiva;
+}, true);
+
+function ondeEstaNasColunas() {
+  for (var i = colunasNav.length - 1; i >= 0; i--) {
+    var ps = colunasNav[i].pastas || [];
+    for (var j = 0; j < ps.length; j++) { if (ps[j].caminho === caminhoAtual) { return { i: i, j: j, p: ps[j] }; } }
+  }
+  return null;
+}
+
+document.addEventListener("keydown", function (e) {
+  // ⭐ (autor, 29/11) Enter na Carta escolhida nas colunas = o duplo clique: abre para escrever
+  if (e.key === "Enter" && areaAtiva === "nav" && binAtual && !e.metaKey && !e.ctrlKey && !e.altKey && $("dialogoFundo").hidden &&
+      !(e.target.closest && e.target.closest("input, textarea, select, button, [contenteditable]")) && caminhoAtual === binAtual.caminho) {
+    e.preventDefault(); abrirCadeado(); return;
+  }
+  if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].indexOf(e.key) < 0) { return; }
+  if (e.metaKey || e.ctrlKey || e.altKey || areaAtiva !== "nav") { return; }
+  if (e.target.closest && e.target.closest("input, textarea, select, [contenteditable], .menu, .dialogo, dialog")) { return; }
+  if (document.querySelector(".menu:not([hidden]), .pop-colunas:not([hidden]), .pop-arq:not([hidden])")) { return; }
+  var aqui = ondeEstaNasColunas();
+  var alvo = null;
+  if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+    if (aqui) {
+      var ps = colunasNav[aqui.i].pastas, j = aqui.j + (e.key === "ArrowDown" ? 1 : -1);
+      if (j >= 0 && j < ps.length) { alvo = ps[j].caminho; }
+    } else {                                       // nada escolhido ainda: a primeira da última coluna
+      var ult = colunasNav[colunasNav.length - 1];
+      if (ult && ult.pastas.length) { alvo = ult.pastas[0].caminho; }
+    }
+  } else if (e.key === "ArrowRight") {
+    var dentro = colunasNav[(aqui ? aqui.i : colunasNav.length - 2) + 1];
+    if (dentro && dentro.pastas && dentro.pastas.length && !(aqui && aqui.p.tipo === "bin")) { alvo = dentro.pastas[0].caminho; }
+  } else if (e.key === "ArrowLeft") {
+    if (aqui && degraus[aqui.i]) { alvo = degraus[aqui.i].caminho; }
+  }
+  e.preventDefault();
+  if (alvo && alvo !== caminhoAtual) { navegar(alvo); }
+});
+
+/* ── as colunas e a barra de caminho ───────────────────────────────────── */
+
+function lerColuna(caminho, fresca) {
+  if (!fresca && colunaGuardada[caminho]) { return Promise.resolve(colunaGuardada[caminho]); }
+  return postar("/carta/nav/coluna", { caminho: caminho }).then(function (d) {
+    if (!d.ok) { return Promise.reject(d.motivo); }
+    colunaGuardada[caminho] = ordenarPastas(d);
+    return d;
+  });
+}
+
+/* a ORDEM das pastas (o menu da navegação): o serviço manda por nome; aqui se reordena a lista da coluna (as setas do
+   teclado andam por ela). Sem data (a pasta não deixou ler), vai para o fim; empate de data, pelo nome. */
+var ordemPastas = "nome";
+try { ordemPastas = localStorage.getItem("carta.ordemPastas") || "nome"; } catch (e) { /* o padrão */ }
+function ordenarPastas(c) {
+  if (!c || !c.pastas) { return c; }
+  var porNome = function (a, b) { var x = a.nome.toLowerCase(), y = b.nome.toLowerCase(); return x < y ? -1 : x > y ? 1 : 0; };
+  var campo = ordemPastas === "mod" ? "mod" : ordemPastas === "criado" ? "criado" : null;
+  c.pastas.sort(function (a, b) {
+    if (campo) {
+      var x = a[campo], y = b[campo];
+      if (x == null || y == null) { if (x != null) { return -1; } if (y != null) { return 1; } return porNome(a, b); }
+      return y - x || porNome(a, b);
+    }
+    return ordemPastas === "nome-desc" ? -porNome(a, b) : porNome(a, b);
+  });
+  return c;
+}
+
+var historico = [], posHist = -1;   // o que o editor abriu, em ordem (voltar/avançar); só desta janela
+var acimaDaRaiz = [];
+var trazerAVista = true;     // a navegação NÃO veio de um clique na coluna (voltar, subir, favorito): a pasta escolhida aparece        // os degraus acima de onde o editor "entrou" (a barra os mostra apagados; clicar sobe)
+var navegando = 0;           // o pedido mais novo vale (o editor clica mais rápido que o disco lento responde)
+function navegar(caminho, opcoes) {
+  opcoes = opcoes || {};
+  var meu = ++navegando;
+  return postar("/carta/nav/caminho", { caminho: caminho }).then(function (d) {
+    if (meu !== navegando) { return; }
+    if (!d.ok) { faixa("erro", "Pastas", esc(d.motivo)); return; }
+    var ds = d.degraus || [];
+    if (raizNav && !dentroDe(caminho, raizNav)) { raizNav = null; guardarRaizNav(); }   // saiu de onde tinha entrado
+    var corte = 0;
+    if (raizNav) { ds.forEach(function (g, k) { if (g.caminho === raizNav) { corte = k; } }); }
+    acimaDaRaiz = ds.slice(0, corte);
+    ds = ds.slice(corte);
+    // a última coluna (a pasta aberta) é lida de novo: é a que muda; as de cima vêm do que já foi lido
+    return Promise.all(ds.map(function (g, k) { return lerColuna(g.caminho, k === ds.length - 1 || opcoes.fresca); })).then(function (cols) {
+      if (meu !== navegando) { return; }
+      degraus = ds; colunasNav = cols; caminhoAtual = caminho;
+      trazerAVista = !opcoes.daColuna;
+      if (!opcoes.doHistorico && historico[posHist] !== caminho) {      // um passo novo: o "avançar" de antes se perde
+        historico = historico.slice(0, posHist + 1); historico.push(caminho); posHist = historico.length - 1;
+        if (historico.length > 200) { historico.shift(); posHist--; }
+      }
+      desenharNavBotoes();
+      try { localStorage.setItem("carta.caminho", caminho); } catch (e) { /* sem armazenamento: só não lembra */ }
+      desenharColunas(); desenharLocais();
+      var aqui = cols[cols.length - 1];
+      if (aqui && aqui.carta) { return entrarNaCarta(aqui.carta, caminho, opcoes); }
+      sairDaCarta();
+    });
+  }, function () { if (meu === navegando) { faixa("erro", "Pastas", "Não consegui falar com o serviço do Ciclo Assist."); } });
+}
+
+/* o ícone na coluna: o tipo (pasta, Carta, bin) e, se for favorito, CHEIO (autor, 2026-11-28) */
+function icone_da_pasta(p, bin, aberta) {
+  var fav = eFavorito(p.caminho);
+  if (bin) { return aberta ? (fav ? IC_BIN_ABERTA_FAV : IC_BIN_ABERTA) : (fav ? IC_BIN_FAV : IC_BIN); }
+  if (p.tipo === "carta" || p.tipo === "sub") { return fav ? IC_PROJ_FAV : IC_PROJ; }
+  return aberta ? (fav ? IC_PASTA_ABERTA_FAV : IC_PASTA_ABERTA) : (fav ? IC_PASTA_FAV : IC_PASTA);
+}
+
+function caixaDaColuna(k, c, miolo) {
+  return '<div class="col-caixa" style="width:' + larguraDaColuna(k) + 'px"><div class="coluna" data-col="' + esc(c.caminho) +
+    '" role="listbox" aria-label="' + esc(c.nome) + '">' + miolo + '</div><span class="alca-col" data-k="' + k +
+    '" title="Arraste para mudar a largura desta coluna"></span></div>';
+}
+
+function desenharColunas() {
+  var caixa = $("colunas");
+  // ⛔ as coisas não saem do lugar ao serem escolhidas (autor, 2026-11-28): redesenhar voltava cada coluna ao topo e a
+  //   pasta escolhida era CENTRALIZADA (com rolagem suave) — a lista "pulava". Agora cada coluna guarda a sua rolagem;
+  //   só a coluna NOVA rola, e só o mínimo para a pasta do caminho aparecer.
+  var rolagens = {}, ultimaAntes = null;
+  caixa.querySelectorAll(".coluna[data-col]").forEach(function (col) { rolagens[col.dataset.col] = col.scrollTop; ultimaAntes = col.dataset.col; });
+  var esquerda = caixa.scrollLeft;
+  var html = colunasNav.map(function (c, k) {
+    var proximo = degraus[k + 1] ? degraus[k + 1].caminho : null;
+    if (!c.pastas.length) { return k === colunasNav.length - 1 ? "" : caixaDaColuna(k, c, '<div class="vazia">sem pastas</div>'); }
+    return caixaDaColuna(k, c, c.pastas.map(function (p) {
+      var rel = relDe(p.caminho);
+      var bin = p.tipo === "bin";
+      var cad = bin ? iconeDoCadeado(p.cadeado) : "";
+      var cls = p.caminho === caminhoAtual ? " atual" : p.caminho === proximo ? " no-caminho" : "";
+      // a Carta se diz pelo ENVELOPE (autor, 2026-11-28: a tag CARTA saiu); a SUB fica: diz que está dentro de outra
+      var selo = p.tipo === "sub" ? '<span class="selo" title="um projeto dentro deste">SUB</span>' : "";
+      return '<button type="button" class="pasta-c' + cls + '" data-ir="' + esc(p.caminho) + '"' + (rel !== null ? ' data-rel="' + esc(rel) + '"' : "") +
+        (bin ? ' data-bin="1"' : "") +
+        (bin && p.cadeado ? ' data-cad="' + esc(p.cadeado.estado || "") + '"' : "") +
+        ' title="' + esc(p.caminho) + '">' + icone_da_pasta(p, bin, !!cls) + cad + '<span class="n">' + esc(p.nome) + "</span>" + selo +
+        (bin && p.n ? '<span class="q">' + p.n + "</span>" : "") + (p.tem_filhos ? '<span class="seta">›</span>' : "") + "</button>";
+    }).join(""));
+  }).join("");
+  caixa.innerHTML = html;
+  var novas = [];
+  caixa.querySelectorAll(".coluna[data-col]").forEach(function (col) {
+    if (rolagens.hasOwnProperty(col.dataset.col)) { col.scrollTop = rolagens[col.dataset.col]; } else { novas.push(col); }
+  });
+  // só a coluna que acabou de aparecer (vinda de um favorito, da barra, da partida) rola até a pasta do caminho: o mínimo
+  // a coluna nova — e, quando o caminho mudou por voltar/avançar/subir/favorito, todas — rola o MÍNIMO para a pasta do
+  // caminho aparecer; o clique dentro de uma coluna nunca rola nada (`daColuna`)
+  caixa.querySelectorAll(".coluna[data-col]").forEach(function (col) {
+    if (novas.indexOf(col) < 0 && !trazerAVista) { return; }
+    var b = col.querySelector(".pasta-c.atual, .pasta-c.no-caminho");
+    if (!b) { return; }
+    var topo = b.offsetTop;                                       // a .coluna é position: relative
+    if (topo < col.scrollTop) { col.scrollTop = Math.max(0, topo - 8); }
+    else if (topo + b.offsetHeight > col.scrollTop + col.clientHeight) { col.scrollTop = topo + b.offsetHeight - col.clientHeight + 8; }
+  });
+  // na horizontal: fica onde estava; só anda se a última coluna (a nova) não couber à vista
+  var ultima = caixa.lastElementChild;
+  caixa.scrollLeft = esquerda;
+  if (ultima && ultima.offsetLeft + ultima.offsetWidth > caixa.scrollLeft + caixa.clientWidth) {
+    caixa.scrollLeft = ultima.offsetLeft + ultima.offsetWidth - caixa.clientWidth;
+  }
+  void ultimaAntes;
+  trazerAVista = false;      // uma vez só: o redesenho do relógio (10 s) nunca rola o que o editor rolou
+  desenharCaminho();
+}
+
+$("colunas").addEventListener("click", function (e) {
+  var b = e.target.closest(".pasta-c"); if (!b || b.dataset.ir === caminhoAtual) { return; }
+  navegar(b.dataset.ir, { daColuna: true });            // o clique na coluna: nada rola, nada sai do lugar
+});
+$("barraCaminho").addEventListener("click", function (e) {
+  var b = e.target.closest("[data-ir]"); if (!b) { return; }
+  if (b.dataset.subir) { raizNav = acimaDaRaiz[0] && b.dataset.ir === acimaDaRaiz[0].caminho ? null : b.dataset.ir; guardarRaizNav(); }
+  navegar(b.dataset.ir);
+});
+// o duplo clique numa Carta ou numa pasta: as colunas passam a começar NELA (a bin abre no clique simples)
+$("colunas").addEventListener("dblclick", function (e) {
+  var b = e.target.closest(".pasta-c"); if (!b) { return; }
+  if (b.dataset.bin) {                                   // ⭐ (autor, 29/11) a CARTA: o duplo clique a abre para escrever
+    if (binAtual && binAtual.caminho === b.dataset.ir) { abrirCadeado(); } else { navegar(b.dataset.ir).then(abrirCadeado); }
+    return;
+  }
+  raizNav = b.dataset.ir; guardarRaizNav();
+  navegar(b.dataset.ir);
+});
+
+/* ── a Carta da pasta aberta ───────────────────────────────────────────── */
 
 function carregarRecentes() {
   return fetch("/carta/projetos", { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (d) {
@@ -42,124 +437,455 @@ function carregarRecentes() {
   }, function () { recentes = []; });
 }
 
-function abrirProjeto(p, abrindo) {
-  projeto = p;
-  try { localStorage.setItem("carta.raiz", p.raiz); } catch (e) { /* sem armazenamento: só não lembra */ }
-  abertas = []; selecionadas = {}; ordem = null;
-  return lerArvore(abrindo).then(function () {
-    if (!abertas.length && pastas.length) {
-      var primeira = pastas.length > 1 ? pastas[1].caminho : pastas[0].caminho;
-      abertas = [primeira]; ancora = primeira;
-      desenharArvore();                                // a árvore foi desenhada antes da escolha: marcar a aberta
-    }
-    return lerConteudo().then(lerDecidir);
+/* Abrir um projeto (recente, novo ou escolhido no diálogo) = navegar até a raiz dele. */
+function abrirProjeto(p) { return navegar(p.raiz); }
+
+function entrarNaCarta(carta, caminho, opcoes) {
+  var mesma = projeto && projeto.raiz === carta.raiz;
+  var antes = mesma ? Promise.resolve(true) : postar("/carta/nav/abrir", { caminho: carta.raiz }).then(function (d) {
+    if (!d.ok) { mostrarSemProjeto(d.motivo); return false; }
+    projeto = d.projeto; pastas = []; ultimaArvore = ""; ultimosCasos = "";
+    try { localStorage.setItem("carta.raiz", projeto.raiz); } catch (e) { /* só não lembra */ }
+    return lerArvore(true).then(function () { lerDecidir(); return true; });
   });
+  return antes.then(function (ok) {
+    if (!ok) { return; }
+    var rel = relDe(caminho);
+    if (rel === null) { sairDaCarta(); return; }
+    pastaAqui = eBin(caminho) ? rel.split("/").slice(0, -1).join("/") : rel;
+    $("novaPasta").disabled = false; $("novaPasta").title = "Criar uma pasta dentro de " + nomeDaPasta(pastaAqui);
+    $("novaBin").disabled = false; $("novaBin").title = "Criar uma Carta dentro de " + nomeDaPasta(pastaAqui);
+    if (!eBin(caminho)) {                                // uma PASTA da Carta: só organiza; o conteúdo mora nas bins
+      fecharBinAberta();
+      mostrarPastaDaCarta();
+      desenharColunas();
+      return;
+    }
+    var outra = !binAtual || binAtual.caminho !== caminho;
+    if (outra) { fecharBinAberta(); }
+    binAtual = { caminho: caminho, rel: rel };
+    if (outra || !cadeadoAtual) { olharCadeado(); }     // ⭐ (autor, 29/11) o clique VÊ: nada se trava; o duplo clique abre
+    $("semProjeto").hidden = true; $("caixa").hidden = false;
+    desenharColunas();                                   // as bins da Carta agora são alvo de soltar e de puxar
+    if (outra || opcoes.fresca) {
+      selecionadas = {}; ordem = null; abertos = {}; grupos = {}; topo = []; totalTopo = 0; ultimaLista = "";
+      desenharTabela(); lerColunasDaBin();
+      return lerConteudo(true);
+    }
+  });
+}
+
+function sairDaCarta() {
+  fecharBinAberta(); pastaAqui = null;
+  $("novaBin").disabled = true;
+  binAtual = null; topo = []; totalTopo = 0; grupos = {}; selecionadas = {}; ultimaLista = "";
+  if (projeto) { projeto = null; pastas = []; casos = []; $("botaoDecidir").hidden = true; }
+
+  $("quarentena").hidden = true;
+  $("novaPasta").disabled = true; $("novaPasta").title = "Entre num projeto para criar uma pasta dentro dele";
+  $("botaoColunas").disabled = true;
+  mostrarSemProjeto("");
+}
+
+/* ── o CADEADO da bin aberta (2026-11-28): pegar ao abrir, o ciclo de 5 s, assumir a parada, soltar ao sair ── */
+
+/* o estado do cadeado da bin que está na tela, SEM pegar (o "modo leitura" da Carta livre) */
+function olharCadeado() {
+  cadeadoAtual = null; desenharCadeado();
+  return cicloDoCadeado();
+}
+
+/* ABRIR para escrever (o duplo clique, o Enter, o "Abrir para editar"): pega o cadeado se a Carta estiver livre */
+function abrirCadeado() {
+  if (!binAtual) { return Promise.resolve(); }
+  var b = binAtual.caminho;
+  return postar("/carta/nav/bin/abrir", { caminho: b }).then(function (d) {
+    if (!binAtual || binAtual.caminho !== b) { return; }
+    cadeadoAtual = d.ok ? d.cadeado : null;
+    if (!d.ok) { faixa("erro", "Carta", esc(d.motivo)); }
+    if (d.ok && d.cadeado && d.cadeado.retomada) {
+      faixa("ok", "Carta", "<b>Retomada.</b> Esta Carta tinha ficado presa pelo Ciclo Assist que fechou nesta máquina" +
+        (hora(d.cadeado.retomada.desde) ? " às " + hora(d.cadeado.retomada.desde) : "") + ". Ela está com você de novo.");
+    }
+    desenharCadeado(); refrescarColunaDaBin(); cicloDoCadeado();
+  }, function () {});
+}
+
+/* ⭐ (autor, 29/11) sair da Carta na tela NÃO a fecha: aberta, ela continua sua (as "Abertas" da lateral), como as bins
+   abertas do Media Composer. Fecha pelo × das Abertas, ou fechando o app. */
+function fecharBinAberta() {
+  cadeadoAtual = null; marcaDaBin = ""; desenharCadeado();
+}
+function fecharParaEscrita(caminho) {
+  return postar("/carta/nav/bin/fechar", { caminho: caminho }).then(function () {
+    if (binAtual && binAtual.caminho === caminho) { olharCadeado(); }
+    colunaGuardada = {}; refrescarColunaDaBin(); cicloDoCadeado();
+  }, function () {});
+}
+
+/* a coluna onde a bin aberta aparece (a de cima dela): o ponto do cadeado muda de cor */
+function refrescarColunaDaBin() {
+  var k = degraus.length - 2;
+  if (!binAtual || k < 0) { return; }
+  lerColuna(degraus[k].caminho, true).then(function (c) {
+    if (degraus[k] && degraus[k].caminho === c.caminho) { colunasNav[k] = c; desenharColunas(); }
+  }, function () {});
+}
+
+function hora(iso) { var m = /T(\d\d:\d\d)/.exec(iso || ""); return m ? m[1] : ""; }
+
+/* ⭐ os ÍCONES do cadeado (autor, 29/11: "como no Media Composer"): ABERTO verde = sua, ler e escrever; FECHADO vermelho
+   = de outra pessoa, só ler; vermelho VAZADO = de outra pessoa, mas o app dela está sem sinal há 2 min (dá para assumir).
+   O aberto tem a alça bem solta (o autor achou o primeiro desenho parecido demais com o fechado). */
+var CAD_SVG = {
+  meu: '<svg class="cadeado meu" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2.5" fill="currentColor"/><path d="M7 11V7a5 5 0 0 1 9.6-1.9" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>',
+  de_outro: '<svg class="cadeado outro" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2.5" fill="currentColor"/><path d="M7 11V7a5 5 0 0 1 10 0v4" fill="none" stroke="currentColor" stroke-width="2.6"/></svg>',
+  parado: '<svg class="cadeado parado" viewBox="0 0 24 24" aria-hidden="true"><rect x="4.2" y="12.2" width="15.6" height="8.6" rx="2" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M7 11V7a5 5 0 0 1 10 0v4" fill="none" stroke="currentColor" stroke-width="2.6"/></svg>'
+};
+function iconeDoCadeado(c) {
+  var e = c && c.estado;
+  if (!CAD_SVG[e]) { return ""; }
+  var t = e === "meu" ? "Aberta por você: ler e escrever" : "Com " + (c.quem || "outra pessoa") + (c.maquina ? " (" + c.maquina + ")" : "") +
+    (e === "parado" ? ": sem sinal há 2 min, dá para assumir" : ": só leitura");
+  return '<span class="cad-ic" title="' + esc(t) + '">' + CAD_SVG[e] + "</span>";
+}
+
+function desenharCadeado() {
+  var c = cadeadoAtual, f = $("cadeadoFaixa");
+  desenharTituloDoCadeado();
+  if (!binAtual || !c || c.estado === "meu" || c.estado === "livre") { f.hidden = true; return; }
+  var quem = esc(c.quem || "outra pessoa") + (c.maquina ? " (" + esc(c.maquina) + ")" : "");
+  var desde = hora(c.desde) ? " desde " + hora(c.desde) : "";
+  $("cadeadoTexto").innerHTML = c.estado === "parado"
+    ? "<b>Só leitura.</b> A Carta está com " + quem + desde + ", parada há " + Math.round((c.parado_ha_s || 0) / 60) +
+      " min (o app dela pode ter fechado sem soltar). Dá para assumir."
+    : "<b>Só leitura.</b> A Carta está aberta por " + quem + desde + ". Dá para ver, puxar para o NLE e relinkar; mudar a Carta, não.";
+  if (c.pedido) {
+    $("cadeadoTexto").innerHTML = "<b>Só leitura.</b> Pedido enviado" + (hora(c.pedido.quando) ? " às " + hora(c.pedido.quando) : "") +
+      ", esperando " + quem + " responder.";
+  }
+  $("assumirBin").hidden = c.estado !== "parado";
+  $("pedirBin").hidden = c.estado !== "de_outro" || !!c.pedido;
+  $("cancelarPedido").hidden = !c.pedido;
+  f.className = "cadeado-faixa " + c.estado;
+  f.querySelector(".cad").innerHTML = CAD_SVG[c.estado] || "";
+  f.hidden = false;
+}
+
+/* o cadeado (ou o "Modo leitura") ao lado do nome da Carta, no título da tabela */
+function desenharTituloDoCadeado() {
+  var t = $("cadTitulo"), m = $("modoLeitura");
+  var c = cadeadoAtual;
+  t.innerHTML = binAtual && c ? iconeDoCadeado(c) : "";
+  m.innerHTML = binAtual && c && c.estado === "livre"
+    ? '<button type="button" class="modo-leitura" id="abrirParaEditar" title="Abrir esta Carta para editar (ou duplo clique nela)">Modo leitura · duplo clique para editar</button>' : "";
+}
+document.addEventListener("click", function (e) { if (e.target.closest("#abrirParaEditar")) { abrirCadeado(); } });
+
+$("pedirBin").addEventListener("click", function () {
+  if (!binAtual) { return; }
+  postar("/carta/nav/bin/pedir", { caminho: binAtual.caminho }).then(function (d) {
+    if (!d.ok) { faixa("erro", "Carta", esc(d.motivo)); return; }
+    cadeadoAtual = d.cadeado; desenharCadeado();
+  }, function () {});
+});
+$("cancelarPedido").addEventListener("click", function () {
+  if (!binAtual) { return; }
+  postar("/carta/nav/bin/cancelar-pedido", { caminho: binAtual.caminho }).then(function (d) {
+    if (d.ok) { cadeadoAtual = d.cadeado; desenharCadeado(); }
+  }, function () {});
+});
+
+/* ⭐ as ABERTAS (autor, 29/11): a lateral lista as Cartas que estão com você; o clique leva até ela, o × fecha */
+var ultimasAbertas = "";
+function desenharAbertas(lista) {
+  var chave = JSON.stringify(lista || []);
+  if (chave === ultimasAbertas) { return; }
+  var mudou = ultimasAbertas !== "";
+  ultimasAbertas = chave;
+  if (mudou) { colunaGuardada = {}; refrescarColunaDaBin(); }   // os cadeados das colunas acompanham (pilotado, 29/11)
+  $("rotAbertas").hidden = !(lista && lista.length);
+  $("abertas").innerHTML = (lista || []).map(function (a) {
+    return '<div class="aberta-l"><button type="button" class="local" data-ir="' + esc(a.caminho) + '" title="' + esc(a.caminho) + '">' +
+      CAD_SVG.meu + '<span class="nome">' + esc(a.nome) + '</span></button><button type="button" class="fechar-aberta" data-fechar="' + esc(a.caminho) +
+      '" title="Fechar ' + esc(a.nome) + ' (solta o cadeado: outra pessoa pode abri-la)" aria-label="Fechar ' + esc(a.nome) + '">×</button></div>';
+  }).join("");
+}
+$("abertas").addEventListener("click", function (e) {
+  var x = e.target.closest("[data-fechar]");
+  if (x) { fecharParaEscrita(x.dataset.fechar); return; }
+  var b = e.target.closest("[data-ir]");
+  if (b) { raizNav = null; guardarRaizNav(); navegar(b.dataset.ir); }
+});
+
+/* ⭐ o PEDIDO que chega para uma Carta minha: o diálogo "X pede a Carta" (Manter · Liberar), uma vez por pedido */
+var pedidosVistos = {};
+function mostrarPedido(p) {
+  var k = p.caminho + "|" + p.quando;
+  if (pedidosVistos[k] || !$("dialogoFundo").hidden) { return; }
+  pedidosVistos[k] = true;
+  function responder(liberar) {
+    return postar("/carta/nav/bin/responder", { caminho: p.caminho, liberar: liberar }).then(function (d) {
+      if (!d.ok) { return Promise.reject(d.motivo); }
+      if (liberar) { faixa("", "Carta", "A Carta " + esc(p.nome) + " foi liberada para " + esc(p.quem) + ". Aqui ela ficou em leitura."); }
+      if (binAtual && binAtual.caminho === p.caminho) { cadeadoAtual = d.cadeado; desenharCadeado(); }
+      colunaGuardada = {}; refrescarColunaDaBin(); cicloDoCadeado();
+    });
+  }
+  dialogo(p.quem + " pede a Carta " + p.nome, (p.maquina ? p.maquina + ", " : "") + (hora(p.quando) ? "às " + hora(p.quando) + ". " : "") +
+    "Liberar passa a Carta para " + p.quem + "; a sua fica em leitura.", "Liberar", "", function () { return responder(true); });
+  $("dCancelar").textContent = "Manter";
+  $("dCancelar").dataset.pedido = k;
+  pedidoNoDialogo = function () { responder(false); };
+}
+var pedidoNoDialogo = null;
+$("dCancelar").addEventListener("click", function () {
+  if (pedidoNoDialogo && this.dataset.pedido) { var f = pedidoNoDialogo; pedidoNoDialogo = null; delete this.dataset.pedido; this.textContent = "Cancelar"; f(); }
+}, true);
+
+$("assumirBin").addEventListener("click", function () {
+  if (!binAtual) { return; }
+  postar("/carta/nav/bin/assumir", { caminho: binAtual.caminho }).then(function (d) {
+    if (!d.ok) { faixa("erro", "Carta", esc(d.motivo)); return; }
+    cadeadoAtual = d.cadeado; desenharCadeado();
+    if (cadeadoAtual && cadeadoAtual.estado === "meu") { faixa("ok", "Carta", "A Carta agora está com você."); colunaGuardada = {}; refrescarColunaDaBin(); cicloDoCadeado(); atualizar(); }
+  }, function () {});
+});
+
+/* ⭐ o ciclo de 5 s (autor): conferir sempre; o serviço renova a cada minuto. Roda mesmo com a janela atrás: é ele que
+   segura o cadeado de quem passa uma hora num corte. */
+function cicloDoCadeado() {
+  var b = binAtual && binAtual.caminho;
+  return postar("/carta/nav/ciclo", b ? { caminho: b } : {}).then(function (d) {
+    if (!d.ok) { return; }
+    (d.perdidas || []).forEach(function (p) {
+      faixa("erro", "Carta", "A Carta " + esc(p.nome) + " não está mais com você (assumida, ou o cadeado foi apagado). Ela ficou só para leitura; o que você mudar agora vai para uma cópia ao lado.");
+    });
+    (d.respostas || []).forEach(function (r) {
+      if (r.resposta === "liberou") { faixa("ok", "Carta", "A Carta " + esc(r.nome) + " foi liberada: ela está com você."); }
+      else if (r.resposta === "manteve") { faixa("erro", "Carta", esc(r.quem || "Quem está com ela") + " manteve a Carta " + esc(r.nome) + "."); }
+      colunaGuardada = {}; refrescarColunaDaBin();
+    });
+    desenharAbertas(d.abertas);
+    (d.pedidos || []).forEach(mostrarPedido);
+    if (!b || !binAtual || binAtual.caminho !== b) { return; }
+    var antes = cadeadoAtual && cadeadoAtual.estado;
+    cadeadoAtual = d.cadeado || cadeadoAtual;
+    // ⭐ a Carta estava ABERTA aqui e o serviço caiu e voltou: o cadeado dela virou sobra; retoma sozinha (com o aviso)
+    if (antes === "meu" && cadeadoAtual && cadeadoAtual.estado === "livre" && cadeadoAtual.sobra) { abrirCadeado(); return; }
+    if (antes !== (cadeadoAtual && cadeadoAtual.estado)) { refrescarColunaDaBin(); }
+    desenharCadeado();
+    if (d.marca && marcaDaBin && d.marca !== marcaDaBin && !(cadeadoAtual && cadeadoAtual.estado === "meu")) { lerConteudo(); }
+    if (d.marca) { marcaDaBin = d.marca; }
+  }, function () {});
+}
+setInterval(cicloDoCadeado, 5000);
+// ⭐ (29/11) fechar a JANELA da Carta não solta nada: as Abertas são do serviço, que as renova sozinho e as solta ao sair
+
+function mostrarPastaDaCarta() {
+  binAtual = null; topo = []; totalTopo = 0; grupos = {}; selecionadas = {}; ultimaLista = "";
+  $("caixa").hidden = true; $("semProjeto").hidden = false; $("vazioAcoes").hidden = true; $("vazioErro").hidden = true;
+  $("semProjetoTitulo").textContent = "Esta pasta organiza as Cartas";
+  $("semProjetoTexto").textContent = "O conteúdo mora nas Cartas (os arquivos .cartabin). Escolha uma Carta nas colunas, ou crie uma pelo ícone de nova Carta, ao lado das setas lá em cima.";
+  $("tituloPasta").innerHTML = esc(degraus.length ? degraus[degraus.length - 1].nome : "");
+  $("botaoColunas").disabled = true;
+  desenharDetalhe();
 }
 
 function mostrarSemProjeto(motivo) {
-  projeto = null;
-  $("corpo").hidden = true; $("semProjeto").hidden = false;
-  $("botaoProjeto").textContent = "Projeto ▾";
-  $("caminhoProjeto").textContent = "";
+  $("vazioAcoes").hidden = false;
+  $("semProjetoTitulo").textContent = "Esta pasta não é um projeto";
+  $("semProjetoTexto").textContent = "Ande pelas colunas até um projeto (o ícone verde-água), ou crie um. A mídia nunca é copiada nem movida: só registrada.";
+  $("caixa").hidden = true; $("semProjeto").hidden = false;
+  $("tituloPasta").innerHTML = esc(degraus.length ? degraus[degraus.length - 1].nome : "");
   $("vazioErro").hidden = !motivo; $("vazioErro").textContent = motivo || "";
+  desenharDetalhe();
 }
 
 function lerArvore(abrindo) {
+  if (!projeto) { return Promise.resolve(); }
   return postar("/carta/arvore", comProjeto({ abrindo: !!abrindo })).then(function (d) {
-    if (!d.ok) { mostrarSemProjeto(d.motivo); return Promise.reject(d.motivo); }
+    if (!d.ok) { faixa("erro", "Carta", esc(d.motivo)); return; }
     projeto = d.projeto;
-    var arvoreNova = JSON.stringify(d.pastas || []) + "|" + abertas.join("\n");
-    var mudou = arvoreNova !== ultimaArvore || abrindo;
-    ultimaArvore = arvoreNova;
     pastas = d.pastas || [];
-    var existem = {};
-    pastas.forEach(function (p) { existem[p.caminho] = true; });
-    abertas = abertas.filter(function (c) { return existem[c]; });     // outro editor pode ter mudado a pasta
-    $("semProjeto").hidden = true; $("corpo").hidden = false;
-    $("botaoProjeto").textContent = projeto.nome + " ▾";
-    $("caminhoProjeto").textContent = projeto.raiz + (projeto.taxa ? " · " + taxaLegivel(projeto.taxa) : "");
+
     if (abrindo) {
       var q = d.quarentena || [];
       $("quarentena").hidden = !q.length;
-      $("quarentena").textContent = q.length ? "Quarentena: " + q.length + " arquivo(s) que não eram da Carta foram para lá ao abrir" : "";
+      $("quarentena").textContent = q.length ? "Quarentena: " + q.length + " arquivo(s) que não eram do projeto foram para lá ao abrir" : "";
       $("quarentena").title = q.join("\n");
     }
-    if (mudou) { desenharArvore(); }
   });
 }
 
-function lerConteudo() {
-  if (!projeto) { return Promise.resolve(); }
-  if (!abertas.length) { vista = []; ultimaLista = ""; desenharLista(); return Promise.resolve(); }
-  var pedidas = abertas.slice();
-  return postar("/carta/conteudo", comProjeto({ pastas: pedidas, referenciados: $("mostrarReferenciados").checked })).then(function (d) {
-    if (pedidas.join("\n") !== abertas.join("\n")) { return; }        // o editor já clicou em outra pasta
-    if (!d.ok) { vista = []; ultimaLista = ""; desenharLista(d.motivo); return; }
-    var nova = JSON.stringify(d.linhas || []);
-    if (nova === ultimaLista) { lidoEm = Date.now(); return; }     // nada mudou: não redesenhar (as miniaturas piscavam)
-    ultimaLista = nova;
-    vista = d.linhas || [];
-    var vivas = {};
-    vista.forEach(function (l) { vivas[l.id] = true; });
-    Object.keys(selecionadas).forEach(function (id) { if (!vivas[id]) { delete selecionadas[id]; } });
+/* ── a lista da bin: páginas e grupos ──────────────────────────────────── */
+
+var lendo = 0;               // pedidos da lista no ar: o indicador ao lado do interruptor gira enquanto houver
+function comIndicador(p) {
+  lendo++; $("interruptor").classList.add("carregando");
+  var fim = function () { lendo = Math.max(0, lendo - 1); if (!lendo) { $("interruptor").classList.remove("carregando"); } };
+  p.then(fim, fim);
+  return p;
+}
+function refsLigados() { return $("mostrarReferenciados").checked; }
+
+/* `do_zero`: a primeira página; sem ele, relê TUDO o que já está à vista (o relógio) e só redesenha se mudou */
+function lerConteudo(do_zero) {
+  if (!projeto || !binAtual) { return Promise.resolve(); }
+  var bin = binAtual.caminho;
+  var quantos = do_zero ? PAGINA : Math.max(PAGINA, topo.length);
+  return comIndicador(postar("/carta/nav/lista", { caminho: bin, inicio: 0, quantos: quantos, referenciados: refsLigados() })).then(function (d) {
+    if (!binAtual || binAtual.caminho !== bin) { return; }          // o editor já foi para outra pasta
+    if (!d.ok) { topo = []; totalTopo = 0; ultimaLista = ""; desenharLista(d.motivo); return; }
+    var nova = JSON.stringify(d.linhas || []) + "|" + d.total;
     lidoEm = Date.now();
-    if (selecionarAoLer && vivas[selecionarAoLer]) { selecionadas = {}; selecionadas[selecionarAoLer] = true; }
-    var rolar = selecionarAoLer; selecionarAoLer = null;
+    if (nova === ultimaLista) { return; }                         // nada mudou: não redesenhar (as miniaturas piscavam)
+    if (ultimaLista && !do_zero) { grupos = {}; }                 // a bin mudou: os grupos se releem ao aparecer
+    ultimaLista = nova;
+    topo = d.linhas || []; totalTopo = d.total || 0;
     desenharLista();
-    if (rolar) { rolarAte(rolar); }
+    if (selecionarAoLer) {
+      var alvo = linhasNaTela.filter(function (x) { return x.id === selecionarAoLer; })[0];
+      selecionarAoLer = null;
+      if (alvo) { selecionadas = {}; selecionar(alvo); marcarSelecao(); rolarAte(alvo.chave); }
+    }
   });
 }
 
-function atualizar() {
-  if (!projeto || document.hidden) { return; }
-  lerArvore(false).then(lerConteudo).then(lerDecidir, function () {});
+function lerMaisTopo() {
+  if (!binAtual || topo.length >= totalTopo || lerMaisTopo.lendo) { return; }
+  var bin = binAtual.caminho;
+  lerMaisTopo.lendo = true;
+  comIndicador(postar("/carta/nav/lista", { caminho: bin, inicio: topo.length, quantos: PAGINA, referenciados: refsLigados() })).then(function (d) {
+    lerMaisTopo.lendo = false;
+    if (!binAtual || binAtual.caminho !== bin || !d.ok) { return; }
+    topo = topo.concat(d.linhas || []); totalTopo = d.total || totalTopo;
+    ultimaLista = JSON.stringify(topo) + "|" + totalTopo;
+    desenharLista();
+  }, function () { lerMaisTopo.lendo = false; });
 }
 
-/* ── a árvore ──────────────────────────────────────────────────────────── */
+function lerGrupo(chave, id) {
+  var g = grupos[chave] || (grupos[chave] = { linhas: [], total: null, lendo: false });
+  if (g.lendo || (g.total !== null && g.linhas.length >= g.total)) { return; }
+  g.lendo = true;
+  var bin = binAtual.caminho;
+  comIndicador(postar("/carta/nav/filhos", { caminho: bin, id: id, inicio: g.linhas.length, quantos: PAGINA })).then(function (d) {
+    g.lendo = false;
+    if (!binAtual || binAtual.caminho !== bin || grupos[chave] !== g) { return; }
+    if (!d.ok) { g.total = g.linhas.length; g.erro = d.motivo; desenharLista(); return; }
+    g.linhas = g.linhas.concat(d.linhas || []); g.total = d.total;
+    desenharLista();
+  }, function () { g.lendo = false; });
+}
 
-function temFilhos(i) { return i + 1 < pastas.length && pastas[i + 1].nivel > pastas[i].nivel; }
-function visivelNaArvore(i) {
-  var nivel = pastas[i].nivel;
-  for (var k = i - 1; k >= 0 && nivel > 0; k--) {
-    if (pastas[k].nivel < nivel) {
-      if (fechadas[pastas[k].caminho]) { return false; }
-      nivel = pastas[k].nivel;
+/* aberto por padrão: a timeline (no topo); o subclipe, a multicam e o nest ficam fechados (decisão 5 do autor) */
+function grupoAberto(chave, l, nivel) {
+  if (abertos[chave] !== undefined) { return abertos[chave]; }
+  return nivel === 0 && !!l.timeline;
+}
+
+/* As linhas na ordem da tela: `linhasNaTela` só as de verdade (com `chave`, `nivel` e `pai`); `fileira` tudo o que vai
+   à tabela, inclusive o "carregando…" e o "mais N" dos grupos e da bin. */
+var linhasNaTela = [], fileira = [];
+function montarFileira() {
+  linhasNaTela = []; fileira = [];
+  function por(v) { return ordem ? v.slice().sort(comparar) : v; }
+  function andar(l, nivel, chave, pai) {
+    var x = Object.assign({}, l, { chave: chave, nivel: nivel, pai: pai });
+    x.grupo = refsLigados() && (l.filhos || 0) > 0;
+    x.aberto = x.grupo && grupoAberto(chave, l, nivel);
+    linhasNaTela.push(x); fileira.push({ linha: x });
+    if (!x.aberto) { return; }
+    var g = grupos[chave];
+    if (!g || g.total === null) {
+      fileira.push({ carregando: true, nivel: nivel + 1, chave: chave });
+      if (!g || !g.lendo) { lerGrupo(chave, l.id); }
+      return;
     }
+    if (g.erro) { fileira.push({ erro: g.erro, nivel: nivel + 1, chave: chave }); return; }
+    por(g.linhas).forEach(function (f) { andar(f, nivel + 1, chave + "/" + f.id, chave); });
+    if (g.linhas.length < g.total) { fileira.push({ mais: g.total - g.linhas.length, nivel: nivel + 1, chave: chave, id: l.id }); }
   }
-  return true;
+  por(topo).forEach(function (l) { andar(l, 0, l.id, null); });
+  if (topo.length < totalTopo) { fileira.push({ mais: totalTopo - topo.length, nivel: 0, chave: "" }); }
 }
 
-function desenharArvore() {
-  $("arvore").innerHTML = pastas.map(function (p, i) {
-    if (!visivelNaArvore(i)) { return ""; }
-    var aberta = abertas.indexOf(p.caminho) >= 0;
-    var tri = temFilhos(i) ? (fechadas[p.caminho] ? "▸" : "▾") : "";
-    return '<button type="button" class="pasta' + (aberta ? " aberta" : "") + '" data-caminho="' + esc(p.caminho) + '" role="treeitem" aria-selected="' + aberta +
-      '" style="padding-left:' + (8 + p.nivel * 14) + 'px"><span class="tri" data-tri="1">' + tri + '</span><span class="ic"></span>' +
-      '<span class="nome">' + esc(p.nome) + "</span>" + (p.n ? '<span class="n">' + p.n + "</span>" : "") + "</button>";
-  }).join("");
-  var um = abertas.length === 1;
-  $("novaPasta").disabled = !um;
-  $("novaPasta").title = um ? "Criar uma pasta dentro de " + nomeDaPasta(abertas[0]) : abertas.length ? "Selecione uma pasta só para criar dentro dela" : "Selecione a pasta onde criar";
+/* ── as colunas da TABELA, salvas na pasta da bin (decisão 3) ──────────── */
+
+var COLS = [
+  { id: "status", t: "Status", w: 58, cls: "st" },
+  { id: "mini", t: "", w: 76, cls: "mini", rotulo: "Miniatura" },
+  { id: "tipo", t: "Tipo", w: 48, cls: "ti" },
+  { id: "nome", t: "Nome", w: 300, cls: "nome", fixa: true },
+  { id: "tc", t: "TC início", w: 120, cls: "tc" },
+  { id: "duracao_s", t: "Duração", w: 100, cls: "tc" },
+  { id: "fps", t: "FPS", w: 64, cls: "tc" },
+  { id: "codec", t: "Codec", w: 150, cls: "codec" },
+  { id: "quem", t: "Entrou por", w: 200, cls: "codec" },
+  { id: "arquivo", t: "Arquivo", w: 240, cls: "codec" },
+  { id: "como", t: "Recorte", w: 260, cls: "codec" }
+];
+var PADRAO = ["status", "mini", "tipo", "nome", "tc", "duracao_s", "fps", "codec"];
+var colunasBin = PADRAO.slice(), largurasBin = {};
+
+function lerColunasDaBin() {
+  var bin = binAtual && binAtual.caminho;
+  colunasBin = PADRAO.slice(); largurasBin = {};
+  $("botaoColunas").disabled = !bin;
+  if (!bin) { return; }
+  postar("/carta/nav/colunas", { caminho: bin }).then(function (d) {
+    if (!binAtual || binAtual.caminho !== bin || !d.ok) { return; }
+    colunasBin = d.colunas || PADRAO.slice(); largurasBin = d.larguras || {};
+    desenharTabela(); desenharLista();
+  }, function () {});
 }
 
-$("arvore").addEventListener("click", function (e) {
-  var b = e.target.closest(".pasta"); if (!b) { return; }
-  var c = b.dataset.caminho;
-  if (e.target.closest("[data-tri]") && e.target.closest("[data-tri]").textContent) {
-    fechadas[c] = !fechadas[c]; desenharArvore(); return;
-  }
-  var ordemArvore = pastas.map(function (p) { return p.caminho; });
-  if (e.shiftKey && ancora !== null) {                 // o intervalo, na ordem da árvore, a partir da última clicada
-    var a = ordemArvore.indexOf(ancora), z = ordemArvore.indexOf(c);
-    abertas = ordemArvore.slice(Math.min(a, z), Math.max(a, z) + 1).filter(function (x, k) { return visivelNaArvore(ordemArvore.indexOf(x)); });
-  } else if (e.ctrlKey || e.metaKey) {                 // soma ou tira; pode ficar sem NENHUMA (autor): aí a lista fica vazia
-    abertas = abertas.indexOf(c) >= 0 ? abertas.filter(function (x) { return x !== c; }) : abertas.concat([c]);
-    abertas.sort(function (x, y) { return ordemArvore.indexOf(x) - ordemArvore.indexOf(y); });
-    ancora = c;
-  } else { abertas = [c]; ancora = c; }
-  selecionadas = {};
-  desenharArvore(); vista = []; ultimaLista = ""; desenharLista(); lerConteudo();
+var gravarColunasDepois = null;
+function gravarColunas() {
+  var bin = binAtual && binAtual.caminho; if (!bin) { return; }
+  clearTimeout(gravarColunasDepois);
+  gravarColunasDepois = setTimeout(function () {
+    postar("/carta/nav/colunas", { caminho: bin, colunas: colunasBin, larguras: largurasBin }).then(function (d) {
+      if (!d.ok) { faixa("erro", "Colunas", "Não gravei as colunas desta Carta: " + esc(d.motivo)); }
+    });
+  }, 400);
+}
+
+function colunasVisiveis() { return COLS.filter(function (c) { return c.fixa || colunasBin.indexOf(c.id) >= 0; }); }
+
+function desenharTabela() {
+  var cols = colunasVisiveis();
+  $("colgroup").innerHTML = cols.map(function (c) { return '<col data-col="' + c.id + '" style="width:' + (largurasBin[c.id] || c.w) + 'px">'; }).join("");
+  $("titulos").innerHTML = cols.map(function (c) { return '<th class="' + c.cls + '" data-col="' + c.id + '">' + (c.t ? esc(c.t) : "&nbsp;") + "</th>"; }).join("");
+  $("tabela").style.width = Object.keys(largurasBin).length ? "max-content" : "";
+}
+
+function desenharPopColunas() {
+  $("popColunas").innerHTML = "<p>Colunas desta Carta (todas as máquinas)</p>" + COLS.filter(function (c) { return !c.fixa; }).map(function (c) {
+    return '<label><input type="checkbox" data-col="' + c.id + '"' + (colunasBin.indexOf(c.id) >= 0 ? " checked" : "") + "> " + esc(c.t || c.rotulo) + "</label>";
+  }).join("") + '<button type="button" id="colunasPadrao">Voltar ao padrão</button>';
+}
+$("botaoColunas").addEventListener("click", function (e) {
+  e.stopPropagation();
+  var pop = $("popColunas"), abrir = pop.hidden;
+  fecharMenus();
+  if (abrir) { desenharPopColunas(); pop.hidden = false; }
+  $("botaoColunas").setAttribute("aria-expanded", abrir ? "true" : "false");
+});
+$("popColunas").addEventListener("click", function (e) {
+  e.stopPropagation();
+  if (e.target.id !== "colunasPadrao") { return; }
+  colunasBin = PADRAO.slice(); largurasBin = {};
+  desenharPopColunas(); desenharTabela(); desenharLista(); gravarColunas();
+});
+$("popColunas").addEventListener("change", function (e) {
+  var c = e.target.dataset.col; if (!c) { return; }
+  var ordemCols = COLS.map(function (x) { return x.id; });
+  colunasBin = colunasBin.filter(function (x) { return x !== c; });
+  if (e.target.checked) { colunasBin.push(c); }
+  colunasBin.sort(function (a, b) { return ordemCols.indexOf(a) - ordemCols.indexOf(b); });
+  desenharTabela(); desenharLista(); gravarColunas();
 });
 
 /* ── a lista ───────────────────────────────────────────────────────────── */
@@ -174,22 +900,20 @@ var ICONE = {
   "timeline": '<rect x="1" y="2" width="18" height="10" rx="1" fill="none" stroke="currentColor"/><path d="M3 5h7M7 9h9" stroke="currentColor" stroke-width="2"/>',
   "nest": '<rect x="1" y="1" width="18" height="12" rx="1" fill="none" stroke="currentColor"/><rect x="5" y="4" width="10" height="6" rx="1" fill="none" stroke="currentColor"/>'
 };
+var SETA = '<svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true"><path d="M2 1l4 3-4 3z" fill="currentColor"/></svg>';
 function icone(t) { return '<svg class="ti-ic" viewBox="0 0 20 14" role="img" aria-label="' + esc(t) + '"><title>' + esc(t) + "</title>" + (ICONE[t] || "") + "</svg>"; }
 function ponto(v) { return '<i class="ponto ' + v + '" title="' + esc(ST[v] || v) + '"></i>'; }
+function recuo(n) { return n ? '<span class="recuo" aria-hidden="true">' + new Array(n + 1).join("<i></i>") + "</span>" : ""; }
+function arquivoDe(l) { var c = (l.caminhos || [])[0]; return c ? c.arquivo : ""; }
 
 function chaveDe(l, col) {
   if (col === "status") { return RANK[l.status]; }
   if (col === "duracao_s") { return l.duracao_s || 0; }
   if (col === "fps") { return parseFloat(String(l.fps || "0").replace(",", ".")) || 0; }
+  if (col === "arquivo") { return arquivoDe(l).toLowerCase(); }
   return String(l[col] || "").toLowerCase();
 }
-function ordenada() {
-  var v = vista.slice();
-  if (ordem) {
-    v.sort(function (a, b) { var x = chaveDe(a, ordem.col), y = chaveDe(b, ordem.col); return (x < y ? -1 : x > y ? 1 : 0) * ordem.dir; });
-  }
-  return v;
-}
+function comparar(a, b) { var x = chaveDe(a, ordem.col), y = chaveDe(b, ordem.col); return (x < y ? -1 : x > y ? 1 : 0) * ordem.dir; }
 
 function desenharTitulos() {
   document.querySelectorAll("#titulos th").forEach(function (th) {
@@ -201,136 +925,765 @@ function desenharTitulos() {
   });
 }
 
-var linhasNaTela = [];
+function celula(c, l) {
+  var aDecidir = emCaso(l.id) && l.status === "ok";
+  if (c.id === "status") { return ponto(aDecidir ? "warn" : l.status); }
+  if (c.id === "mini") {
+    return l.tipo === "som" ? '<span class="mini-q mini-som" aria-hidden="true"></span>'
+      : semMini[l.id] ? '<span class="mini-q mini-vazia" aria-hidden="true"></span>'
+      : '<img class="mini-q" alt="" draggable="false" loading="lazy" src="/carta/miniatura?raiz=' + encodeURIComponent(projeto.raiz) + "&id=" + encodeURIComponent(l.id) + '">';
+  }
+  if (c.id === "tipo") { return icone(l.tipo); }
+  if (c.id === "nome") {
+    var seta = l.grupo ? '<button type="button" class="seta-g" data-grupo="' + esc(l.chave) + '" aria-expanded="' + l.aberto + '" aria-label="' +
+      (l.aberto ? "fechar" : "abrir") + " o grupo de " + esc(l.nome) + '">' + SETA + "</button>" : (refsLigados() ? '<span class="sem-seta"></span>' : "");
+    var mora = l.revelada ? '<span class="mora">' + (l.mora_em === null ? "oculta" : l.mora_em === binAtual.rel ? "nesta bin" : "mora em " + esc(nomeDaPasta(l.mora_em))) + "</span>" : "";
+    return '<span class="nm">' + recuo(l.nivel) + seta + '<span class="rotulo">' + esc(l.nome) + "</span>" +
+      (l.grupo ? '<span class="conta-g">' + l.filhos + "</span>" : "") + (emCaso(l.id) ? '<span class="pend">a decidir</span>' : "") + mora + "</span>";
+  }
+  if (c.id === "fps") { return esc(l.fps || "—"); }
+  if (c.id === "duracao_s") { return esc(l.duracao); }
+  if (c.id === "codec") { return esc(l.codec || (l.item ? "—" : "")); }
+  if (c.id === "arquivo") { var a = arquivoDe(l); return a ? '<span title="' + esc(a) + '">' + esc(a.split(/[\\/]/).pop()) + "</span>" : ""; }
+  return esc(l[c.id] || "");
+}
+
 function desenharLista(erro) {
   desenharTitulos();
-  var varias = abertas.length > 1, nenhuma = !abertas.length;
-  var total = abertas.reduce(function (n, c) { for (var i = 0; i < pastas.length; i++) { if (pastas[i].caminho === c) { return n + pastas[i].n; } } return n; }, 0);
-  $("tituloPasta").innerHTML = nenhuma ? "Nenhuma pasta selecionada" : varias
-    ? abertas.length + " pastas juntas <small>" + abertas.map(function (c) { return esc(nomeDaPasta(c)); }).join(" + ") + " · " + total + " mídias e itens</small>"
-    : esc(caminhoLegivel(abertas[0])) + " <small>" + total + " mídias e itens</small>";
-  linhasNaTela = ordenada();
-  if (!linhasNaTela.length) {
-    var msg = erro ? esc(erro) : nenhuma ? "Selecione uma ou mais pastas na árvore." : varias ? "As pastas selecionadas estão vazias."
-      : "Pasta vazia. Arraste para cá o que estiver na bin do Media Composer ou do Premiere.";
-    $("linhas").innerHTML = '<tr><td colspan="8" style="padding:40px;text-align:center;color:var(--tinta-2);background:var(--bg-1);white-space:normal">' + msg + "</td></tr>";
+  var cols = colunasVisiveis();
+  montarFileira();
+  var reveladas = linhasNaTela.length - topo.length;
+  $("tituloPasta").innerHTML = binAtual ? esc(binAtual.rel ? binAtual.rel.split("/").pop().replace(/\.cartabin$/i, "") : projeto.nome) + " <small>" + totalTopo + " mídias e itens" +
+    (reveladas > 0 ? " · " + reveladas + " referenciados à vista" : "") + "</small>" : "";
+  if (!fileira.length) {
+    var msg = erro ? esc(erro) : "Carta vazia. Arraste para cá o que estiver na bin do Media Composer ou do Premiere.";
+    $("linhas").innerHTML = '<tr><td colspan="' + cols.length + '" style="padding:40px;text-align:center;color:var(--tinta-2);background:var(--bg-1);white-space:normal">' + msg + "</td></tr>";
     desenharDetalhe();
     return;
   }
-  $("linhas").innerHTML = linhasNaTela.map(function (l, i) {
-    var mora = l.revelada ? '<span class="mora">' + (l.mora_em === null ? "oculta" : "mora em " + esc(nomeDaPasta(l.mora_em))) + "</span>" : "";
-    return '<tr class="linha' + (selecionadas[l.id] ? " sel" : "") + (l.revelada ? " revelada" : "") + '" data-i="' + i + '">' +
-      '<td class="st">' + ponto(emCaso(l.id) && l.status === "ok" ? "warn" : l.status) + "</td>" +
-      '<td class="mini"><img class="mini-q" alt="" draggable="false" loading="lazy" src="/carta/miniatura?raiz=' + encodeURIComponent(projeto.raiz) + "&id=" + encodeURIComponent(l.id) + '"></td>' +
-      '<td class="ti">' + icone(l.tipo) + "</td>" +
-      '<td class="nome" title="' + esc(l.nome) + " · em " + esc(nomeDaPasta(l.pasta)) + '">' + esc(l.nome) +
-      (emCaso(l.id) ? '<span class="pend">a decidir</span>' : "") +
-      (varias ? '<span class="de-pasta">' + esc(nomeDaPasta(l.pasta)) + "</span>" : "") + mora + "</td>" +
-      '<td class="tc">' + esc(l.tc) + '</td><td class="tc">' + esc(l.duracao) + '</td><td class="tc">' + esc(l.fps || "—") + "</td>" +
-      '<td class="codec">' + esc(l.codec || (l.item ? "—" : "")) + "</td></tr>";
+  // ⛔ redesenhar pedia TODAS as miniaturas de novo (o serviço manda no-store): elas piscavam e as linhas mudavam de
+  //   altura enquanto carregavam (autor, 2026-11-28). As que já estão na tela voltam no lugar, pelo id da linha.
+  var jaNaTela = {};
+  $("linhas").querySelectorAll("tr.linha[data-id] img.mini-q").forEach(function (img) {
+    if (img.complete) { jaNaTela[img.closest("tr").dataset.id] = img; }
+  });
+  var k = 0, iNome = cols.map(function (c) { return c.id; }).indexOf("nome");
+  $("linhas").innerHTML = fileira.map(function (f) {
+    if (!f.linha) {
+      var texto = f.carregando ? "carregando…" : f.erro ? "não consegui abrir: " + esc(f.erro) : "mais " + f.mais + (f.nivel ? " neste grupo" : " nesta Carta") + " — clique ou role até aqui";
+      var antes = iNome > 0 ? '<td colspan="' + iNome + '"></td>' : "";
+      return '<tr class="mais" data-mais="' + esc(f.chave) + '"' + (f.id ? ' data-id-grupo="' + esc(f.id) + '"' : "") + ">" + antes +
+        '<td colspan="' + (cols.length - Math.max(iNome, 0)) + '"><span class="nm">' + recuo(f.nivel) + '<span class="sem-seta"></span>' + texto + "</span></td></tr>";
+    }
+    var l = f.linha, i = k++;
+    return '<tr class="linha' + (selecionadas[l.chave] ? " sel" : "") + (l.revelada ? " revelada" : "") + '" data-i="' + i + '" data-id="' + esc(l.id) + '">' +
+      cols.map(function (c) { return '<td class="' + c.cls + '"' + (c.id === "nome" ? ' title="' + esc(l.nome) + '"' : "") + ">" + celula(c, l) + "</td>"; }).join("") + "</tr>";
   }).join("");
+  $("linhas").querySelectorAll("tr.linha[data-id] img.mini-q").forEach(function (img) {
+    var velha = jaNaTela[img.closest("tr").dataset.id];
+    if (velha) { img.replaceWith(velha); }
+  });
+  vigiarMais();
   desenharDetalhe();
 }
 
-var abaAtiva = {};          // id da linha → a aba dos "Caminhos conhecidos" que o editor escolheu
+/* o "mais N" que entra na tela pede a página seguinte sozinho (a lista nunca pede a bin inteira de uma vez) */
+var vigia = typeof IntersectionObserver === "function" ? new IntersectionObserver(function (es) {
+  es.forEach(function (e) { if (e.isIntersecting) { pedirMais(e.target); } });
+}, { root: $("caixa"), rootMargin: "200px" }) : null;
+function vigiarMais() {
+  if (!vigia) { return; }
+  vigia.disconnect();
+  $("linhas").querySelectorAll("tr.mais[data-mais]").forEach(function (tr) { vigia.observe(tr); });
+}
+function pedirMais(tr) {
+  var chave = tr.dataset.mais;
+  if (!chave) { lerMaisTopo(); return; }
+  if (tr.dataset.idGrupo) { lerGrupo(chave, tr.dataset.idGrupo); }
+}
+
+/* ⭐ Selecionar só ACENDE as linhas e troca o detalhe (autor, 2026-11-28): o clique redesenhava a tabela inteira — as
+   miniaturas piscavam e as linhas sem quadro (o som) pareciam "varrer" a lista a cada clique. */
+function marcarSelecao() {
+  $("linhas").querySelectorAll("tr.linha").forEach(function (tr) {
+    var l = linhasNaTela[+tr.dataset.i];
+    tr.classList.toggle("sel", !!(l && selecionadas[l.chave]));
+  });
+  desenharDetalhe();
+}
+function linhasSelecionadas() { return linhasNaTela.filter(function (l) { return selecionadas[l.chave]; }); }
+function idsSelecionados() {
+  var vistos = {};
+  Object.keys(selecionadas).forEach(function (k) { vistos[selecionadas[k]] = true; });
+  return Object.keys(vistos);
+}
+function selecionar(l) { selecionadas[l.chave] = l.id; }
+
+/* ── O PAINEL DE ABAS (etapa 5.3, opção C): Identidade · Arquivos · Metadados · Markers · Histórico ──────────────────
+   Identidade = o resumo do selecionado e quantas mídias estão online AQUI. Arquivos = as FORMAS de cada mídia por trás da
+   seleção (o original, o convertido, a gerenciada do MC), com o estado medido aqui e o das outras máquinas pelo diário
+   delas; o resumo filtra, a lista só desenha o que está à vista. Metadados e Markers: o aviso (decisão 6 do autor). */
+var ABAS = ["Identidade", "Arquivos", "Metadados", "Markers", "Histórico"];
+var abaDoPainel = "Identidade";
+try { abaDoPainel = ABAS.indexOf(localStorage.getItem("carta.aba")) >= 0 ? localStorage.getItem("carta.aba") : "Identidade"; } catch (e) { /* padrão */ }
 var ICONE_PEQUENO = {
   video: '<svg class="ic-ref" viewBox="0 0 20 14" aria-label="vídeo"><title>vídeo</title><rect x="1" y="2" width="18" height="10" rx="1" fill="none" stroke="currentColor"/><path d="M4 2v10M16 2v10" stroke="currentColor"/></svg>',
   audio: '<svg class="ic-ref" viewBox="0 0 20 14" aria-label="áudio"><title>áudio</title><path d="M2 7h2M5 4v6M8 2v10M11 5v4M14 3v8M17 6v2" stroke="currentColor" stroke-width="1.4"/></svg>'
 };
+var arq = { chave: "", dados: null, lendo: false, erro: "" };   // a aba Arquivos da seleção atual
+// ⭐ as mídias começam FECHADAS (autor, 2026-11-28): `abertasArq` guarda as que o editor abriu
+var abertasArq = {}, selArq = {}, ancoraArq = null;
+// ⭐ (autor, 2026-11-29) o filtro virou um menu com caixas de marcar (dentro de um grupo vale QUALQUER marcada; entre os
+//   grupos, as duas coisas; nada marcado = tudo) e ganhou uma BUSCA simples nas colunas à vista — não é a busca do material
+var filtroArq = { estado: {}, forma: {} }, buscaArq = "", ordemArq = null, versaoArq = 0;
 
-function tabelaDeCaminhos(caminhos, item) {
-  if (!caminhos || !caminhos.length) {
-    return '<p class="falta">' + (item ? "Nenhum: um item não tem arquivo próprio, aponta as mídias do projeto." : "Nenhum caminho conhecido.") + "</p>";
-  }
-  return '<table class="conhecidos"><tbody>' + caminhos.map(function (c) {
-    var n = (c.arquivos || []).length;
-    return '<tr data-arquivos="' + esc(JSON.stringify(c.arquivos && c.arquivos.length ? c.arquivos : [c.arquivo])) + '" class="' + (c.existe ? "" : "ausente") +
-      '" title="' + (c.existe ? "duplo clique: abrir a pasta com " + (n > 1 ? "os " + n + " arquivos marcados" : "o arquivo marcado") : "") + '"><td><code>' + esc(c.arquivo) + "</code>" +
-      (n > 1 ? ' <span class="mais">+' + (n - 1) + " arquivo" + (n > 2 ? "s" : "") + " da mesma mídia</span>" : "") + "</td></tr>";
-  }).join("") + "</tbody></table>";
+function chaveDaSelecao() { return binAtual ? binAtual.caminho + "|" + idsSelecionados().sort().join(",") : ""; }
+
+/* pede as formas da seleção (uma vez por seleção; o relógio de 10 s não as pede de novo) */
+var pedirArquivosDepois = null;
+function lerArquivos(forcar) {
+  var chave = chaveDaSelecao(), ids = idsSelecionados();
+  if (!ids.length || !binAtual) { arq = { chave: "", dados: null, lendo: false, erro: "" }; return; }
+  if (!forcar && arq.chave === chave) { return; }
+  var mesma = arq.chave === chave;          // relida depois de uma ação (relinkar, indicar): a seleção do editor fica
+  arq = { chave: chave, dados: null, lendo: true, erro: "" };
+  clearTimeout(pedirArquivosDepois);
+  pedirArquivosDepois = setTimeout(function () {
+    comIndicador(postar("/carta/nav/arquivos", { caminho: binAtual.caminho, ids: ids })).then(function (d) {
+      if (arq.chave !== chave) { return; }                    // o editor já selecionou outra coisa
+      arq.lendo = false;
+      if (!d.ok) { arq.erro = d.motivo || "não consegui ler"; } else { arq.dados = d; versaoArq++; }
+      // ⛔ o aceite do "Indicar arquivo…" tirava a seleção (pilotado, 29/11): numa releitura da MESMA seleção, as linhas de
+      //   mídia marcadas continuam (as de forma mudam de posição: saem)
+      if (mesma) { Object.keys(selArq).forEach(function (k) { if (k.indexOf("m:") !== 0) { delete selArq[k]; } }); } else { selArq = {}; }
+      ancoraArq = null;
+      desenharPainel();
+    }, function () { if (arq.chave === chave) { arq.lendo = false; arq.erro = "Não consegui falar com o serviço do Ciclo Assist."; desenharPainel(); } });
+  }, 120);
 }
 
 function desenharDetalhe() {
   desenharImportar();
-  var sel = linhasNaTela.filter(function (l) { return selecionadas[l.id]; });
-  if (sel.length !== 1) {
-    $("detalhe").innerHTML = '<div class="meta"><h3>' + (sel.length ? sel.length + " selecionadas" : "Nada selecionado") + "</h3></div>";
+  lerArquivos(false);
+  desenharPainel();
+}
+
+function desenharPainel() {
+  var d = $("detalhe");
+  if (!d.querySelector(".abas-painel")) {
+    d.innerHTML = '<div class="abas-painel" role="tablist"></div><div class="aba-corpo" id="abaCorpo" role="tabpanel"></div>';
+  }
+  d.querySelector(".abas-painel").innerHTML = ABAS.map(function (a) {
+    return '<button type="button" role="tab" data-painel="' + a + '" aria-selected="' + (a === abaDoPainel) + '">' + a + "</button>";
+  }).join("");
+  var corpo = $("abaCorpo");
+  corpo.className = "aba-corpo" + (abaDoPainel === "Arquivos" ? " arquivos" : "");
+  var sel = linhasSelecionadas();
+  if (!sel.length) { corpo.innerHTML = '<p class="falta">Nada selecionado.</p>'; return; }
+  if (abaDoPainel === "Identidade") { corpo.innerHTML = htmlIdentidade(sel); return; }
+  if (abaDoPainel === "Arquivos") { desenharArquivos(); return; }
+  if (abaDoPainel === "Metadados") {
+    corpo.innerHTML = '<p class="falta">O metadado cru de cada arquivo (de câmera, de som ou de imagem: lente, ISO, gravador, canais…) entra na etapa 6, no ingest. ' +
+      "O resumo (TC, taxa, duração) está na Identidade; o codec e a resolução de cada arquivo, na aba Arquivos.</p>";
     return;
   }
+  if (abaDoPainel === "Markers") { corpo.innerHTML = '<p class="falta">Markers, comentários e continuidade entram na etapa 7.</p>'; return; }
+  corpo.innerHTML = sel.length !== 1 ? '<p class="falta">' + sel.length + " selecionadas: o histórico é de uma linha por vez.</p>"
+    : "<dl><dt>Entrou por</dt><dd>" + esc(sel[0].quem || "—") + "</dd><dt>Onde mora</dt><dd>" + esc(ondeMora(sel[0])) + "</dd>" +
+      "<dt>Referência</dt><dd><code>" + esc(sel[0].id) + "</code></dd></dl>" +
+      '<p class="falta">O histórico completo (cada importação, cada relink, em cada máquina) vem do diário da Carta na etapa do relink.</p>';
+}
+
+function ondeMora(l) {
+  return l.revelada ? (l.mora_em === null ? "oculta (removida da vista)" : caminhoLegivel(l.mora_em)) + " · usada por " + (l.pai ? nomeDoPai(l) : caminhoLegivel(l.pasta)) : caminhoLegivel(l.pasta);
+}
+function nomeDoPai(l) { var p = linhasNaTela.filter(function (x) { return x.chave === l.pai; })[0]; return p ? p.nome : ""; }
+
+/* "N de M online aqui · K offline", das formas lidas (ou "lendo…") */
+function frasePresenca() {
+  if (arq.erro) { return esc(arq.erro); }
+  if (!arq.dados) { return "lendo…"; }
+  var c = arq.dados.contas;
+  return c.online + " de " + c.midias + " online aqui" + (c.offline ? ' · <b class="txt-err">' + c.offline + " offline</b>" : "") +
+    (c.volta ? " (" + c.volta + " no mesmo caminho em outro volume)" : "") + (c.outra ? " · " + c.outra + " só em outra máquina" : "") +
+    (c.sem_forma ? " · " + c.sem_forma + " sem arquivo conhecido" : "") + (arq.dados.completo ? "" : " · ⚠️ medido em parte (o prazo acabou)");
+}
+
+function htmlIdentidade(sel) {
+  if (sel.length > 1) {
+    var tipos = {};
+    sel.forEach(function (l) { tipos[l.tipo] = (tipos[l.tipo] || 0) + 1; });
+    return "<dl><dt>Seleção</dt><dd>" + sel.length + " linhas · " + Object.keys(tipos).map(function (t) { return tipos[t] + " " + esc(t); }).join(" · ") + "</dd>" +
+      "<dt>Mídias por trás</dt><dd>" + frasePresenca() + "</dd></dl>";
+  }
   var l = sel[0];
-  var ondeMora = l.revelada ? (l.mora_em === null ? "oculta (removida da vista)" : caminhoLegivel(l.mora_em)) + " · revelada por " + caminhoLegivel(l.pasta) : caminhoLegivel(l.pasta);
-  var dl = [["Pasta", ondeMora], ["Tipo", l.tipo], ["Codec", l.codec], ["TC início", l.tc], ["Duração", l.duracao], ["FPS", l.fps],
-            ["Status", ST[emCaso(l.id) && l.status === "ok" ? "warn" : l.status]], ["Origem", l.quem]]
+  var dl = [["Nome", esc(l.nome)], ["Tipo", esc(l.tipo)], ["TC de início", l.tc ? "<code>" + esc(l.tc) + "</code>" : ""],
+            ["Duração", l.duracao ? "<code>" + esc(l.duracao) + "</code>" : ""], ["Taxa", esc(l.fps || "")], ["Codec", esc(l.codec || "")],
+            ["Recorte", esc(l.como && l.tipo.indexOf("subclipe") === 0 ? l.como : "")], ["Onde mora", esc(ondeMora(l))],
+            ["Status", esc(ST[emCaso(l.id) && l.status === "ok" ? "warn" : l.status] || "")],
+            [l.item ? "Mídias que usa" : "Nesta máquina", frasePresenca()], ["Entrou por", esc(l.quem || "")]]
     .filter(function (x) { return x[1]; })
-    .map(function (x) { return "<dt>" + x[0] + "</dt><dd>" + esc(x[1]) + "</dd>"; }).join("");
+    .map(function (x) { return "<dt>" + x[0] + "</dt><dd>" + x[1] + "</dd>"; }).join("");
   // ⭐ "Itens referenciados" (autor, 13/11): lista simples, ícone de vídeo/áudio, vídeo antes do som; o clique leva ao item
   var refsHtml = "";
   if ((l.referenciados || []).length) {
-    refsHtml = '<h4 class="sub-titulo">Itens referenciados</h4><ul class="referenciados">' + l.referenciados.map(function (r) {
+    refsHtml = '<div><h4 class="sub-titulo">Itens referenciados</h4><ul class="referenciados">' + l.referenciados.map(function (r) {
       var clicavel = !!r.id && r.existe !== false;
       return "<li" + (clicavel ? ' class="ir" data-ir="' + esc(r.id) + '" data-mora="' + esc(r.mora_em === null || r.mora_em === undefined ? "" : r.mora_em) +
         '" data-oculta="' + (r.mora_em === null ? "1" : "") + '" title="ir para ' + esc(r.nome) + '"' : "") + ">" +
         (ICONE_PEQUENO[r.tipo] || ICONE_PEQUENO.video) + "<span>" + esc(r.nome) + "</span></li>";
-    }).join("") + "</ul>";
+    }).join("") + "</ul></div>";
   }
-  // "Caminhos conhecidos": no subclipe e na multicam, uma ABA por mídia; no OP-Atom, aba só com arquivos em lugares diferentes
-  var direita;
-  if (l.abas && l.abas.length) {
-    var k = Math.min(abaAtiva[l.id] || 0, l.abas.length - 1);
-    direita = '<div class="abas-caminhos">' + l.abas.map(function (a, i) {
-      return '<button type="button" class="aba-c' + (i === k ? " ativa" : "") + '" data-aba="' + i + '" title="' + esc(a.titulo) + '">' + esc(a.titulo) + "</button>";
-    }).join("") + "</div>" + tabelaDeCaminhos(l.abas[k].caminhos, false);
-  } else {
-    direita = tabelaDeCaminhos(l.caminhos, l.item);
+  return '<div class="identidade"><dl>' + dl + "</dl>" + refsHtml + "</div>";
+}
+
+/* ── a aba Arquivos: o resumo (cada número filtra) e a lista virtual, uma linha por mídia que abre nas formas ── */
+var ALTURA_ARQ = 26, linhasArq = [];
+function estadoDaForma(f) {
+  if (f.estado === "online") { return { cls: "on", t: "online aqui" }; }
+  if (f.estado === "offline" && f.volta_por) { return { cls: "volta", t: "offline · está em " + f.volta_por }; }
+  if (f.estado === "offline") { return { cls: "off", t: "offline aqui" }; }
+  if (f.estado === "nao_medido") { return { cls: "outra", t: "não medido (prazo)" }; }
+  return { cls: "outra", t: "só em " + nomeDaMaquina(f.maquina) + (f.visto ? " · " + f.visto : "") };
+}
+function nomeDaMaquina(m) { return String(m || "").replace(/^[^-]*-/, "").replace(/-/g, " ").toLowerCase().replace(/\b\w/g, function (c) { return c.toUpperCase(); }) || "outra máquina"; }
+function passaNoFiltro(f) {
+  var est = Object.keys(filtroArq.estado), fo = Object.keys(filtroArq.forma);
+  if (est.length && !filtroArq.estado[f.estado]) { return false; }
+  if (fo.length && !filtroArq.forma[f.forma]) { return false; }
+  return true;
+}
+function filtroLigado() { return Object.keys(filtroArq.estado).length + Object.keys(filtroArq.forma).length; }
+
+/* ── as COLUNAS da aba Arquivos (autor, 2026-11-29: "assim como temos opções de colunas na área central, vamos trazer
+   pra cá"). ⭐ Ficam nesta máquina (é a vista do painel, não a da bin, que vai na Carta). `flex`: a coluna que sobra
+   com o espaço da janela enquanto o editor não a puxou (a tabela acompanha a largura do painel). ── */
+var COLS_ARQ = [
+  { id: "nome", t: "Mídia · arquivo", w: 300, fixa: true, flex: 1.4 },
+  { id: "forma", t: "Tipo de mídia", w: 104 },
+  { id: "codec", t: "Codec", w: 124 },
+  { id: "res", t: "Resolução", w: 90 },
+  { id: "tc", t: "TC inicial", w: 96 },
+  { id: "duracao", t: "Duração", w: 96 },
+  { id: "estado", t: "Estado", w: 170 },
+  { id: "maquina", t: "Máquina", w: 150 },
+  { id: "visto", t: "Visto em", w: 130 },
+  { id: "por", t: "Entrou por", w: 160 },
+  { id: "caminho", t: "Caminho", w: 300, flex: 2 }
+];
+var PADRAO_ARQ = ["forma", "codec", "res", "tc", "estado", "caminho"];
+var colunasArq = PADRAO_ARQ.slice(), largurasArq = {};
+try {
+  var guardadas = JSON.parse(localStorage.getItem("carta.colunasArq") || "null");
+  if (guardadas && guardadas.colunas) { colunasArq = guardadas.colunas; largurasArq = guardadas.larguras || {}; }
+} catch (e) { /* o padrão */ }
+function guardarColunasArq() {
+  try { localStorage.setItem("carta.colunasArq", JSON.stringify({ colunas: colunasArq, larguras: largurasArq })); } catch (e) { /* só não lembra */ }
+}
+function colsArqVisiveis() { return COLS_ARQ.filter(function (c) { return c.fixa || colunasArq.indexOf(c.id) >= 0; }); }
+function gradeArq() {
+  var cols = colsArqVisiveis(), soma = 22 + 24;
+  var partes = ["22px"].concat(cols.map(function (c) {
+    var w = largurasArq[c.id] || c.w; soma += w + 8;
+    return largurasArq[c.id] || !c.flex ? w + "px" : "minmax(" + w + "px, " + c.flex + "fr)";
+  }));
+  var v = $("virtArq"); if (!v) { return; }
+  v.style.setProperty("--grade-arq", partes.join(" "));
+  v.style.setProperty("--largura-arq", soma + "px");
+}
+
+/* o texto de cada coluna (a linha da mídia: o valor comum das formas, ou "(múltiplos valores)"); o mesmo texto serve à
+   BUSCA e à ORDEM, então buscar e ordenar valem pelo que o editor está vendo */
+var MULTIPLOS_T = "(múltiplos valores)";
+function textoDaForma(f, col, m) {
+  if (col === "forma") { return f.rotulo; }
+  if (col === "codec") { return f.codec || "—"; }
+  if (col === "res") { return f.res || "—"; }
+  if (col === "tc") { return m.tc || "—"; }
+  if (col === "duracao") { return m.duracao || "—"; }
+  if (col === "estado") { return estadoDaForma(f).t; }
+  if (col === "maquina") { return f.maquina ? nomeDaMaquina(f.maquina) : "—"; }
+  if (col === "visto") { return f.visto || "—"; }
+  if (col === "por") { return f.por || "—"; }
+  if (col === "caminho") { return f.arquivo; }
+  if (col === "nome") { return f.arquivo.split(/[\\/]/).pop(); }
+  return "";
+}
+function textoDaMidia(m, col) {
+  if (col === "nome") { return m.nome; }
+  if (col === "tc") { return m.tc || "—"; }
+  if (col === "duracao") { return m.duracao || "—"; }
+  var fs = m.formas;
+  if (!fs.length) { return col === "estado" ? "nenhum arquivo conhecido" : ""; }
+  var v = textoDaForma(fs[0], col, m);
+  for (var j = 1; j < fs.length; j++) { if (textoDaForma(fs[j], col, m) !== v) { return MULTIPLOS_T; } }
+  return v;
+}
+function semAcento(t) { return String(t || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase(); }
+function chaveDeOrdemArq(m, col) {
+  var t = textoDaMidia(m, col);
+  if (t === MULTIPLOS_T || t === "—" || t === "") { return "￿"; }          // o vazio e o "múltiplos" vão para o fim
+  return semAcento(t);
+}
+
+/* ── a aba Arquivos: a barra (contagem · Filtro ▾ · busca · Colunas ▾ · os botões) e a lista virtual ── */
+var ROT_ESTADO = { online: "Online aqui", offline: "Offline aqui", outra: "Só em outra máquina", nao_medido: "Não medido" };
+function desenharArquivos() {
+  var corpo = $("abaCorpo");
+  if (!arq.dados) { corpo.innerHTML = '<p class="falta">' + (arq.erro ? esc(arq.erro) : "Lendo os arquivos da seleção…") + "</p>"; return; }
+  // ⛔ a barra só se refaz quando os DADOS mudam: refazê-la a cada pintura tirava o foco da busca no meio da digitação
+  if ($("virtArq") && corpo.dataset.v === String(versaoArq)) { montarLinhasArq(); return; }
+  corpo.dataset.v = String(versaoArq);
+  corpo.innerHTML = '<div class="resumo-arq">' +
+    '<span class="conta-arq" id="contaArq"></span>' +
+    '<span class="arq-pop"><button type="button" class="botao pequeno" id="botaoFiltroArq" aria-haspopup="true" aria-expanded="false">Filtro ▾</button>' +
+    '<div class="pop-colunas pop-arq" id="popFiltroArq" hidden></div></span>' +
+    '<input type="search" class="busca-arq" id="buscaArq" placeholder="Buscar na lista (nome, codec, caminho…)" aria-label="Buscar na lista de arquivos" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" value="' + esc(buscaArq) + '">' +
+    '<span class="sel-arq" id="selArq"></span>' +
+    '<span class="arq-pop"><button type="button" class="botao pequeno" id="botaoColunasArq" aria-haspopup="true" aria-expanded="false" title="As colunas desta lista (ficam nesta máquina)">Colunas ▾</button>' +
+    '<div class="pop-colunas pop-arq" id="popColunasArq" hidden></div></span>' +
+    '<button type="button" class="botao" id="relinkar" title="Religa o que está offline aqui: a forma que esta máquina usa, primeiro pelo mesmo caminho em outro volume; o resto, numa pasta que você indica. Com linhas selecionadas, só elas.">Relinkar mídia</button>' +
+    '<button type="button" class="botao" id="adicionarRef" title="Acrescenta uma forma (a mídia original, a convertida, a OP-Atom) achada numa pasta. Com linhas selecionadas, só nelas.">Adicionar referência</button>' +
+    '<button type="button" class="botao" id="indicarArq" disabled title="Para UMA mídia selecionada: você aponta o arquivo certo (ex.: o nome com um caractere perdido). A referência antiga fica; as provas recusam o impossível e pedem confirmação na diferença.">Indicar arquivo…</button></div>' +
+    '<div class="virt-arq" id="virtArq" tabindex="0"><div class="virt-cab" id="cabArq"></div><div class="virt-corpo" id="virtCorpo"></div></div>';
+  $("virtArq").addEventListener("scroll", pintarArquivos);
+  $("buscaArq").addEventListener("input", function () { buscaArq = this.value; montarLinhasArq(); });
+  desenharCabArq();
+  montarLinhasArq();
+}
+
+function desenharCabArq() {
+  gradeArq();
+  $("cabArq").innerHTML = "<span></span>" + colsArqVisiveis().map(function (c) {
+    var seta = ordemArq && ordemArq.col === c.id ? '<span class="seta">' + (ordemArq.dir > 0 ? "▲" : "▼") + "</span>" : "";
+    return '<span class="th-arq' + (ordemArq && ordemArq.col === c.id ? " ordenada" : "") + '" data-col="' + c.id + '" title="Duplo clique: ordenar por ' + esc(c.t.toLowerCase()) + '">' +
+      '<span class="t">' + esc(c.t) + "</span>" + seta + '<span class="alca-arq" title="Arraste para mudar a largura (duplo clique: volta ao padrão)"></span></span>';
+  }).join("");
+}
+
+function montarLinhasArq() {
+  var v = $("virtArq"); if (!v || !arq.dados) { return; }
+  var termo = semAcento(buscaArq.trim()), cols = colsArqVisiveis().map(function (c) { return c.id; });
+  var mids = arq.dados.midias.slice();
+  if (ordemArq) {
+    mids.sort(function (a, b) {
+      var x = chaveDeOrdemArq(a, ordemArq.col), y = chaveDeOrdemArq(b, ordemArq.col);
+      if (x === "￿" || y === "￿") { return x === y ? 0 : x === "￿" ? 1 : -1; }       // o vazio no fim, nas duas direções
+      return (x < y ? -1 : x > y ? 1 : 0) * ordemArq.dir;
+    });
   }
-  $("detalhe").innerHTML = '<div class="meta"><h3>' + esc(l.nome) + "</h3><dl>" + dl + "</dl>" + refsHtml + "</div>" +
-    '<div class="caminhos"><h4>Caminhos conhecidos</h4>' + direita + "</div>";
+  var filtrando = filtroLigado();
+  linhasArq = [];
+  var vistas = 0;
+  mids.forEach(function (m) {
+    var fs = m.formas.filter(passaNoFiltro);
+    if (!fs.length && filtrando) { return; }
+    if (termo) {
+      var acha = function (t) { return semAcento(t).indexOf(termo) >= 0; };
+      var naMidia = cols.some(function (c) { return acha(textoDaMidia(m, c)); });
+      var formasQueAcham = fs.filter(function (f) { return cols.some(function (c) { return acha(textoDaForma(f, c, m)); }); });
+      if (!naMidia && !formasQueAcham.length) { return; }
+      if (!naMidia) { fs = formasQueAcham; }
+    }
+    vistas++;
+    linhasArq.push({ m: m, n: m.formas.length });
+    if (abertasArq[m.id]) { fs.forEach(function (f) { linhasArq.push({ m: m, f: f, k: m.id + "#" + m.formas.indexOf(f) }); }); }
+  });
+  var total = arq.dados.contas.midias;
+  $("contaArq").innerHTML = vistas === total ? "<b>" + total + "</b> mídia" + (total === 1 ? "" : "s") : "<b>" + vistas + "</b> de " + total + " mídias";
+  var nf = filtrando;
+  $("botaoFiltroArq").textContent = nf ? "Filtro (" + nf + ") ▾" : "Filtro ▾";
+  $("botaoFiltroArq").classList.toggle("ligado", !!nf);
+  // ⭐ sobra sempre um pedaço VAZIO embaixo da lista: é onde o clique desmarca tudo (autor, 2026-11-29)
+  $("virtCorpo").style.height = (linhasArq.length * ALTURA_ARQ + ALTURA_ARQ * 3) + "px";
+  pintarArquivos();
+}
+
+function desenharPopFiltroArq() {
+  // ⭐ a conta de cada caixa = quantas MÍDIAS ela mostraria sozinha (a mídia com uma forma offline e outra online entra
+  //   nas duas): pilotado em 29/11, "Offline aqui 15" mostrava 16 — a conta era a do resumo, por mídia toda offline
+  var estados = {}, formas = {};
+  arq.dados.midias.forEach(function (m) {
+    var e = {}, f = {};
+    m.formas.forEach(function (x) { e[x.estado] = 1; f[x.forma] = 1; });
+    Object.keys(e).forEach(function (k) { estados[k] = (estados[k] || 0) + 1; });
+    Object.keys(f).forEach(function (k) { formas[k] = (formas[k] || 0) + 1; });
+  });
+  var linha = function (grupo, k, rot, n) {
+    return '<label><input type="checkbox" data-grupo="' + grupo + '" data-valor="' + esc(k) + '"' + (filtroArq[grupo][k] ? " checked" : "") + "> " +
+      esc(rot) + (n !== undefined ? ' <span class="n">' + n + "</span>" : "") + "</label>";
+  };
+  var ests = ["online", "offline", "outra", "nao_medido"].filter(function (k) { return estados[k]; }).map(function (k) { return [k, estados[k]]; });
+  $("popFiltroArq").innerHTML = "<p>Estado</p>" + ests.map(function (e) { return linha("estado", e[0], ROT_ESTADO[e[0]], e[1]); }).join("") +
+    "<p>Tipo de mídia</p>" + Object.keys(formas).map(function (k) { return linha("forma", k, ROTULO_FORMA[k] || k, formas[k]); }).join("") +
+    '<button type="button" id="limparFiltroArq">Mostrar tudo</button>';
+}
+var ROTULO_FORMA = { avid: "OP-Atom", original: "original", trabalho: "convertida" };
+
+function desenharPopColunasArq() {
+  $("popColunasArq").innerHTML = "<p>Colunas desta lista (nesta máquina)</p>" + COLS_ARQ.filter(function (c) { return !c.fixa; }).map(function (c) {
+    return '<label><input type="checkbox" data-col="' + c.id + '"' + (colunasArq.indexOf(c.id) >= 0 ? " checked" : "") + "> " + esc(c.t) + "</label>";
+  }).join("") + '<button type="button" id="colunasArqPadrao">Voltar ao padrão</button>';
+}
+
+/* ⭐ A LINHA DA MÍDIA traz os dados das formas (autor, 2026-11-28): com uma forma, os dela; com várias, o valor que todas
+   têm em comum, ou "(múltiplos valores)". Assim a lista fechada já diz o que importa e só se abre a mídia para ver cada forma. */
+var MULTIPLOS = '<span class="multiplos">(múltiplos valores)</span>';
+function celulaArq(col, m, f) {
+  var t = f ? textoDaForma(f, col, m) : textoDaMidia(m, col);
+  if (t === MULTIPLOS_T) { return "<span>" + MULTIPLOS + "</span>"; }
+  if (col === "forma") {
+    var forma = f ? f.forma : m.formas[0] && m.formas[0].forma;
+    return "<span>" + (t ? '<span class="forma-et ' + esc(forma) + '">' + esc(t) + "</span>" : "") + "</span>";
+  }
+  if (col === "estado") {
+    var e = f ? estadoDaForma(f) : m.formas.length ? estadoDaForma(m.formas[0]) : { cls: "outra" };
+    return '<span class="estado ' + e.cls + '">' + esc(t) + "</span>";
+  }
+  if (col === "tc" || col === "duracao" || col === "caminho") { return '<span class="' + (col === "caminho" ? "cam" : "") + '"><code>' + esc(t) + "</code></span>"; }
+  return "<span>" + esc(t) + "</span>";
+}
+
+function pintarArquivos() {
+  var v = $("virtArq"); if (!v) { return; }
+  var cols = colsArqVisiveis().filter(function (c) { return c.id !== "nome"; });
+  var de = Math.max(0, Math.floor(v.scrollTop / ALTURA_ARQ) - 5), ate = Math.min(linhasArq.length, de + Math.ceil(v.clientHeight / ALTURA_ARQ) + 12);
+  var h = "";
+  for (var i = de; i < ate; i++) {
+    var r = linhasArq[i], top = i * ALTURA_ARQ;
+    if (!r.f) {
+      var um = r.m.formas.length === 1 ? r.m.formas[0] : null;
+      h += '<div class="vl midia' + (selArq["m:" + r.m.id] ? " sel" : "") + '" style="top:' + top + 'px" data-i="' + i + '"' +
+        (um ? ' data-arquivos="' + esc(JSON.stringify(um.arquivos && um.arquivos.length ? um.arquivos : [um.arquivo])) + '" title="' + esc(um.arquivo) + (um.estado === "online" ? " — duplo clique: mostrar no Finder/Explorer" : "") + '"' : "") + ">" +
+        (r.n ? '<button type="button" class="seta-g" data-m="' + esc(r.m.id) + '" aria-expanded="' + !!abertasArq[r.m.id] + '" aria-label="abrir ou fechar as formas">' + SETA + "</button>" : "<span></span>") +
+        '<span class="nm"' + (r.n > 1 ? ' title="' + esc(r.m.nome) + " — " + r.n + ' formas (a seta abre)"' : "") + ">" +
+        (ICONE_PEQUENO[r.m.tipo === "som" ? "audio" : "video"]) + " " + esc(r.m.nome) + "</span>" +
+        cols.map(function (c) { return celulaArq(c.id, r.m, null); }).join("") + "</div>";
+    } else {
+      var f = r.f, nome = f.arquivo.split(/[\\/]/).pop();
+      h += '<div class="vl forma' + (selArq[r.k] ? " sel" : "") + '" style="top:' + top + 'px" data-i="' + i + '" data-arquivos="' + esc(JSON.stringify(f.arquivos && f.arquivos.length ? f.arquivos : [f.arquivo])) + '"' +
+        ' title="' + esc(f.arquivo) + (f.estado === "online" ? " — duplo clique: mostrar no Finder/Explorer" : "") + '">' +
+        '<span></span><span class="nm">' + (ICONE_PEQUENO[r.m.tipo === "som" ? "audio" : "video"]) + " " + esc(nome) + (f.n > 1 ? ' <span class="estado outra">+' + (f.n - 1) + "</span>" : "") +
+        (f.por && f.por !== "entrou por aqui" && colunasArq.indexOf("por") < 0 ? ' <span class="estado outra">' + esc(f.por) + "</span>" : "") + "</span>" +
+        cols.map(function (c) { return celulaArq(c.id, r.m, f); }).join("") + "</div>";
+    }
+  }
+  $("virtCorpo").innerHTML = h;
+  var esc_ = escopoDaSelecaoArq(), n = esc_ ? esc_.ids.length : 0;
+  // ⛔ NADA SAI DO LUGAR ao selecionar (pilotado, 28/11): os rótulos dos botões cresciam ("Relinkar as 2 selecionadas"), a
+  //    barra quebrava em duas linhas e a lista descia 29 px — o Shift+clique caía na linha de baixo. Rótulo fixo; a conta
+  //    vai neste texto, que se encurta com "…" (a barra não quebra: `.resumo-arq` sem wrap).
+  $("selArq").textContent = n ? n + (n === 1 ? " selecionada" : " selecionadas") : "";
+  $("selArq").title = n ? "Os botões valem só para " + (n === 1 ? "ela" : "elas") + " · clique num vazio da lista (ou Esc) para desmarcar" : "";
+  var c = arq.dados.contas;
+  $("relinkar").disabled = !n && !(c.offline || c.outra);
+  $("adicionarRef").disabled = !c.midias;
+  $("indicarArq").disabled = n !== 1;
+}
+
+function desmarcarArq() {
+  if (!Object.keys(selArq).length) { return false; }
+  selArq = {}; ancoraArq = null; pintarArquivos();
+  return true;
+}
+
+/* ⭐ O PONTUAL (5.5): as linhas selecionadas na aba Arquivos viram o escopo — a linha da MÍDIA (o programa escolhe a
+   forma, como no lote) ou a de uma FORMA (vale a que o editor apontou). Sem seleção = null (o lote: a seleção da tabela). */
+function escopoDaSelecaoArq() {
+  var ids = [], formas = {};
+  linhasArq.forEach(function (r) {
+    var chave = r.f ? r.k : "m:" + r.m.id;
+    if (!selArq[chave]) { return; }
+    if (ids.indexOf(r.m.id) < 0) { ids.push(r.m.id); }
+    if (r.f) { (formas[r.m.id] = formas[r.m.id] || []).indexOf(r.f.forma) < 0 && formas[r.m.id].push(r.f.forma); }
+  });
+  return ids.length ? { ids: ids, formas: formas } : null;
 }
 
 $("detalhe").addEventListener("click", function (e) {
-  var aba = e.target.closest("[data-aba]");
+  var aba = e.target.closest("[data-painel]");
   if (aba) {
-    var id = Object.keys(selecionadas)[0];
-    abaAtiva[id] = +aba.dataset.aba; desenharDetalhe(); return;
+    abaDoPainel = aba.dataset.painel;
+    try { localStorage.setItem("carta.aba", abaDoPainel); } catch (er) { /* só não lembra */ }
+    desenharPainel(); return;
   }
+  if (e.target.closest("#relinkar")) { relinkar({}, escopoDaSelecaoArq()); return; }
+  if (e.target.closest("#adicionarRef")) { adicionarReferencia(escopoDaSelecaoArq()); return; }
+  if (e.target.closest("#indicarArq")) { indicarArquivo(escopoDaSelecaoArq()); return; }
+  // os dois menus da barra (Filtro ▾ e Colunas ▾): abrem e fecham como o Colunas da área central
+  var bp = e.target.closest("#botaoFiltroArq, #botaoColunasArq");
+  if (bp) {
+    e.stopPropagation();
+    var pop = $(bp.id === "botaoFiltroArq" ? "popFiltroArq" : "popColunasArq"), abrir = pop.hidden;
+    fecharMenus();
+    if (abrir) {
+      (bp.id === "botaoFiltroArq" ? desenharPopFiltroArq : desenharPopColunasArq)(); pop.hidden = false;
+      // a barra da aba corta o que transborda: o menu é FIXO, embaixo do botão (e dentro da janela)
+      var r = bp.getBoundingClientRect();
+      pop.style.left = Math.max(4, Math.min(r.left, innerWidth - pop.offsetWidth - 8)) + "px";
+      pop.style.top = Math.min(r.bottom + 4, innerHeight - pop.offsetHeight - 8) + "px";
+    }
+    bp.setAttribute("aria-expanded", abrir ? "true" : "false");
+    return;
+  }
+  if (e.target.id === "limparFiltroArq") { filtroArq = { estado: {}, forma: {} }; selArq = {}; desenharPopFiltroArq(); montarLinhasArq(); return; }
+  if (e.target.id === "colunasArqPadrao") { colunasArq = PADRAO_ARQ.slice(); largurasArq = {}; guardarColunasArq(); desenharPopColunasArq(); desenharCabArq(); pintarArquivos(); return; }
+  if (e.target.closest(".pop-arq")) { return; }
+  var s = e.target.closest(".seta-g[data-m]");
+  if (s) { abertasArq[s.dataset.m] = !abertasArq[s.dataset.m]; montarLinhasArq(); return; }
+  // a seleção de linhas na aba Arquivos (clique, Shift, Cmd/Ctrl): só ACENDE (o pontual da 5.5 age sobre ela)
+  var vl = e.target.closest(".vl.forma, .vl.midia");
+  if (vl) {
+    var i = +vl.dataset.i, k = linhasArq[i].f ? linhasArq[i].k : "m:" + linhasArq[i].m.id;
+    if ((e.metaKey || e.ctrlKey) && !e.shiftKey) { if (selArq[k]) { delete selArq[k]; } else { selArq[k] = true; } ancoraArq = i; }
+    else if (e.shiftKey && ancoraArq !== null) {
+      if (!shiftSoma(e)) { selArq = {}; }
+      for (var j = Math.min(ancoraArq, i); j <= Math.max(ancoraArq, i); j++) { selArq[linhasArq[j].f ? linhasArq[j].k : "m:" + linhasArq[j].m.id] = true; }
+    } else { selArq = {}; selArq[k] = true; ancoraArq = i; }
+    pintarArquivos(); return;
+  }
+  // ⭐ o clique num VAZIO da lista desmarca tudo (autor, 2026-11-29: "não achei uma forma de deselecionar"); sobra sempre
+  //   um pedaço vazio embaixo das linhas (`montarLinhasArq`). Esc faz o mesmo.
+  if (e.target.closest("#virtArq") && !e.target.closest(".virt-cab")) { desmarcarArq(); return; }
   var ir = e.target.closest("[data-ir]");
   if (ir) { irPara(ir.dataset.ir, ir.dataset.mora, ir.dataset.oculta === "1"); }
 });
 
-/* Ir ao item referenciado: se ele já está À VISTA (na mesma pasta, ou revelado pelo interruptor), é ali; senão, a pasta
-   onde ele mora. Removido da vista e sem o interruptor: dito, nunca um clique que não faz nada. */
+/* ── "Relinkar mídia" (etapa 5.4): o programa decide sozinho; o editor só responde o que é dele ──────────────────────
+   (1) a forma em dúvida (nenhuma máquina daqui a usou e há mais de uma) → a pergunta em palavra de editor; (2) o que não
+   voltou pelo mesmo caminho em outro volume → "procurar numa pasta…"; (3) o empate → os candidatos com o porquê, sem
+   nenhum marcado (nunca por palpite). Cada passo chama o serviço de novo: o que já voltou fica online e é pulado. */
+function relinkar(extra, escopo) {
+  if (!binAtual) { return; }
+  var corpo = { caminho: binAtual.caminho, ids: escopo ? escopo.ids : idsSelecionados() };
+  if (escopo) { corpo.formas = escopo.formas; }
+  Object.keys(extra || {}).forEach(function (k) { corpo[k] = extra[k]; });
+  return comIndicador(postar("/carta/relink", corpo)).then(function (d) {
+    if (d.cancelado) { return; }
+    if (!d.ok) { faixa("erro", "Relinkar", esc(d.motivo || "não deu certo")); return; }
+    lerArquivos(true);
+    faixa(d.faltam.length || d.empates.length ? "warn" : "", "Relinkar", contaDoRelink(d));
+    seguirRelink(d, corpo.destino, escopo);
+  }, function () { faixa("erro", "Relinkar", "Não consegui falar com o serviço do Ciclo Assist."); });
+}
+
+function contaDoRelink(d) {
+  var partes = [];
+  var porVolume = d.religadas.filter(function (x) { return x.por.indexOf("mesmo caminho") === 0; }).length;
+  if (d.religadas.length) {
+    partes.push("<b>" + d.religadas.length + "</b> religada" + (d.religadas.length === 1 ? "" : "s") +
+      (porVolume ? " (" + porVolume + " pelo mesmo caminho em outro volume)" : ""));
+  }
+  if (d.ja_online) { partes.push(d.ja_online + " já estava" + (d.ja_online === 1 ? "" : "m") + " online aqui"); }
+  if (d.empates.length) { partes.push("<b>" + d.empates.length + "</b> com mais de um candidato: é sua a escolha"); }
+  if (d.faltam.length) { partes.push("<b>" + d.faltam.length + "</b> ainda offline: " + nomes(d.faltam.map(function (x) { return x.nome; }))); }
+  if (d.pergunta) { partes.push(d.pergunta.midias + " esperando você dizer qual forma"); }
+  if (!d.completo) { partes.push("⚠️ a busca na pasta parou no prazo"); }
+  return partes.join(" · ") || "Nada a relinkar: nenhuma mídia offline na seleção.";
+}
+
+function seguirRelink(d, destino, escopo) {
+  if (d.pergunta) {
+    dialogo("Relinkar mídia", d.pergunta.midias + (d.pergunta.midias === 1 ? " mídia tem" : " mídias têm") +
+      " mais de uma forma, e esta máquina ainda não usou nenhuma delas. Qual relinkar?", "Relinkar",
+      d.pergunta.opcoes.map(function (o) {
+        return '<label class="opcao"><input type="radio" name="formaRelink" value="' + esc(o.forma) + '"> ' + esc(o.texto) + "</label>";
+      }).join(""),
+      function () {
+        // ⛔ nenhuma marcada de saída (pilotado, 28/11: "os originais" vinha marcado — um palpite pelo editor)
+        var r = document.querySelector('input[name="formaRelink"]:checked');
+        if (!r) { return Promise.reject("escolha uma das formas"); }
+        setTimeout(function () { relinkar({ destino: r.value }, escopo); }, 0);
+      });
+    return;
+  }
+  if (d.empates.length) { dialogoDosEmpates(d.empates); return; }
+  var semPasta = d.faltam.filter(function (x) { return x.forma && !d.pasta; });
+  if (semPasta.length) {
+    var uma = semPasta.length === 1;
+    dialogo("Relinkar mídia", (uma ? "1 mídia não voltou" : semPasta.length + " mídias não voltaram") +
+      " pelo mesmo caminho em outro volume. Indique a pasta onde " + (uma ? "ela está" : "elas estão") + ": o programa só abre os arquivos que podem ser " +
+      (uma ? "ela" : "elas") + " e casa pela identidade (nome, TC, duração, imagem).",
+      "Procurar numa pasta…", "", function () {
+        var extra = { procurar: true };
+        if (destino) { extra.destino = destino; }
+        setTimeout(function () { relinkar(extra, escopo); }, 0);
+      });
+  }
+}
+
+/* "Adicionar referência" (5.5): qual forma (nenhuma marcada) → a pasta (o seletor do sistema) → o que casou entra como
+   forma desta máquina; nada sai. Sem linhas selecionadas na aba Arquivos, vale para todas as mídias da seleção. */
+function adicionarReferencia(escopo) {
+  if (!binAtual) { return; }
+  var ids = escopo ? escopo.ids : idsSelecionados();
+  var quantas = escopo ? ids.length + (ids.length === 1 ? " mídia selecionada" : " mídias selecionadas") : "as mídias da seleção";
+  // os nomes das opções (autor, 2026-11-28): "mídia original", "mídia convertida", "mídia OP-Atom"
+  var opcoes = [["original", "mídia original"], ["trabalho", "mídia convertida"], ["avid", "mídia OP-Atom"]];
+  var uma = escopo && ids.length === 1;
+  dialogo("Adicionar referência", "Para " + quantas + ": o que você vai indicar? Depois de Escolher a pasta, o programa só abre os arquivos que podem ser " +
+    (uma ? "ela" : "elas") + " e casa pela identidade; nenhuma referência que já existe sai.",
+    "Escolher a pasta…", opcoes.map(function (o) {
+      return '<label class="opcao"><input type="radio" name="formaAdicionar" value="' + o[0] + '"> ' + esc(o[1]) + "</label>";
+    }).join(""),
+    function () {
+      var r = document.querySelector('input[name="formaAdicionar"]:checked');
+      if (!r) { return Promise.reject("escolha o que você vai indicar"); }
+      var forma = r.value;
+      setTimeout(function () {
+        comIndicador(postar("/carta/referencia/adicionar", { caminho: binAtual.caminho, ids: ids, forma: forma })).then(function (d) {
+          if (d.cancelado) { return; }
+          if (!d.ok) { faixa("erro", "Adicionar referência", esc(d.motivo || "não deu certo")); return; }
+          lerArquivos(true);
+          var partes = [];
+          if (d.adicionadas.length) { partes.push("<b>" + d.adicionadas.length + "</b> adicionada" + (d.adicionadas.length === 1 ? "" : "s")); }
+          if (d.ja_tinham) { partes.push(d.ja_tinham + " já tinha" + (d.ja_tinham === 1 ? "" : "m") + " essa forma aqui"); }
+          if (d.empates.length) { partes.push("<b>" + d.empates.length + "</b> com mais de um candidato: é sua a escolha"); }
+          if (d.faltam.length) { partes.push("<b>" + d.faltam.length + "</b> sem arquivo na pasta: " + nomes(d.faltam.map(function (x) { return x.nome; }))); }
+          if (!d.completo) { partes.push("⚠️ a busca na pasta parou no prazo"); }
+          faixa(d.faltam.length || d.empates.length ? "warn" : "", "Adicionar referência", partes.join(" · ") || "nada a adicionar");
+          if (d.empates.length) { dialogoDosEmpates(d.empates); }
+        }, function () { faixa("erro", "Adicionar referência", "Não consegui falar com o serviço do Ciclo Assist."); });
+      }, 0);
+    });
+}
+
+/* ── "Indicar arquivo…" (5.6): o editor aponta o arquivo certo de UMA mídia. A forma (pré-marcada só quando a mídia tem uma
+   forma só, ou quando ele selecionou a linha de uma forma: aí não é palpite) → o seletor de arquivo → as provas:
+   RECUSA (o impossível, com o porquê), CONFIRMA (os números lado a lado e "É esta mesmo") ou ACEITA. A antiga fica. */
+var FORMAS_EDITOR = [["original", "mídia original"], ["trabalho", "mídia convertida"], ["avid", "mídia OP-Atom"]];
+function indicarArquivo(escopo) {
+  if (!escopo || escopo.ids.length !== 1 || !binAtual || !arq.dados) { return; }
+  var id = escopo.ids[0], m = arq.dados.midias.filter(function (x) { return x.id === id; })[0]; if (!m) { return; }
+  var kinds = {}; m.formas.forEach(function (f) { kinds[f.forma] = true; });
+  var apontada = (escopo.formas[id] || [])[0] || (Object.keys(kinds).length === 1 ? Object.keys(kinds)[0] : "");
+  dialogo("Indicar arquivo", "Para " + m.nome + ": que forma é o arquivo que você vai indicar? A referência que a mídia já tem não sai; a indicada entra ao lado.",
+    "Escolher o arquivo…", FORMAS_EDITOR.map(function (o) {
+      return '<label class="opcao"><input type="radio" name="formaIndicar" value="' + o[0] + '"' + (o[0] === apontada ? " checked" : "") + "> " + esc(o[1]) + "</label>";
+    }).join(""),
+    function () {
+      var r = document.querySelector('input[name="formaIndicar"]:checked');
+      if (!r) { return Promise.reject("escolha a forma do arquivo"); }
+      var forma = r.value;
+      setTimeout(function () { pedirIndicar(m, forma, null, false); }, 0);
+    });
+}
+function tabelaDasProvas(ps) {
+  return '<table class="provas"><thead><tr><th></th><th>na mídia</th><th>no arquivo</th><th></th></tr></thead><tbody>' + ps.map(function (p) {
+    var s = p.bate === true ? '<span class="ok">bate</span>' : p.bate === false ? '<span class="nao">não bate</span>' : '<span class="nm-">não medido</span>';
+    return "<tr><td>" + esc(p.criterio) + "</td><td>" + esc(p.midia) + "</td><td>" + esc(p.arquivo) + "</td><td>" + s + "</td></tr>";
+  }).join("") + "</tbody></table>";
+}
+function pedirIndicar(m, forma, arquivos, confirmar) {
+  var corpo = { caminho: binAtual.caminho, midia: m.id, forma: forma, confirmar: confirmar };
+  if (arquivos) { corpo.arquivos = arquivos; }
+  return comIndicador(postar("/carta/referencia/indicar", corpo)).then(function (d) {
+    if (d.cancelado) { return; }
+    if (!d.ok) { faixa("erro", "Indicar arquivo", esc(d.motivo || "não deu certo")); return; }
+    var nome = esc(d.arquivos[0].split(/[\\/]/).pop());
+    if (d.nivel === "recusa") {
+      faixa("erro", "Indicar arquivo", nome + " não serve para " + esc(m.nome) + ": " + esc(d.porque));
+      dialogo("Indicar arquivo: recusado", nome + " não serve para " + m.nome + ": " + d.porque + ".", "Entendi", tabelaDasProvas(d.provas), function () {});
+      $("dCancelar").hidden = true;
+      return;
+    }
+    if (d.nivel === "confirma" && !d.gravada) {
+      dialogo("Indicar arquivo: confira", nome + " difere de " + m.nome + ": " + d.porque, "É esta mesmo", tabelaDasProvas(d.provas), function () {
+        setTimeout(function () { pedirIndicar(m, forma, d.arquivos, true); }, 0);
+      });
+      return;
+    }
+    lerArquivos(true);
+    faixa(d.gravada ? "" : "warn", "Indicar arquivo", d.gravada ? nome + " indicado para " + esc(m.nome) + " (" + esc(d.por) + "); a referência antiga continua" : esc(d.porque));
+  }, function () { faixa("erro", "Indicar arquivo", "Não consegui falar com o serviço do Ciclo Assist."); });
+}
+
+function dialogoDosEmpates(empates) {
+  var html = empates.map(function (e, i) {
+    return '<fieldset class="empate"><legend>' + esc(e.nome) + "</legend>" + e.candidatos.map(function (c, j) {
+      var nome = c.arquivos[0].split(/[\\/]/).slice(-2).join("/");
+      return '<label class="opcao" title="' + esc(c.arquivos.join("\n")) + '"><input type="radio" name="emp' + i + '" value="' + j + '"> <span><code>' + esc(nome) + "</code>" +
+        (c.porque ? '<br><small>' + esc(c.porque) + "</small>" : "") + "</span></label>";
+    }).join("") + '<label class="opcao"><input type="radio" name="emp' + i + '" value="" checked> deixar offline</label></fieldset>';
+  }).join("");
+  dialogo("Relinkar mídia: é sua a escolha", "Mais de um arquivo pode ser cada uma destas mídias, e nada os separou. O programa não escolhe por palpite: as que você deixar offline continuam como estão.",
+    "Usar os escolhidos", '<div class="empates">' + html + "</div>", function () {
+      var pedidos = [];
+      empates.forEach(function (e, i) {
+        var r = document.querySelector('input[name="emp' + i + '"]:checked');
+        if (r && r.value !== "") {
+          pedidos.push(postar("/carta/relink/escolher", { caminho: binAtual.caminho, midia: e.id, forma: e.forma, arquivos: e.candidatos[+r.value].arquivos }));
+        }
+      });
+      return Promise.all(pedidos).then(function (rs) {
+        var ruins = rs.filter(function (r) { return !r.ok; });
+        lerArquivos(true);
+        if (ruins.length) { return Promise.reject(ruins[0].motivo); }
+        if (pedidos.length) { faixa("", "Relinkar", "<b>" + pedidos.length + "</b> religada" + (pedidos.length === 1 ? "" : "s") + " pela sua escolha"); }
+      });
+    });
+}
+
+/* Ir ao item referenciado: se ele já está À VISTA (na mesma bin, ou num grupo aberto), é ali; senão, a bin onde ele mora.
+   Removido da vista e sem o interruptor: dito, nunca um clique que não faz nada. */
 var selecionarAoLer = null;
 function irPara(id, mora, oculta) {
-  if (linhasNaTela.some(function (x) { return x.id === id; })) {
-    selecionadas = {}; selecionadas[id] = true; desenharLista(); rolarAte(id); return;
-  }
-  if (oculta) { faixa("", "Carta", "Esse item foi removido da vista: ligue Mostrar clipes referenciados para vê-lo aqui."); return; }
-  abertas = [mora]; ancora = mora; selecionadas = {}; selecionarAoLer = id;
-  desenharArvore(); vista = []; ultimaLista = ""; desenharLista(); lerConteudo();
+  var la = linhasNaTela.filter(function (x) { return x.id === id; })[0];
+  if (la) { selecionadas = {}; selecionar(la); marcarSelecao(); rolarAte(la.chave); return; }
+  if (oculta) { faixa("", "Carta", "Esse item foi removido da vista: ligue Mostrar clipes referenciados e abra o grupo que o usa para vê-lo aqui."); return; }
+  selecionarAoLer = id;
+  navegar(absDe(mora));
 }
-function rolarAte(id) {
-  var i = linhasNaTela.findIndex(function (x) { return x.id === id; });
+function rolarAte(chave) {
+  var i = linhasNaTela.findIndex(function (x) { return x.chave === chave; });
   var tr = document.querySelector('tr.linha[data-i="' + i + '"]');
   if (tr) { tr.scrollIntoView({ block: "nearest" }); }
 }
 
 $("linhas").addEventListener("click", function (e) {
+  var seta = e.target.closest(".seta-g");
+  if (seta) {
+    var ch = seta.dataset.grupo, lg = linhasNaTela.filter(function (x) { return x.chave === ch; })[0];
+    abertos[ch] = !(lg && lg.aberto);
+    desenharLista(); return;
+  }
+  var mais = e.target.closest("tr.mais[data-mais]");
+  if (mais) { pedirMais(mais); return; }
   var tr = e.target.closest("tr.linha"); if (!tr) { return; }
-  var i = +tr.dataset.i, id = linhasNaTela[i].id;
-  if (e.metaKey || e.ctrlKey) {
-    if (selecionadas[id]) { delete selecionadas[id]; } else { selecionadas[id] = true; }
-  } else if (e.shiftKey && Object.keys(selecionadas).length) {
-    var marcadas = linhasNaTela.map(function (l, k) { return selecionadas[l.id] ? k : -1; }).filter(function (k) { return k >= 0; });
-    var a = Math.min.apply(null, marcadas.concat([i])), b = Math.max.apply(null, marcadas.concat([i]));
-    selecionadas = {};
-    for (var k = a; k <= b; k++) { selecionadas[linhasNaTela[k].id] = true; }
-  } else { selecionadas = {}; selecionadas[id] = true; }
-  desenharLista();
+  var i = +tr.dataset.i, l = linhasNaTela[i];
+  var ancora = ancoraTab && linhasNaTela.map(function (x) { return x.chave; }).indexOf(ancoraTab);
+  if ((e.metaKey || e.ctrlKey) && !e.shiftKey) {
+    if (selecionadas[l.chave]) { delete selecionadas[l.chave]; } else { selecionar(l); }
+    ancoraTab = l.chave;
+  } else if (e.shiftKey && ancora !== null && ancora >= 0) {
+    if (!shiftSoma(e)) { selecionadas = {}; }
+    for (var k = Math.min(ancora, i); k <= Math.max(ancora, i); k++) { selecionar(linhasNaTela[k]); }
+  } else { selecionadas = {}; selecionar(l); ancoraTab = l.chave; }
+  marcarSelecao();
+});
+
+/* ⭐ Shift e Cmd/Ctrl como no SISTEMA (autor, 2026-11-29): Cmd/Ctrl+clique liga e desliga uma linha (e vira a âncora);
+   Shift+clique marca da âncora até a linha. No MAC (Finder) o Shift SOMA a faixa ao que já estava marcado; no WINDOWS
+   (Explorer) a faixa SUBSTITUI, e Ctrl+Shift soma. A âncora da tabela é a CHAVE da linha (sobrevive a um redesenho). */
+var NO_MAC = /Mac/i.test(navigator.platform || navigator.userAgent);
+var ancoraTab = null;
+function shiftSoma(e) { return NO_MAC || e.ctrlKey || e.metaKey; }
+
+/* ⭐ DESMARCAR na tabela (autor, 2026-11-29): o clique num vazio da área da tabela (fora das linhas e dos títulos), como no
+   Finder e na bin do Avid; sobra sempre um pedaço vazio embaixo da lista (`.tabela-caixa` com folga). Esc faz o mesmo. */
+function desmarcarTabela() {
+  if (!Object.keys(selecionadas).length) { return false; }
+  selecionadas = {}; ancoraTab = null; marcarSelecao();
+  return true;
+}
+$("caixa").addEventListener("click", function (e) {
+  if (e.target.closest("tr, thead, .solte") || e.metaKey || e.ctrlKey || e.shiftKey) { return; }
+  desmarcarTabela();
 });
 
 $("titulos").addEventListener("dblclick", function (e) {
   if (e.target.closest(".alca")) { return; }
-  var th = e.target.closest("th"); if (!th || !th.dataset.col) { return; }
+  var th = e.target.closest("th"); if (!th || !th.dataset.col || th.dataset.col === "mini") { return; }
   ordem = ordem && ordem.col === th.dataset.col ? { col: ordem.col, dir: -ordem.dir } : { col: th.dataset.col, dir: 1 };
   desenharLista();
 });
@@ -346,39 +1699,72 @@ $("titulos").addEventListener("mousedown", function (e) {
   tabela.style.width = "max-content";
   alca.classList.add("puxando");
   function mover(ev) { cols[idx].style.width = Math.max(36, w0 + ev.clientX - x0) + "px"; }
-  function soltar() { alca.classList.remove("puxando"); removeEventListener("mousemove", mover); removeEventListener("mouseup", soltar); }
+  function soltar() {
+    alca.classList.remove("puxando"); removeEventListener("mousemove", mover); removeEventListener("mouseup", soltar);
+    // ⭐ as larguras também ficam salvas na pasta da bin (com as colunas)
+    cols.forEach(function (c) { largurasBin[c.dataset.col] = Math.round(parseFloat(c.style.width)); });
+    gravarColunas();
+  }
   addEventListener("mousemove", mover); addEventListener("mouseup", soltar);
 });
 
-// duplo clique num caminho conhecido: a pasta no Finder/Explorer com o arquivo marcado (o serviço confere o caminho)
+// as caixas de marcar dos menus da aba Arquivos: o filtro e as colunas mudam a lista na hora, com o menu aberto
+$("detalhe").addEventListener("change", function (e) {
+  var x = e.target;
+  if (x.dataset.grupo) {
+    if (x.checked) { filtroArq[x.dataset.grupo][x.dataset.valor] = true; } else { delete filtroArq[x.dataset.grupo][x.dataset.valor]; }
+    selArq = {}; ancoraArq = null; montarLinhasArq(); return;
+  }
+  if (x.dataset.col && x.closest("#popColunasArq")) {
+    var ordemCols = COLS_ARQ.map(function (c) { return c.id; });
+    colunasArq = colunasArq.filter(function (c) { return c !== x.dataset.col; });
+    if (x.checked) { colunasArq.push(x.dataset.col); }
+    colunasArq.sort(function (a, b) { return ordemCols.indexOf(a) - ordemCols.indexOf(b); });
+    if (ordemArq && colunasArq.indexOf(ordemArq.col) < 0 && ordemArq.col !== "nome") { ordemArq = null; }
+    guardarColunasArq(); desenharCabArq(); montarLinhasArq();
+  }
+});
+
+// a LARGURA de cada coluna da aba Arquivos: a alça no título (duplo clique nela volta ao padrão); fica nesta máquina
+$("detalhe").addEventListener("mousedown", function (e) {
+  var alca = e.target.closest(".alca-arq"); if (!alca) { return; }
+  e.preventDefault(); e.stopPropagation();
+  var th = alca.parentElement, col = th.dataset.col, x0 = e.clientX, w0 = th.getBoundingClientRect().width;
+  alca.classList.add("puxando");
+  function mover(ev) { largurasArq[col] = Math.round(Math.max(48, Math.min(1200, w0 + ev.clientX - x0))); gradeArq(); }
+  function soltar() { alca.classList.remove("puxando"); removeEventListener("mousemove", mover); removeEventListener("mouseup", soltar); guardarColunasArq(); }
+  addEventListener("mousemove", mover); addEventListener("mouseup", soltar);
+});
+
+// duplo clique no TÍTULO de uma coluna da aba Arquivos: ordena por ela (de novo: inverte) — como na área central
 $("detalhe").addEventListener("dblclick", function (e) {
-  var tr = e.target.closest("tr[data-arquivos]"); if (!tr || tr.classList.contains("ausente")) { return; }
+  var alca = e.target.closest(".alca-arq");
+  if (alca) { delete largurasArq[alca.parentElement.dataset.col]; guardarColunasArq(); gradeArq(); return; }
+  var th = e.target.closest(".th-arq[data-col]"); if (!th) { return; }
+  var c = th.dataset.col;
+  ordemArq = ordemArq && ordemArq.col === c ? { col: c, dir: -ordemArq.dir } : { col: c, dir: 1 };
+  ancoraArq = null;                                        // a seleção fica (é por mídia, não por posição)
+  desenharCabArq(); montarLinhasArq();
+});
+
+// duplo clique num arquivo da aba Arquivos: a pasta no Finder/Explorer com ele marcado (o serviço confere o caminho)
+$("detalhe").addEventListener("dblclick", function (e) {
+  var tr = e.target.closest(".vl[data-arquivos]"); if (!tr || e.target.closest(".seta-g")) { return; }
+  var li = linhasArq[+tr.dataset.i], f = li && (li.f || (li.m.formas.length === 1 ? li.m.formas[0] : null));
+  if (!f || f.estado !== "online") { faixa("", "Arquivos", "Esse arquivo não está acessível nesta máquina."); return; }
   postar("/carta/revelar", comProjeto({ arquivos: JSON.parse(tr.dataset.arquivos) })).then(function (d) {
     if (!d.ok) { faixa("erro", "Não abri", esc(d.motivo)); }
   });
 });
 
-/* ── Ctrl/Cmd+A: tudo do painel que o editor clicou por último (autor, 13/11) ──
-   Na árvore, todas as pastas (as visíveis, na ordem: vira a pasta virtual); na lista, todas as linhas. ⛔ Num campo de
-   texto o atalho é do campo (selecionar o texto), e com diálogo aberto não mexe em nada atrás dele. */
-
-var painelAtivo = "lista";
-$("arvore").closest(".arvore").addEventListener("mousedown", function () { painelAtivo = "arvore"; });
-$("caixa").addEventListener("mousedown", function () { painelAtivo = "lista"; });
-$("detalhe").addEventListener("mousedown", function () { painelAtivo = "lista"; });
+/* ── Ctrl/Cmd+A: todas as linhas à vista (autor, 13/11) ──
+   ⛔ Num campo de texto o atalho é do campo (selecionar o texto), e com diálogo aberto não mexe em nada atrás dele. */
 
 function selecionarTudo() {
-  if (!$("dialogoFundo").hidden || !projeto || $("corpo").hidden) { return false; }
-  if (painelAtivo === "arvore") {
-    abertas = pastas.filter(function (p, i) { return visivelNaArvore(i); }).map(function (p) { return p.caminho; });
-    ancora = abertas.length ? abertas[0] : null;
-    selecionadas = {};
-    desenharArvore(); vista = []; ultimaLista = ""; desenharLista(); lerConteudo();
-  } else {
-    selecionadas = {};
-    linhasNaTela.forEach(function (l) { selecionadas[l.id] = true; });
-    desenharLista();
-  }
+  if (!$("dialogoFundo").hidden || !projeto || !binAtual) { return false; }
+  selecionadas = {};
+  linhasNaTela.forEach(selecionar);
+  marcarSelecao();
   return true;
 }
 function emCampo(alvo) { return !!(alvo && alvo.closest && alvo.closest("input, textarea, select, [contenteditable]")); }
@@ -404,11 +1790,13 @@ document.addEventListener("selectstart", function (e) {
 /* ── "Importar para X" (autor, 2026-11-14) ─────────────────────────────────
    X = o NLE aberto e conectado (`/conexao`), nunca "Importar" sozinho. Leva a seleção ao projeto aberto nele, para a
    bin selecionada (ou a aberta por último), DIRETO: sem resumo nem confirmação, e só o ERRO aparece (o que ficou de fora
-   vai para o diário do projeto). Hoje: UMA timeline, para o Premiere (`/carta/premiere/importar`). */
+   vai para o diário do projeto). Hoje: UMA timeline, para o Premiere (`/carta/premiere/importar`), o Baselight (pergunta
+   como) e o Media Composer (pergunta EM QUAL BIN: `/carta/avid/importar`, a garantia do arrasto — a C4). */
 
 var NOME_DO_NLE = { premiere: "o Premiere", avid: "o Media Composer", resolve: "o Resolve", baselight: "o Baselight" };
 var nleConectado = "";       // "premiere" · "avid" · "resolve" · "baselight" · ""
 var importando = false;
+var nleImportando = "";      // o NLE da importação em curso (o botão não some enquanto ela anda)
 
 function lerConexao() {
   if (document.hidden) { return Promise.resolve(); }
@@ -421,18 +1809,21 @@ function lerConexao() {
 /* null = pode; senão a frase que diz por que não */
 function porQueNaoImporta() {
   if (!nleConectado) { return "Nenhum NLE aberto e conectado."; }
-  if (nleConectado !== "premiere" && nleConectado !== "baselight") {
-    return "Importar para " + NOME_DO_NLE[nleConectado] + " ainda não existe: hoje só para o Premiere e o Baselight.";
+  if (nleConectado === "resolve") {
+    return "Importar para " + NOME_DO_NLE[nleConectado] + " ainda não existe: hoje para o Premiere, o Media Composer e o Baselight.";
   }
-  var sel = linhasNaTela.filter(function (l) { return selecionadas[l.id]; });
+  var sel = linhasSelecionadas();
   if (!sel.length) { return "Selecione uma timeline."; }
   if (sel.length > 1 || !sel[0].timeline) { return "Por enquanto vai UMA timeline por vez (mídia, subclipe e multicam ainda não)."; }
-  if (sel[0].status === "err") { return "Esta timeline usa mídia que não está nesta máquina."; }
+  // no MC a mídia que não está nesta máquina entra OFFLINE, à vista na bin (e dito): não impede
+  if (sel[0].status === "err" && nleConectado !== "avid") { return "Esta timeline usa mídia que não está nesta máquina."; }
   return null;
 }
 
 function desenharImportar() {
   var b = $("botaoImportar");
+  // com uma importação em curso o botão FICA: o MC ocupado responde "não conectado" à `/conexao` e o andamento sumia
+  if (importando && nleImportando) { b.hidden = false; b.disabled = true; b.classList.add("trabalhando"); return; }
   b.hidden = !nleConectado;
   if (!nleConectado) { return; }
   var alvo = NOME_DO_NLE[nleConectado];
@@ -445,18 +1836,90 @@ function desenharImportar() {
 
 function importar() {
   if (importando || porQueNaoImporta()) { return; }
-  var l = linhasNaTela.filter(function (x) { return selecionadas[x.id]; })[0];
+  var l = linhasSelecionadas()[0];
   if (nleConectado === "baselight") { perguntarBaselight(l); return; }
+  if (nleConectado === "avid") { perguntarAvid(l); return; }
   importando = true; desenharImportar();
-  postar("/carta/premiere/importar", comProjeto({ id: l.id })).then(function (r) {
+  comTarefa("premiere", "Premiere", "Importando " + l.nome, function (id) {
+    return postar("/carta/premiere/importar", comProjeto({ id: l.id, tarefa: id }));
+  }).then(function (r) {
     importando = false; desenharImportar();
-    if (!r.ok) { faixa("erro", "Premiere", "Não importei " + esc(l.nome) + ": " + esc(r.motivo)); }
+    var s = r.tarefa ? " (" + Math.round(r.tarefa.segundos) + " s)" : "";
+    if (r.cancelado) { faixa("erro", "Premiere", "Cancelado: " + esc(l.nome) + " não foi importada" + (r.tarefa && r.tarefa.etapa ? " (parou em: " + esc(r.tarefa.etapa) + ")" : "") + "."); }
+    else if (!r.ok) { faixa("erro", "Premiere", "Não importei " + esc(l.nome) + ": " + esc(r.motivo)); }
+    else { faixa("premiere", "Premiere", "Importada " + esc(l.nome) + s + ". O que ficou de fora está no registro da Carta."); }
   }, function () {
     importando = false; desenharImportar();
     faixa("erro", "Premiere", "Não consegui falar com o serviço do Ciclo Assist.");
   });
 }
 $("botaoImportar").addEventListener("click", importar);
+
+/* ── o Media Composer (a C4, plano 2026-11-27-carta-bilateral) ──────────────
+   O botão é a GARANTIA do arrasto (autor): pergunta em qual bin — uma do projeto aberto (a sugerida é a que o editor
+   mexeu por último) ou uma nova — e escreve lá a timeline, os masters online ocultos e os offline à vista. */
+function perguntarAvid(l) {
+  postar("/carta/avid/bins", {}).then(function (j) {
+    if (!j.ok) { faixa("erro", "Media Composer", "Não consegui ler as bins do projeto: " + esc(j.motivo)); return; }
+    var opcoes = (j.bins || []).map(function (b) {
+      return '<option value="' + esc(b) + '"' + (b === j.sugerida ? " selected" : "") + ">" + esc(b.replace(/\.avb$/, "")) + "</option>";
+    }).join("");
+    var temBins = (j.bins || []).length > 0;
+    dialogo("Levar " + l.nome + " ao Media Composer",
+      "A timeline entra na bin com os masters online ocultos e os que não estão nesta máquina à vista (offline).",
+      "Importar",
+      '<label class="opcao"><input type="radio" name="ondeAvid" value="bin"' + (temBins ? " checked" : " disabled") + "> Numa bin do projeto</label>" +
+      '<label>Bin<select id="campoBinAvid"' + (temBins ? "" : " disabled") + ">" + opcoes + "</select></label>" +
+      '<label class="opcao"><input type="radio" name="ondeAvid" value="nova"' + (temBins ? "" : " checked") + "> Numa bin nova</label>" +
+      '<label>Nome da bin nova<input id="campoNovaAvid" autocomplete="off" value="' + esc(l.nome) + '"></label>',
+      function () {
+        var onde = (document.querySelector('input[name="ondeAvid"]:checked') || {}).value;
+        var corpo = { id: l.id };
+        if (onde === "nova") {
+          corpo.nova = $("campoNovaAvid").value.trim();
+          if (!corpo.nova) { return Promise.reject("dê um nome à bin nova"); }
+        } else {
+          corpo.bin = $("campoBinAvid").value;
+          if (!corpo.bin) { return Promise.reject("escolha a bin"); }
+        }
+        fecharDialogo();
+        importando = true; nleImportando = "avid"; desenharImportar();
+        $("botaoImportar").textContent = "Importando para o Media Composer…";
+        // ⛔ em SEGUNDO PLANO: a página pergunta o andamento (esperando a resposta, a janela desistia aos ~60 s com a
+        //   timeline já na bin — PRODA_CORTE, 172 s, 2026-11-27)
+        return postar("/carta/avid/importar", comProjeto(corpo)).then(function (r0) {
+          if (!r0.ok) { return { ok: false, motivo: r0.motivo }; }
+          return new Promise(function (pronto) {
+            (function perguntar() {
+              postar("/carta/avid/andamento", { trabalho: r0.trabalho }).then(function (st) {
+                if (st.fase === "feito") { pronto(Object.assign({ ok: true }, st.resultado)); return; }
+                if (st.fase === "erro") { pronto({ ok: false, motivo: st.motivo }); return; }
+                $("botaoImportar").textContent = "Importando… " + (st.etapa || "") + " (" + (st.segundos || 0) + " s)";
+                setTimeout(perguntar, 2000);
+              }, function () { setTimeout(perguntar, 3000); });
+            })();
+          });
+        }).then(function (r) {
+          importando = false; nleImportando = ""; desenharImportar();
+          if (!r.ok) { faixa("erro", "Media Composer", "Não importei " + esc(l.nome) + ": " + esc(r.motivo)); return; }
+          var PLURAL = { "efeito": "efeitos", "transição que vira dissolve": "transições que viram dissolve",
+                         "título ou efeito sem mídia": "títulos ou efeitos sem mídia" };
+          var fora = Object.keys(r.fora || {}).map(function (k) {
+            return r.fora[k] + " " + esc(r.fora[k] > 1 && PLURAL[k] ? PLURAL[k] : k); }).join(" · ");
+          faixa(r.offline_a_vista || fora ? "aviso" : "", "Media Composer",
+                "“" + esc(r.nome) + "” na bin " + esc(String(r.bin || "").replace(/\.avb$/, "")) + ": " + (r.planos || 0) + " planos" +
+                (r.offline_a_vista ? " · " + r.offline_a_vista + " mídias offline à vista" : "") +
+                (fora ? ' <span class="detalhes">— fora: ' + fora + "</span>" : ""));
+        }, function () {
+          importando = false; nleImportando = ""; desenharImportar();
+          faixa("erro", "Media Composer", "Não consegui falar com o serviço do Ciclo Assist.");
+        });
+      });
+    // escolher na lista ou digitar o nome marca a opção certa
+    $("campoBinAvid").addEventListener("change", function () { document.querySelector('input[name="ondeAvid"][value="bin"]').checked = true; });
+    $("campoNovaAvid").addEventListener("input", function () { document.querySelector('input[name="ondeAvid"][value="nova"]').checked = true; });
+  }, function () { faixa("erro", "Media Composer", "Não consegui falar com o serviço do Ciclo Assist."); });
+}
 
 /* ── o Baselight (proposta 2026-11-22-baselight-no-app, etapa 3) ──────────
    O Baselight só RECEBE, então o Importar pergunta (autor): "Importar timeline" (as mídias da Carta, sem casar: a Carta
@@ -532,6 +1995,45 @@ function faixa(classe, origem, html) {
 }
 $("fecharFaixa").addEventListener("click", function () { $("faixa").hidden = true; });
 
+/* ── a TAREFA: a barra e o pânico (autor, 2026-11-29) ───────────────────────
+   O pedido leva um `tarefa` (o id daqui); enquanto ele não volta, a janela pergunta o andamento (`/carta/tarefa`) e
+   pinta a etapa, "N de M" com a barra (sem total: só o relógio — nada de 0 % parado), e "sem avançar há N s" em âmbar
+   depois de 10 s parada. Cancelar = `/carta/tarefa/cancelar`: para no próximo ponto seguro; o que já entrou fica. */
+var PARADA_S = 10;
+function idDeTarefa() { return "t" + Date.now().toString(36) + Math.random().toString(36).slice(2, 10); }
+function pintarTarefa(classe, origem, titulo, t) {
+  var parada = t && t.estado === "andando" && t.parada_ha > PARADA_S;
+  var partes = [esc(titulo)];
+  if (t && t.etapa) { partes.push(esc(t.etapa) + (t.de > 1 ? " " + t.feito + " de " + t.de : "")); }
+  if (t && t.estado === "cancelando") { partes.push("<em>cancelando: esperando o passo em andamento terminar</em>"); }
+  else if (parada) { partes.push("<em>sem avançar há " + Math.round(t.parada_ha) + " s</em>"); }
+  faixa(classe + (parada ? " parada" : ""), origem, partes.join(" · ") +
+    ' <span class="relogio">' + (t ? Math.round(t.segundos) : 0) + " s</span>");
+  var tr = $("faixaTrilho");
+  tr.hidden = !(t && t.de > 1);
+  if (!tr.hidden) { tr.firstChild.style.width = Math.max(2, Math.round(t.fracao * 100)) + "%"; }
+}
+function comTarefa(classe, origem, titulo, pedir) {
+  var id = idDeTarefa(), vivo = true, cancelar = $("faixaCancelar");
+  pintarTarefa(classe, origem, titulo, null);
+  cancelar.hidden = false; cancelar.disabled = false; cancelar.textContent = "Cancelar";
+  cancelar.onclick = function () {
+    cancelar.disabled = true; cancelar.textContent = "Cancelando…";
+    postar("/carta/tarefa/cancelar", { id: id }).catch(function () {});
+  };
+  (function perguntar() {
+    if (!vivo) { return; }
+    postar("/carta/tarefa", { id: id }).then(function (r) {
+      if (vivo && r.ok) { pintarTarefa(classe, origem, titulo, r.tarefa); }
+    }, function () {}).then(function () { if (vivo) { setTimeout(perguntar, 400); } });
+  })();
+  function fim(r) {
+    vivo = false; cancelar.hidden = true; cancelar.onclick = null; $("faixaTrilho").hidden = true;
+    return r;
+  }
+  return pedir(id).then(fim, function (e) { fim(); throw e; });
+}
+
 function nomes(lista) { return lista.slice(0, 6).map(esc).join(", ") + (lista.length > 6 ? " e mais " + (lista.length - 6) : ""); }
 function contaDoMandar(d, pasta) {
   var c = d.conta || {}, it = d.itens || {};
@@ -563,16 +2065,27 @@ function contaDoMandar(d, pasta) {
 
 var ORIGEM = { avid: "Media Composer", premiere: "Premiere", premiere_item: "Premiere" };
 
+/* o alvo de soltar: uma bin DA CARTA ABERTA nas colunas, ou a lista (a bin aberta) */
 function destinoEm(x, y) {
   var el = document.elementFromPoint(x, y);
-  var p = el && el.closest(".pasta");
-  if (p) { return { pasta: p.dataset.caminho, el: p }; }
-  if (el && el.closest(".direita")) { return abertas.length === 1 ? { pasta: abertas[0], lista: true } : { varias: true, lista: true }; }
+  var p = el && el.closest(".pasta-c[data-rel][data-bin]");
+  if (p) { return { pasta: p.dataset.rel, el: p }; }
+  if (el && el.closest(".direita") && !el.closest(".colunas, .barra-caminho") && binAtual) { return { pasta: binAtual.rel, lista: true }; }
   return null;
 }
 
+/* o cadeado do alvo de soltar, se for de OUTRA pessoa (a bin aberta: o da tela; uma bin nas colunas: o da coluna) */
+function cadeadoDoDestino(d) {
+  var c = null;
+  if (d.lista) { c = cadeadoAtual; }
+  else if (d.el) {
+    colunasNav.forEach(function (col) { (col.pastas || []).forEach(function (p) { if (p.caminho === d.el.dataset.ir) { c = p.cadeado; } }); });
+  }
+  return c && (c.estado === "de_outro" || c.estado === "parado") ? c : null;
+}
+
 function apagarRealce() {
-  document.querySelectorAll(".pasta.alvo").forEach(function (p) { p.classList.remove("alvo"); });
+  document.querySelectorAll(".pasta-c.alvo, .pasta-c.alvo-preso").forEach(function (p) { p.classList.remove("alvo", "alvo-preso"); });
   $("solte").hidden = true;
 }
 
@@ -587,35 +2100,48 @@ function mobIdsDe(n) {
 window.cartaArrasto = function (n) {
   if (!n || n.fase === "saiu") { apagarRealce(); return; }
   var origem = ORIGEM[n.tipo];
-  var d = projeto && !$("corpo").hidden ? destinoEm(n.x, n.y) : null;
+  var d = projeto ? destinoEm(n.x, n.y) : null;
+  var preso = d ? cadeadoDoDestino(d) : null;
   if (n.fase === "sobre") {
     apagarRealce();
     if (!origem || !d) { return; }
+    if (preso) {                                         // ⭐ (autor, 29/11) a Carta de outra pessoa diz ANTES de soltar
+      if (d.el) { d.el.classList.add("alvo-preso"); }
+      var sp = $("solte"); sp.hidden = false; sp.className = "solte preso";
+      sp.innerHTML = CAD_SVG[preso.estado] + "<b>Só leitura</b><br><small>aberta por " + esc(preso.quem || "outra pessoa") +
+        (preso.maquina ? " (" + esc(preso.maquina) + ")" : "") + "</small>";
+      return;
+    }
     if (d.el) { d.el.classList.add("alvo"); return; }
     var s = $("solte"); s.hidden = false; s.className = "solte" + (n.tipo === "avid" ? "" : " externo");
-    s.innerHTML = d.varias ? "Várias pastas na vista: solte sobre <b>&nbsp;uma pasta da árvore&nbsp;</b> para escolher o destino"
-      : "Solte para mandar para <b>&nbsp;" + esc(nomeDaPasta(d.pasta)) + "</b><br><small>do " + origem + "</small>";
+    s.innerHTML = "Solte para mandar para <b>&nbsp;" + esc(nomeDaPasta(d.pasta)) + "</b><br><small>do " + origem + "</small>";
     return;
   }
   if (n.fase !== "soltou") { return; }
   apagarRealce();
   if (!projeto) { return; }
-  if (n.tipo === "arquivos") { faixa("erro", "Finder", "A Carta recebe da bin do Media Composer ou do Premiere; arquivo solto do Finder/Explorer não entra por aqui."); return; }
+  if (n.tipo === "arquivos") { faixa("erro", "Finder", "A Carta Aberta recebe da bin do Media Composer ou do Premiere; arquivo solto do Finder/Explorer não entra por aqui."); return; }
   if (!origem || !d) { return; }
-  if (d.varias) { faixa("erro", origem, "Várias pastas na vista: solte sobre uma pasta da árvore para escolher o destino."); return; }
+  if (preso) {
+    faixa("erro", origem, "Não entrou: a Carta " + esc(nomeDaPasta(d.pasta)) + " está com " + esc(preso.quem || "outra pessoa") + ". " +
+      '<button type="button" class="botao" data-pedir="' + esc(absDe(d.pasta)) + '">Pedir para editar</button>');
+    return;
+  }
   var corpo = comProjeto({ pasta: d.pasta, nle: n.tipo === "avid" ? "avid" : "premiere" });
   if (n.tipo === "avid") {
     corpo.mob_ids = mobIdsDe(n);
     if (!corpo.mob_ids.length) { faixa("erro", origem, "O arrasto do Media Composer chegou sem nenhum clipe."); return; }
   }
   var classe = n.tipo === "avid" ? "avid" : "premiere";
-  faixa(classe, origem, "Mandando para " + esc(nomeDaPasta(d.pasta)) + '<span class="reticencias">…</span>');
-  postar("/carta/mandar", corpo).then(function (r) {
+  comTarefa(classe, origem, "Mandando para " + nomeDaPasta(d.pasta), function (id) {
+    corpo.tarefa = id;
+    return postar("/carta/mandar", corpo);
+  }).then(function (r) {
     if (!r.ok) { faixa("erro", origem, esc(r.motivo) + (r.sem_arquivo && r.sem_arquivo.length ? " (" + nomes(r.sem_arquivo) + ")" : "")); return; }
-    faixa(classe, origem, contaDoMandar(r, d.pasta));
+    faixa(classe, origem, (r.cancelado ? "<em>Cancelado.</em> O que já tinha entrado ficou: " : "") + contaDoMandar(r, d.pasta));
     /* a timeline com o mesmo nome e outro conteúdo PERGUNTA: a gaveta abre sozinha (autor, 2026-11-20) */
     var pergunta = r.itens && Object.keys(r.itens.a_decidir || {}).length;
-    lerArvore(false).then(lerConteudo).then(lerDecidir).then(function () {
+    depoisDoGesto("").then(lerDecidir).then(function () {
       if (pergunta && casos.length) { desenharCasos(); $("gaveta").hidden = false; }
     });
   }, function () { faixa("erro", origem, "Não consegui falar com o serviço do Ciclo Assist."); });
@@ -623,16 +2149,22 @@ window.cartaArrasto = function (n) {
 
 /* ── menus e diálogos ──────────────────────────────────────────────────── */
 
-function fecharMenus() { ["menuProjeto", "menuContexto"].forEach(function (m) { $(m).hidden = true; }); }
+function fecharMenus() {
+  ["menuProjeto", "menuContexto", "popColunas", "menuNav"].forEach(function (m) { $(m).hidden = true; });
+  document.querySelectorAll(".pop-arq").forEach(function (p) { p.hidden = true; });
+  $("botaoColunas").setAttribute("aria-expanded", "false");
+  $("abaNav").setAttribute("aria-expanded", "false");
+}
 
 function desenharMenuProjeto() {
-  var r = recentes.filter(function (p) { return !projeto || p.raiz !== projeto.raiz; });
-  $("menuProjeto").innerHTML = '<button type="button" data-acao="novo">Novo projeto…<small>nome e taxa; o local você escolhe</small></button>' +
-    '<button type="button" data-acao="abrir">Abrir projeto…<small>aponte a pasta de um projeto que existe</small></button>' +
-    (r.length ? '<hr><div class="rot">Recentes</div>' + r.map(function (p) {
-      return '<button type="button" data-raiz="' + esc(p.raiz) + '"' + (p.erro ? " disabled" : "") + ">" + esc(p.nome || p.raiz.split(/[\\/]/).pop()) +
-        "<small>" + esc(p.erro || p.raiz) + "</small></button>";
-    }).join("") : "");
+  // ⭐ (autor, 2026-11-28) o menu LIMPO: só as ações, sem as explicações nem os Recentes (o que estava na tela sobe pelos
+  //   Favoritos e pelas colunas); a explicação fica no título de cada uma, para quem pousa o mouse
+  $("menuProjeto").innerHTML =
+    '<button type="button" data-acao="novo" title="Nome e taxa; o local você escolhe">Novo projeto…</button>' +
+    '<button type="button" data-acao="abrir" title="Aponte a pasta de um projeto que existe">Abrir projeto…</button><hr>' +
+    '<button type="button" data-acao="importar" disabled title="Em breve. Hoje: arraste da bin do Media Composer ou do Premiere">Importar mídias…</button>' +
+    '<button type="button" data-acao="exportar" disabled title="Em breve. Hoje: “Importar para” leva a seleção ao NLE aberto">Exportar mídias…</button><hr>' +
+    '<button type="button" data-acao="ajustes" title="As configurações do Ciclo Assist (a seção Carta Aberta vem depois)">Configurações…</button>';
 }
 
 $("botaoProjeto").addEventListener("click", function (e) {
@@ -640,26 +2172,40 @@ $("botaoProjeto").addEventListener("click", function (e) {
   var m = $("menuProjeto"), estava = m.hidden;
   fecharMenus();
   if (!estava) { return; }
-  carregarRecentes().then(function () { desenharMenuProjeto(); m.hidden = false; });
+  desenharMenuProjeto(); m.hidden = false;
 });
 $("menuProjeto").addEventListener("click", function (e) {
   var b = e.target.closest("button"); if (!b) { return; }
   fecharMenus();
   if (b.dataset.acao === "novo") { dialogoNovo(); }
   else if (b.dataset.acao === "abrir") { pedirAbrir(); }
+  else if (b.dataset.acao === "ajustes") {
+    postar("/app/ajustes", { secao: "carta" }).then(function (d) {
+      if (!d.janela) { faixa("erro", "Configurações", "As configurações abrem pela janela do Ciclo Assist (aqui o app não está aberto)."); }
+    }, function () {});
+  }
   else if (b.dataset.raiz) {
     var p = recentes.filter(function (x) { return x.raiz === b.dataset.raiz; })[0];
-    if (p) { abrirProjeto(p, true); }
+    if (p) { abrirProjeto(p); }
   }
 });
-document.addEventListener("click", function (e) { if (!e.target.closest(".menu")) { fecharMenus(); } });
-document.addEventListener("keydown", function (e) { if (e.key === "Escape") { fecharMenus(); fecharDialogo(); } });
+document.addEventListener("click", function (e) { if (!e.target.closest(".menu, .pop-colunas, .pop-arq")) { fecharMenus(); } });
+document.addEventListener("keydown", function (e) {
+  if (e.key !== "Escape") { return; }
+  var algoAberto = !$("dialogoFundo").hidden || !!document.querySelector(".menu:not([hidden]), .pop-colunas:not([hidden])");
+  fecharMenus(); fecharDialogo();
+  // ⭐ sem menu nem diálogo aberto, o Esc DESMARCA (autor, 2026-11-29): primeiro a aba Arquivos, depois a tabela
+  if (algoAberto || emCampo(e.target)) { return; }
+  if (!desmarcarArq()) { desmarcarTabela(); }
+});
 
 var aoConfirmar = null;
 function dialogo(titulo, texto, ok, campos, confirmar) {
+  $("dCancelar").textContent = "Cancelar"; delete $("dCancelar").dataset.pedido; pedidoNoDialogo = null;
   $("dTitulo").textContent = titulo; $("dTexto").textContent = texto; $("dOk").textContent = ok; $("dOk").className = "botao principal";
   $("dCampos").innerHTML = campos || "";
   $("dErro").hidden = true;
+  $("dCancelar").hidden = false;
   $("dialogoFundo").hidden = false;
   aoConfirmar = confirmar;
   var primeiro = $("dCampos").querySelector("input");
@@ -687,7 +2233,7 @@ function dialogoNovo() {
       return postar("/carta/novo", { nome: nome, taxa: $("campoTaxa").value }).then(function (d) {
         if (d.cancelado) { return false; }
         if (!d.ok) { return Promise.reject(d.motivo); }
-        return abrirProjeto(d.projeto, true);
+        return abrirProjeto(d.projeto);
       });
     });
 }
@@ -695,15 +2241,29 @@ function dialogoNovo() {
 function pedirAbrir() {
   postar("/carta/abrir", {}).then(function (d) {
     if (d.cancelado) { return; }
-    if (!d.ok) { if (projeto) { faixa("erro", "Abrir", esc(d.motivo)); } else { mostrarSemProjeto(d.motivo); } return; }
-    abrirProjeto(d.projeto, true);
+    if (!d.ok) { faixa("erro", "Abrir", esc(d.motivo)); return; }
+    abrirProjeto(d.projeto);
   });
 }
 $("vazioNovo").addEventListener("click", dialogoNovo);
+$("novoProjetoIc").addEventListener("click", dialogoNovo);
 $("vazioAbrir").addEventListener("click", pedirAbrir);
 
 $("novaPasta").addEventListener("click", function () {
-  if (abertas.length === 1) { dialogoNovaPasta(abertas[0]); }
+  if (pastaAqui !== null) { dialogoNovaPasta(pastaAqui); }
+});
+$("novaBin").addEventListener("click", function () {
+  if (pastaAqui === null) { return; }
+  var dentro = pastaAqui;
+  dialogo("Nova Carta", "Dentro de " + nomeDaPasta(dentro) + ". A Carta é um arquivo só, com as mídias, os itens e as timelines; quem a abre primeiro edita.", "Criar",
+    '<label>Nome<input id="campoPasta" required autocomplete="off"></label>',
+    function () {
+      return postar("/carta/bin", comProjeto({ dentro: dentro, nome: $("campoPasta").value })).then(function (d) {
+        if (!d.ok) { return Promise.reject(d.motivo); }
+        colunaGuardada = {};
+        return lerArvore(false).then(function () { return navegar(d.caminho); });
+      });
+    });
 });
 
 /* ── C2 parte 2: Selecionar ›, remover, mover, as pastas (decisões do autor de 2026-11-13, no plano) ── */
@@ -719,31 +2279,96 @@ function detalheAberto(aberto) {
 }
 try { detalheAberto(localStorage.getItem("carta.detalhe") !== "0"); } catch (e) { detalheAberto(true); }
 $("abaDetalhe").addEventListener("click", function () { detalheAberto($("detalhe").hidden); });
+
+// ⭐ Recolher a NAVEGAÇÃO (autor, 2026-11-28): as colunas de pastas (e o divisor delas) somem, a Carta aberta fica com a
+//    altura toda e o layout menos tumultuado; o caminho segue na barra de cima. Lembrado nesta máquina, como o detalhe.
+// ⛔ O espaço que a navegação libera é da TABELA, nunca do detalhe (autor, 2026-11-28). O detalhe tem a altura guardada
+//    do último arrasto e, com a navegação à vista, a janela costuma encolhê-lo abaixo dela; sem a navegação ele voltava a
+//    ela e comia o espaço. Ao ocultar, o detalhe fica com a altura que TINHA NA TELA (só para esta vista, nada se grava);
+//    ao mostrar, volta o tamanho guardado.
+function navAberta(aberta) {
+  if (!aberta) {
+    $("colunas").hidden = false; $("divColunas").hidden = false;           // medir como estava, com a navegação
+    var h = $("detalhe").hidden ? 0 : $("detalhe").getBoundingClientRect().height;
+    if (h) { $("janela").style.setProperty("--h-detalhe", Math.round(h) + "px"); }
+  }
+  $("colunas").hidden = !aberta;
+  $("divColunas").hidden = !aberta;
+  if (aberta) {
+    $("janela").style.removeProperty("--h-detalhe");
+    aplicarTamanhos();
+  }
+  $("abaNav").setAttribute("aria-pressed", aberta ? "true" : "false");      // o ícone cheio = a navegação à vista
+  try { localStorage.setItem("carta.navegacao", aberta ? "1" : "0"); } catch (e) { /* só não lembra */ }
+}
+try { navAberta(localStorage.getItem("carta.navegacao") !== "0"); } catch (e) { navAberta(true); }
+
+/* ⭐ O MENU DA NAVEGAÇÃO (autor, 2026-11-29): o ícone abre um menu pequeno, como o "Agrupar/Ordenar" do Finder — ocultar
+   a navegação e a ORDEM das pastas nas colunas. A ordem vale para todas as colunas e para as setas do teclado, e fica
+   lembrada nesta máquina. Data = a mais recente primeiro (como no Finder). */
+var ORDENS_DE_PASTA = [["nome", "Nome (A–Z)"], ["nome-desc", "Nome (Z–A)"], ["mod", "Data de modificação"], ["criado", "Data de criação"]];
+function desenharMenuNav() {
+  $("menuNav").innerHTML = '<button type="button" role="menuitem" data-nav="alternar">' + ($("colunas").hidden ? "Mostrar navegação" : "Ocultar navegação") + "</button><hr>" +
+    '<div class="rot">Ordenar pastas por</div>' + ORDENS_DE_PASTA.map(function (o) {
+      return '<button type="button" role="menuitemradio" aria-checked="' + (ordemPastas === o[0]) + '" data-ordem="' + o[0] + '"><span class="marca">' +
+        (ordemPastas === o[0] ? "✓" : "") + "</span>" + o[1] + "</button>";
+    }).join("");
+}
+$("abaNav").addEventListener("click", function (e) {
+  e.stopPropagation();
+  var abrir = $("menuNav").hidden;
+  fecharMenus();
+  if (abrir) { desenharMenuNav(); $("menuNav").hidden = false; }
+  $("abaNav").setAttribute("aria-expanded", abrir ? "true" : "false");
+});
+$("menuNav").addEventListener("click", function (e) {
+  var b = e.target.closest("button"); if (!b) { return; }
+  if (b.dataset.nav === "alternar") { navAberta($("colunas").hidden); fecharMenus(); return; }
+  if (b.dataset.ordem) {
+    ordemPastas = b.dataset.ordem;
+    try { localStorage.setItem("carta.ordemPastas", ordemPastas); } catch (er) { /* só não lembra */ }
+    Object.keys(colunaGuardada).forEach(function (k) { ordenarPastas(colunaGuardada[k]); });
+    colunasNav.forEach(ordenarPastas);
+    trazerAVista = true;                        // reordenada, cada coluna rola até a pasta do caminho (ela mudou de lugar)
+    desenharColunas();
+    fecharMenus();
+  }
+});
 $("mostrarReferenciados").addEventListener("change", function () {
   try { localStorage.setItem("carta.referenciados", this.checked ? "1" : "0"); } catch (e) { /* só não lembra */ }
-  lerConteudo();
+  // ⭐ o indicador de carregamento enquanto a Carta monta a vista (autor, 2026-11-28): `comIndicador` o acende em todo
+  //   pedido da lista (a página, o grupo que abre)
+  grupos = {}; ultimaLista = "";
+  lerConteudo(true);
 });
 
-function idsSelecionados() { return Object.keys(selecionadas); }
-function marcar(ids) { selecionadas = {}; ids.forEach(function (i) { selecionadas[i] = true; }); desenharLista(); }
+/* marca as linhas À VISTA com estes ids (a mesma mídia debaixo de dois grupos acende nos dois) */
+function marcar(ids) {
+  var quer = {}; ids.forEach(function (i) { quer[i] = true; });
+  selecionadas = {};
+  linhasNaTela.forEach(function (l) { if (quer[l.id]) { selecionar(l); } });
+  marcarSelecao();
+}
+function idsMarcados() { var s = {}; idsSelecionados().forEach(function (i) { s[i] = true; }); return s; }
 
 /* O "Select Relatives" do Avid: entre as linhas VISÍVEIS, o que compõe as selecionadas — só o PRIMEIRO nível (autor). */
 var SELECIONAR = {
   tudo: function () { return linhasNaTela.map(function (l) { return l.id; }); },
   nenhum: function () { return []; },
-  inverter: function () { return linhasNaTela.filter(function (l) { return !selecionadas[l.id]; }).map(function (l) { return l.id; }); },
+  inverter: function () { return linhasNaTela.filter(function (l) { return !selecionadas[l.chave]; }).map(function (l) { return l.id; }); },
   sem_midia: function () { return linhasNaTela.filter(function (l) { return l.status === "err"; }).map(function (l) { return l.id; }); },
   referenciados: function () {
     var quer = {};
-    linhasNaTela.forEach(function (l) { if (selecionadas[l.id]) { (l.partes || []).forEach(function (p) { quer[p] = true; }); } });
+    linhasSelecionadas().forEach(function (l) { (l.partes || []).forEach(function (p) { quer[p] = true; }); });
     var visiveis = linhasNaTela.filter(function (l) { return quer[l.id]; }).map(function (l) { return l.id; });
     var fora = Object.keys(quer).filter(function (p) { return visiveis.indexOf(p) < 0; }).length;
-    if (fora) { faixa("", "Selecionar", fora + " referenciado(s) não estão à vista" + ($("mostrarReferenciados").checked ? "" : ": ligue Mostrar clipes referenciados para vê-los")); }
+    if (fora) { faixa("", "Selecionar", fora + " referenciado(s) não estão à vista" + ($("mostrarReferenciados").checked ? ": abra o grupo para vê-los" : ": ligue Mostrar clipes referenciados para vê-los")); }
     return visiveis;
   },
   quem_usa: function () {
+    var marcados = idsMarcados();
     return linhasNaTela.filter(function (l) {
-      return (l.partes || []).some(function (p) { return selecionadas[p]; });
+      return (l.partes || []).some(function (p) { return marcados[p]; });
     }).map(function (l) { return l.id; });
   }
 };
@@ -759,11 +2384,10 @@ function abrirMenuEm(menu, ev, html) {
 $("linhas").addEventListener("contextmenu", function (e) {
   var tr = e.target.closest("tr.linha"); if (!tr) { return; }
   e.preventDefault();
-  painelAtivo = "lista";
   var l = linhasNaTela[+tr.dataset.i];
-  if (!selecionadas[l.id]) { selecionadas = {}; selecionadas[l.id] = true; desenharLista(); }
+  if (!selecionadas[l.chave]) { selecionadas = {}; selecionar(l); marcarSelecao(); }
   var n = idsSelecionados().length;
-  var temItem = linhasNaTela.some(function (x) { return selecionadas[x.id] && x.item; });
+  var temItem = linhasSelecionadas().some(function (x) { return x.item; });
   abrirMenuEm($("menuContexto"), e, '<div class="rot">' + (n === 1 ? esc(l.nome) : n + " selecionadas") + "</div>" +
     '<div class="sub"><button type="button">Selecionar</button><div class="menu">' +
       '<button type="button" data-sel="tudo">Tudo</button><button type="button" data-sel="nenhum">Nenhum</button>' +
@@ -773,20 +2397,32 @@ $("linhas").addEventListener("contextmenu", function (e) {
     "</div></div>" +
     (nleConectado ? '<button type="button" data-acao="importar"' + (porQueNaoImporta() ? " disabled" : "") + ">Importar para " + NOME_DO_NLE[nleConectado] +
       "<small>" + esc(porQueNaoImporta() || "na bin selecionada, ou na aberta por último") + "</small></button><hr>" : "") +
-    '<button type="button" data-acao="mover">Mover para…<small>ou puxe para uma pasta da árvore</small></button><hr>' +
-    '<button type="button" class="perigo" data-acao="remover">Remover da vista<small>nenhum arquivo é tocado; quem usa continua usando</small></button>');
+    '<button type="button" data-acao="mover">Mover para…<small>ou puxe para uma Carta nas colunas</small></button><hr>' +
+    '<button type="button" class="perigo" data-acao="remover"' + (idsRemoviveis().length ? "" : " disabled") +
+    '>Remover da vista<small>' + (idsRemoviveis().length ? "Delete · nenhum arquivo é tocado; quem usa continua usando" : "referenciado: mora em outro lugar, não se remove daqui") + "</small></button>");
 });
 
-$("arvore").addEventListener("contextmenu", function (e) {
-  var b = e.target.closest(".pasta"); if (!b) { return; }
+/* o botão direito numa pasta das colunas: os favoritos sempre; numa bin da Carta aberta, também os gestos de pasta */
+$("colunas").addEventListener("contextmenu", function (e) {
+  var b = e.target.closest(".pasta-c"); if (!b) { return; }
   e.preventDefault();
-  painelAtivo = "arvore";
-  var c = b.dataset.caminho;
-  abrirMenuEm($("menuContexto"), e, '<div class="rot">' + esc(nomeDaPasta(c)) + "</div>" +
-    '<button type="button" data-pasta="nova" data-caminho="' + esc(c) + '">Nova pasta dentro…</button>' +
-    (c ? '<button type="button" data-pasta="renomear" data-caminho="' + esc(c) + '">Renomear…</button>' +
+  var abs = b.dataset.ir, c = b.dataset.rel, naCarta = c !== undefined, eBinAqui = !!b.dataset.bin;
+  var nome = b.querySelector(".n").textContent;
+  var fav = eFavorito(abs);
+  abrirMenuEm($("menuContexto"), e, '<div class="rot">' + esc(nome) + "</div>" +
+    '<button type="button" data-favorito="' + esc(abs) + '" data-guardar="' + (fav ? "" : "1") + '">' + (fav ? "Tirar dos favoritos" : "Adicionar aos favoritos<small>um atalho na lateral</small>") + "</button>" +
+    (naCarta && !eBinAqui ? "<hr>" + '<button type="button" data-pasta="nova" data-caminho="' + esc(c) + '">Nova pasta dentro…</button>' : "") +
+    (naCarta && c ? '<button type="button" data-pasta="renomear" data-caminho="' + esc(c) + '">Renomear…</button>' +
          '<button type="button" data-pasta="mover" data-caminho="' + esc(c) + '">Mover para…<small>ou puxe para outra pasta</small></button><hr>' +
-         '<button type="button" class="perigo" data-pasta="remover" data-caminho="' + esc(c) + '">Remover pasta<small>o que ela mostra sai da vista; a pasta vai para a Quarentena</small></button>' : ""));
+         '<button type="button" class="perigo" data-pasta="remover" data-caminho="' + esc(c) + '">' + (eBinAqui
+           ? "Remover Carta<small>a Carta vai para a Quarentena; nada se apaga</small>"
+           : "Remover pasta<small>a pasta e as Cartas de dentro vão para a Quarentena; nada se apaga</small>") + "</button>" : ""));
+});
+$("favoritos").addEventListener("contextmenu", function (e) {
+  var b = e.target.closest("[data-favorito]"); if (!b) { return; }
+  e.preventDefault();
+  abrirMenuEm($("menuContexto"), e, '<div class="rot">' + esc(b.textContent) + "</div>" +
+    '<button type="button" data-favorito="' + esc(b.dataset.favorito) + '" data-guardar="">Tirar dos favoritos</button>');
 });
 
 $("menuContexto").addEventListener("click", function (e) {
@@ -794,9 +2430,10 @@ $("menuContexto").addEventListener("click", function (e) {
   if (b.parentElement.classList.contains("sub")) { b.parentElement.classList.toggle("aberta"); return; }
   fecharMenus();
   if (b.dataset.sel) { marcar(SELECIONAR[b.dataset.sel]()); return; }
-  if (b.dataset.acao === "remover") { pedirRemover(idsSelecionados()); return; }
+  if (b.dataset.acao === "remover") { removerSelecao(); return; }
   if (b.dataset.acao === "mover") { pedirMover(idsSelecionados()); return; }
   if (b.dataset.acao === "importar") { importar(); return; }
+  if (b.dataset.favorito !== undefined) { mudarFavorito(b.dataset.favorito, !!b.dataset.guardar); return; }
   var c = b.dataset.caminho;
   if (b.dataset.pasta === "nova") { dialogoNovaPasta(c); }
   else if (b.dataset.pasta === "renomear") { dialogoRenomearPasta(c); }
@@ -804,10 +2441,39 @@ $("menuContexto").addEventListener("click", function (e) {
   else if (b.dataset.pasta === "remover") { dialogoRemoverPasta(c); }
 });
 
+/* depois de mandar, mover, remover ou mexer numa pasta: as bins (nomes e contas nas colunas) e a lista */
 function depoisDoGesto(texto) {
   if (texto) { faixa("", "Carta", texto); }
-  return lerArvore(false).then(lerConteudo);
+  return lerArvore(false).then(refrescarColunas).then(function () { return lerConteudo(); });
 }
+function refrescarColunas() {
+  if (!degraus.length) { return Promise.resolve(); }
+  return Promise.all(degraus.map(function (g) { return lerColuna(g.caminho, true).catch(function () { return null; }); })).then(function (cols) {
+    if (cols.some(function (c) { return !c; })) { return; }
+    colunasNav = cols; desenharColunas();
+  });
+}
+
+/* ⭐ (autor, 2026-11-29) a EXCLUSÃO pode acontecer — pelo Delete também —, menos a dos REFERENCIADOS (as linhas que o
+   "Mostrar clipes referenciados" revela): eles moram em outra Carta ou no fecho, e quem usa continua usando. */
+function idsRemoviveis() {
+  var vistos = {};
+  linhasSelecionadas().forEach(function (l) { if (!l.revelada && l.nivel === 0) { vistos[l.id] = true; } });
+  return Object.keys(vistos);
+}
+function removerSelecao() {
+  var ids = idsRemoviveis(), todas = idsSelecionados().length;
+  if (!todas) { return; }
+  if (!ids.length) { faixa("erro", "Carta", "Referenciados não se removem daqui: eles moram em outro lugar e quem os usa continua usando. Remova na Carta onde eles moram."); return; }
+  if (ids.length < todas) { faixa("", "Carta", (todas - ids.length) + " referenciado(s) da seleção ficam: só sai o que mora nesta Carta."); }
+  pedirRemover(ids);
+}
+document.addEventListener("keydown", function (e) {
+  if ((e.key !== "Delete" && e.key !== "Backspace") || areaAtiva !== "tabela" || emCampo(e.target) || !$("dialogoFundo").hidden) { return; }
+  if (e.target.closest && e.target.closest("#detalhe")) { return; }     // a aba Arquivos não remove nada pelo teclado
+  e.preventDefault();
+  removerSelecao();
+});
 
 function pedirRemover(ids) {
   if (!ids.length) { return; }
@@ -841,10 +2507,15 @@ function pedirMover(ids) {
     function () { return mover(ids, $("campoDestino").value); });
 }
 
+/* a bin aberta (ou a de cima dela) mudou de nome ou de lugar: as colunas seguem para o caminho novo */
 function trocarCaminho(velho, novo) {
-  function troca(c) { return c === velho ? novo : c.indexOf(velho + "/") === 0 ? novo + c.slice(velho.length) : c; }
-  abertas = abertas.map(troca);
-  ancora = ancora === null ? null : troca(ancora);
+  if (!binAtual) { return; }
+  var c = binAtual.rel;
+  var troca = c === velho ? novo : c.indexOf(velho + "/") === 0 ? novo + c.slice(velho.length) : null;
+  if (troca === null) { return; }
+  colunaGuardada = {};
+  binAtual = { caminho: absDe(troca), rel: troca };
+  caminhoAtual = binAtual.caminho;
 }
 
 function dialogoNovaPasta(dentro) {
@@ -853,9 +2524,8 @@ function dialogoNovaPasta(dentro) {
     function () {
       return postar("/carta/pasta", comProjeto({ dentro: dentro, nome: $("campoPasta").value })).then(function (d) {
         if (!d.ok) { return Promise.reject(d.motivo); }
-        fechadas[dentro] = false;
-        abertas = [d.pasta]; ancora = d.pasta; selecionadas = {};
-        return lerArvore(false).then(lerConteudo);
+        colunaGuardada = {};
+        return lerArvore(false).then(function () { return navegar(absDe(d.pasta)); });
       });
     });
 }
@@ -867,7 +2537,7 @@ function dialogoRenomearPasta(c) {
       return postar("/carta/pasta/renomear", comProjeto({ pasta: c, nome: $("campoPasta").value })).then(function (d) {
         if (!d.ok) { return Promise.reject(d.motivo); }
         trocarCaminho(c, d.pasta);
-        return depoisDoGesto("");
+        return lerArvore(false).then(function () { return navegar(caminhoAtual); });
       });
     });
   var campo = $("campoPasta"); if (campo) { campo.select(); }
@@ -877,7 +2547,8 @@ function moverPasta(c, para) {
   return postar("/carta/pasta/mover", comProjeto({ pasta: c, para: para })).then(function (d) {
     if (!d.ok) { return Promise.reject(d.motivo); }
     trocarCaminho(c, d.pasta);
-    return depoisDoGesto("");
+    colunaGuardada = {};
+    return lerArvore(false).then(function () { return navegar(caminhoAtual); });
   });
 }
 
@@ -892,30 +2563,45 @@ function dialogoRemoverPasta(c) {
     "Remover", "", function () {
       return postar("/carta/pasta/remover", comProjeto({ pasta: c })).then(function (d) {
         if (!d.ok) { return Promise.reject(d.motivo); }
-        abertas = abertas.filter(function (x) { return x !== c && x.indexOf(c + "/") !== 0; });
+        colunaGuardada = {};
+        if (binAtual && (binAtual.rel === c || binAtual.rel.indexOf(c + "/") === 0)) {
+          var pai = c.split("/").slice(0, -1).join("/");
+          faixa("", "Carta", "Pasta removida: " + esc(nomeDaPasta(c)) + (d.removidos.length ? " · fora da vista: " + nomes(d.removidos) : ""));
+          return lerArvore(false).then(function () { return navegar(absDe(pai)); });
+        }
         return depoisDoGesto("Pasta removida: " + esc(nomeDaPasta(c)) + (d.removidos.length ? " · fora da vista: " + nomes(d.removidos) : ""));
       });
     });
   $("dOk").className = "botao perigo";
 }
 
-/* ── puxar uma LINHA ou uma PASTA até uma pasta da árvore: movimento do mouse DENTRO da página (nunca o arrasto HTML,
+/* ── puxar uma LINHA ou uma BIN até uma bin das colunas: movimento do mouse DENTRO da página (nunca o arrasto HTML,
       que no Mac passaria pelo alvo do sistema que recebe o Premiere) ── */
 var puxe = null, acabouDePuxar = false;
 document.addEventListener("mousedown", function (e) {
   if (e.button !== 0 || e.shiftKey || e.metaKey || e.ctrlKey || !projeto) { return; }
-  var tr = e.target.closest("tr.linha"), b = e.target.closest(".pasta");
-  if (tr) { puxe = { tipo: "linhas", i: +tr.dataset.i, x: e.clientX, y: e.clientY, ativo: false }; }
-  else if (b && b.dataset.caminho && !e.target.closest("[data-tri]")) { puxe = { tipo: "pasta", caminho: b.dataset.caminho, x: e.clientX, y: e.clientY, ativo: false }; }
+  var tr = e.target.closest("tr.linha"), b = e.target.closest(".pasta-c[data-rel]");
+  if (tr && !e.target.closest(".seta-g")) { puxe = { tipo: "linhas", i: +tr.dataset.i, x: e.clientX, y: e.clientY, ativo: false }; }
+  else if (b && b.dataset.rel) { puxe = { tipo: "pasta", caminho: b.dataset.rel, x: e.clientX, y: e.clientY, ativo: false }; }
 });
+/* ⛔ o "soltar" que nunca chega (autor, 2026-11-29): o mesmo aperto na linha da TIMELINE arma o arrasto PARA FORA; o
+   botão sobe no Premiere, a página não recebe o mouseup, e o fantasma + a mão fechada seguiam o mouse até um clique.
+   Desfaz quando o arrasto nativo termina (`cartaArrastoSoltou`) e quando o mouse anda SEM botão apertado. */
+function cancelarPuxe() {
+  puxe = null;
+  var fan = $("fantasma"); if (fan) { fan.remove(); }
+  document.body.classList.remove("puxando");
+  document.querySelectorAll(".pasta-c.alvo").forEach(function (x) { x.classList.remove("alvo"); });
+}
 document.addEventListener("mousemove", function (e) {
   if (!puxe) { return; }
+  if (e.buttons === 0) { cancelarPuxe(); return; }
   if (!puxe.ativo) {
     if (Math.abs(e.clientX - puxe.x) + Math.abs(e.clientY - puxe.y) < 6) { return; }
     puxe.ativo = true;
     if (puxe.tipo === "linhas") {
       var l = linhasNaTela[puxe.i];
-      if (!selecionadas[l.id]) { selecionadas = {}; selecionadas[l.id] = true; desenharLista(); }
+      if (!selecionadas[l.chave]) { selecionadas = {}; selecionar(l); marcarSelecao(); }
       puxe.ids = idsSelecionados();
       puxe.rotulo = puxe.ids.length === 1 ? l.nome : puxe.ids.length + " itens";
     } else { puxe.rotulo = nomeDaPasta(puxe.caminho); }
@@ -923,11 +2609,12 @@ document.addEventListener("mousemove", function (e) {
     document.body.appendChild(g); document.body.classList.add("puxando");
   }
   var fan = $("fantasma"); fan.style.left = (e.clientX + 12) + "px"; fan.style.top = (e.clientY + 10) + "px";
-  document.querySelectorAll(".pasta.alvo").forEach(function (p) { p.classList.remove("alvo"); });
+  document.querySelectorAll(".pasta-c.alvo").forEach(function (p) { p.classList.remove("alvo"); });
   var alvo = document.elementFromPoint(e.clientX, e.clientY);
-  var pasta = alvo && alvo.closest(".pasta");
-  if (pasta && !(puxe.tipo === "pasta" && (pasta.dataset.caminho === puxe.caminho || pasta.dataset.caminho.indexOf(puxe.caminho + "/") === 0))) {
-    pasta.classList.add("alvo"); puxe.destino = pasta.dataset.caminho;
+  var pasta = alvo && alvo.closest(".pasta-c[data-rel]");
+  if (pasta && (puxe.tipo === "linhas") !== !!pasta.dataset.bin) { pasta = null; }   // linhas vão a uma BIN; bins e pastas, a uma PASTA
+  if (pasta && !(puxe.tipo === "pasta" && (pasta.dataset.rel === puxe.caminho || pasta.dataset.rel.indexOf(puxe.caminho + "/") === 0))) {
+    pasta.classList.add("alvo"); puxe.destino = pasta.dataset.rel;
   } else { puxe.destino = null; }
 });
 document.addEventListener("mouseup", function () {
@@ -937,7 +2624,7 @@ document.addEventListener("mouseup", function () {
   acabouDePuxar = true; setTimeout(function () { acabouDePuxar = false; }, 0);
   var fan = $("fantasma"); if (fan) { fan.remove(); }
   document.body.classList.remove("puxando");
-  document.querySelectorAll(".pasta.alvo").forEach(function (x) { x.classList.remove("alvo"); });
+  document.querySelectorAll(".pasta-c.alvo").forEach(function (x) { x.classList.remove("alvo"); });
   if (p.destino === null || p.destino === undefined) { return; }
   var feito = p.tipo === "linhas" ? mover(p.ids, p.destino) : moverPasta(p.caminho, p.destino);
   feito.catch(function (m) { faixa("erro", "Mover", esc(m)); });
@@ -946,7 +2633,17 @@ document.addEventListener("mouseup", function () {
 document.addEventListener("click", function (e) { if (acabouDePuxar) { e.stopPropagation(); e.preventDefault(); } }, true);
 
 /* sem miniatura (nada alcança a mídia nesta máquina): a célula fica vazia, sem o ícone de imagem quebrada */
-document.addEventListener("error", function (e) { if (e.target && e.target.classList && e.target.classList.contains("mini-q")) { e.target.remove(); } }, true);
+/* ⛔ antes a imagem quebrada SAÍA da célula: a linha nascia alta (o espaço da imagem) e encolhia — a cada redesenho (abrir
+   um grupo), numa bin de mídia sem quadro (a sintética), a lista inteira "pulsava" (autor, 2026-11-28). Agora fica a
+   caixa vazia do MESMO tamanho, e a mídia fica lembrada: o próximo redesenho já nasce com a caixa, sem pedir de novo. */
+var semMini = {};
+document.addEventListener("error", function (e) {
+  var img = e.target;
+  if (!img || !img.classList || !img.classList.contains("mini-q")) { return; }
+  var tr = img.closest("tr[data-id]"); if (tr) { semMini[tr.dataset.id] = true; }
+  var vazia = document.createElement("span"); vazia.className = "mini-q mini-vazia"; vazia.setAttribute("aria-hidden", "true");
+  img.replaceWith(vazia);
+}, true);
 
 /* ── A DECIDIR: empates e homônimos guardados no projeto (`carta/decidir.py`); os outros editores também veem ── */
 
@@ -961,7 +2658,7 @@ function lerDecidir() {
     $("botaoDecidir").hidden = !casos.length;
     $("nDecidir").textContent = casos.length;
     if (!$("gaveta").hidden) { desenharCasos(); }
-    desenharLista();
+    if (binAtual) { desenharLista(); }
   }, function () {});
 }
 /* as referências envolvidas num caso: a bolinha âmbar e a pílula "a decidir" na lista */
@@ -1016,12 +2713,27 @@ $("casos").addEventListener("click", function (e) {
     if (!d.ok) { b.disabled = false; faixa("erro", "A decidir", esc(d.motivo)); return; }
     faixa("", "A decidir", d.mensagem ? esc(d.mensagem)
       : esc(d.nome) + (d.resposta === "outra" ? ": registrada como outra mídia" : ": ligada à referência que já existia"));
-    return lerArvore(false).then(lerConteudo).then(lerDecidir);
+    return depoisDoGesto("").then(lerDecidir);
   });
 });
 
 /* ── o relógio: reler ao voltar à janela e a cada ~10 s com ela à vista (o outro editor manda pela rede) ── */
 
+/* o relógio: os volumes (um HD que entrou ou saiu), a pasta aberta (uma bin nova de outro editor) e a lista */
+function atualizar() {
+  if (document.hidden) { return; }
+  lerLocais();
+  if (caminhoAtual) {
+    lerColuna(caminhoAtual, true).then(function (c) {
+      var k = colunasNav.length - 1;
+      if (k >= 0 && degraus[k] && degraus[k].caminho === c.caminho && JSON.stringify(colunasNav[k]) !== JSON.stringify(c)) {
+        colunasNav[k] = c; desenharColunas();
+      }
+    }, function () {});
+  }
+  if (!projeto || !binAtual) { return; }
+  lerArvore(false).then(function () { return lerConteudo(); }).then(lerDecidir, function () {});
+}
 setInterval(atualizar, ATUALIZAR_MS);
 setInterval(lerConexao, 5000);
 lerConexao();
@@ -1029,10 +2741,115 @@ window.addEventListener("focus", atualizar);
 
 /* ── a partida ─────────────────────────────────────────────────────────── */
 
-fetch("/saude", { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (s) { if (s.versao) { $("versao").textContent = "v" + s.versao; } }, function () {});
-carregarRecentes().then(function () {
-  var ultima = null;
-  try { ultima = localStorage.getItem("carta.raiz"); } catch (e) { ultima = null; }
-  var p = recentes.filter(function (x) { return x.raiz === ultima && !x.erro; })[0] || recentes.filter(function (x) { return !x.erro; })[0];
-  if (p) { abrirProjeto(p, true); } else { mostrarSemProjeto(""); }
+fetch("/saude", { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (s) {
+  if (!s.versao) { return; }
+  $("versao").textContent = "v" + s.versao;
+  // "Carta Aberta vX.Y": segue a versão do Ciclo Assist (autor, 2026-11-28)
+  $("botaoProjeto").textContent = "Carta Aberta v" + String(s.versao).split(".").slice(0, 2).join(".") + " ▾";
+}, function () {});
+/* a partida: a pasta aberta da última vez; senão a última Carta; senão a primeira recente; senão o 1º volume */
+Promise.all([lerLocais(), carregarRecentes()]).then(function () {
+  var ultimo = null, raiz = null;
+  try { ultimo = localStorage.getItem("carta.caminho"); raiz = localStorage.getItem("carta.raiz"); } catch (e) { /* sem armazenamento */ }
+  var p = recentes.filter(function (x) { return x.raiz === raiz && !x.erro; })[0] || recentes.filter(function (x) { return !x.erro; })[0];
+  var vol = locaisDados.volumes.filter(function (v) { return !v.sistema; })[0] || locaisDados.volumes[0];
+  var tentativas = [ultimo, p && p.raiz, vol && vol.caminho].filter(Boolean);
+  (function tentar() {
+    var c = tentativas.shift();
+    if (!c) { sairDaCarta(); return; }
+    postar("/carta/nav/caminho", { caminho: c }).then(function (d) { if (d.ok) { navegar(c); } else { tentar(); } }, tentar);
+  })();
 });
+
+
+// ── ARRASTAR uma timeline para a bin do Media Composer (o AAF como ENVELOPE, `carta/arrasto_saida.py`) ──────────────
+// A página não inicia o arrasto (o WebKit não entrega `file://` de página http como ARQUIVO — medido 2026-11-27): ela
+// ARMA o envelope no botão apertado e o deixa em `window.cartaArrastoSaida`; a janela nativa (`arrasto_saida_mac.rs`)
+// o lê no movimento e arrasta o arquivo. Ao soltar num alvo que aceitou, ela chama `cartaArrastoSoltou(operação)`.
+window.cartaArrastoSaida = "";
+function avisoArrasto(t) { $("avisoArrasto").textContent = t || ""; }
+// ⚠️ Armar leva até ~1 s (medido): ele começa quando o mouse PASSA sobre a timeline, e o botão só confirma.
+var envelopePronto = null;          // {id, arquivo, t}
+function armarEnvelope(l, confirmar) {
+  // ⛔ envelope pronto (< 20 s; o serviço o guarda 30 s): só confirma. Armar OUTRO trocaria a senha que o serviço procura
+  //    enquanto o arrasto leva o arquivo antigo.
+  if (envelopePronto && envelopePronto.id === l.id && Date.now() - envelopePronto.t < 20000) {
+    if (confirmar) { window.cartaArrastoSaida = envelopePronto.arquivo; }
+    return;
+  }
+  postar("/carta/arrasto/armar", comProjeto({ ids: [l.id], nome: l.nome })).then(function (r) {
+    if (!r || !r.ok) { return; }
+    envelopePronto = { id: l.id, arquivo: r.arquivo, t: Date.now() };
+    // só com o botão AINDA apertado nesta linha: a resposta chega até ~1 s depois, e um clique já solto ficava armado
+    if (botaoNaLinha === l.id) { window.cartaArrastoSaida = r.arquivo; }
+  }, function () {});
+}
+var botaoNaLinha = null;
+function linhaDaTimeline(e) {
+  var tr = e.target.closest && e.target.closest("tr.linha"); if (!tr || !projeto) { return null; }
+  var l = linhasNaTela[+tr.dataset.i]; return l && l.timeline ? l : null;
+}
+$("linhas").addEventListener("mouseover", function (e) { var l = linhaDaTimeline(e); if (l) { armarEnvelope(l, false); } });
+$("linhas").addEventListener("mousedown", function (e) {
+  if (e.button !== 0) { return; }
+  var l = linhaDaTimeline(e); if (!l) { return; }
+  window.cartaArrastoSaida = ""; botaoNaLinha = l.id;
+  armarEnvelope(l, true);
+});
+// ⛔⛔ DESARMAR (pilotado, 2026-11-28): um clique SIMPLES na timeline (só para selecioná-la) deixava o envelope armado
+//    até o próximo clique numa timeline — e QUALQUER arrasto depois, em qualquer lugar da janela (a barra de rolagem da
+//    aba Arquivos, o divisor do painel, a alça de uma coluna), virava "levar a timeline para fora" (`arrasto_saida_mac.rs`
+//    só olha a variável e o botão apertado). Desarma ao soltar o botão e em todo clique fora da linha de uma timeline.
+document.addEventListener("mouseup", function () { botaoNaLinha = null; window.cartaArrastoSaida = ""; }, true);
+document.addEventListener("mousedown", function (e) { if (!linhaDaTimeline(e)) { window.cartaArrastoSaida = ""; botaoNaLinha = null; } }, true);
+window.cartaArrastoSoltou = function (operacao) {
+  window.cartaArrastoSaida = "";
+  cancelarPuxe();
+  if (!operacao) { return; }
+  avisoArrasto("Levando a timeline para a bin…");
+  postar("/carta/arrasto/soltou", {}).then(function (r) {
+    if (!r || !r.ok) { avisoArrasto((r && r.motivo) || "o arrasto não foi"); return; }
+    var t0 = Date.now();
+    (function perguntar() {
+      fetch("/carta/arrasto/estado", { cache: "no-store" }).then(function (x) { return x.json(); }).then(function (st) {
+        if (st.fase === "feito" && st.nle === "premiere") {
+          avisoArrasto("No Premiere, na bin " + st.bin + ": a timeline com " + (st.clipes || 0) + " clipe(s), " + (st.merged || 0) + " merged, " + (st.subclipes || 0) + " subclipe(s) · " + st.segundos + " s");
+          return;
+        }
+        if (st.fase === "feito") { avisoArrasto("Na bin " + String(st.bin).replace(/\.avb$/, "") + ": " + st.sequencias + " timeline(s), " + st.masters + " master(s), " + st.ocultos + " oculto(s)."); return; }
+        if (st.fase === "erro") { avisoArrasto("⚠️ " + st.motivo); return; }
+        // o prazo de 90 s é para o MC PEGAR o envelope; montando e completando, o serviço tem o prazo dele (a PRODA_CORTE
+        // levou ~3 min) — a página segue perguntando, com a etapa à vista
+        if (st.fase === "montando" || st.fase === "completando") {
+          avisoArrasto((st.nle === "premiere" ? "Levando a timeline para o Premiere… (" + (st.etapa || st.fase) + ")" : "Levando a timeline para a bin… (" + st.fase + ")"));
+          if (Date.now() - t0 < 2400000) { setTimeout(perguntar, 1500); return; }
+        }
+        if (Date.now() - t0 < 90000) { setTimeout(perguntar, 700); } else { avisoArrasto("⚠️ nenhum NLE pegou a timeline arrastada"); }
+      }, function () { setTimeout(perguntar, 1000); });
+    })();
+  });
+};
+
+// o "Pedir para editar" de dentro da faixa (o soltar recusado): pede a Carta de quem está com ela
+document.addEventListener("click", function (e) {
+  var b = e.target.closest("[data-pedir]"); if (!b) { return; }
+  postar("/carta/nav/bin/pedir", { caminho: b.dataset.pedir }).then(function (d) {
+    if (!d.ok) { faixa("erro", "Carta", esc(d.motivo)); return; }
+    faixa("", "Carta", "Pedido enviado. A Carta fica com você quando " + esc((d.cadeado && d.cadeado.quem) || "quem está com ela") + " liberar.");
+    if (binAtual && binAtual.caminho === b.dataset.pedir) { cadeadoAtual = d.cadeado; desenharCadeado(); }
+  }, function () {});
+});
+
+/* ⭐ O PINO da Carta (autor, 2026-11-29: "ajudando em locais onde só temos uma tela"): a janela fica na frente do MC e do
+   Premiere, para arrastar da bin para a Carta sem ela sumir atrás deles. É DELA (separado do pino da janela principal)
+   e fica lembrado nesta máquina: a janela nasce solta e a página reaplica. Sem o app (no navegador), não aparece. */
+function marcarPinoCarta(sim) { $("pinoCarta").setAttribute("aria-pressed", sim ? "true" : "false"); }
+function fixarCarta(sim) {
+  return postar("/app/carta/fixar", { fixar: sim }).then(function (d) {
+    if (d && d.janela === false) { $("pinoCarta").hidden = true; return; }
+    marcarPinoCarta(sim);
+    try { localStorage.setItem("carta.pino", sim ? "1" : "0"); } catch (e) { /* só não lembra */ }
+  }, function () {});
+}
+$("pinoCarta").addEventListener("click", function () { fixarCarta($("pinoCarta").getAttribute("aria-pressed") !== "true"); });
+try { if (localStorage.getItem("carta.pino") === "1") { fixarCarta(true); } } catch (e) { /* solta */ }

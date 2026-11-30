@@ -212,8 +212,12 @@ def trilhas_de_segmentos(segments: list[dict], q, chave, masters: dict[str, dict
                 g = ganho_db((e.get("params") or {}).get("level"))
                 if g is not None:
                     c["ganho_db"] = g
-            efeitos.append(_json({"nome": e.get("name"), "categoria": e.get("category"), "params": e.get("params"),
-                                  "traduzivel": bool(e.get("reproducible")), "rotulo": e.get("label")}))
+            ef = _json({"nome": e.get("name"), "categoria": e.get("category"), "params": e.get("params"),
+                        "traduzivel": bool(e.get("reproducible")), "rotulo": e.get("label")})
+            if e.get("bruto"):
+                # o efeito como o MC o gravou: a volta ao MC o devolve igual (a "cópia fiel", autor 2026-11-28)
+                ef["bruto"] = e["bruto"]
+            efeitos.append(ef)
         if efeitos:
             c["efeitos"] = efeitos
         nome_master = (masters.get(c["midia"]) or {}).get("nome")
@@ -249,21 +253,20 @@ def identidade_offline(info: dict) -> dict:
     return {k: v for k, v in out.items() if v not in (None, "")}
 
 
-def referencias_offline(proj, chaves: list[str], masters: dict[str, dict]) -> dict[str, str]:
+def referencias_offline(proj, chaves: list[str], masters: dict[str, dict], pasta=None) -> dict[str, str]:
     """Cria (OCULTAS: entram porque a timeline as usa) as referências dos masters sem forma nesta máquina. Devolve
     {chave: nome}. Se o arquivo AMA que a bin aponta existir aqui, ele entra como a forma `original`."""
-    from . import anexar, referencias, vitrine
+    from . import anexar, bins, referencias
+    pasta = pasta if pasta is not None else bins.padrao(proj)
     feitos = {}
     for k in chaves:
         info = masters.get(k)
         if not info:
             continue
         nome = info.get("nome") or k
-        proj.ocultas.mkdir(parents=True, exist_ok=True)
-        caminho, ref = referencias.criar(proj, proj.ocultas, nome, identidade_offline(info),
-                                         {"nle": "avid", "forma": "avid", "master": k, "offline": True,
-                                          "caminho_na_bin": info.get("caminho_na_bin") or ""})
-        vitrine.esconder(proj, caminho, ref, referencias.SUFIXO)
+        _caminho, ref = referencias.criar(proj, pasta, nome, identidade_offline(info),
+                                          {"nle": "avid", "forma": "avid", "master": k, "offline": True,
+                                           "caminho_na_bin": info.get("caminho_na_bin") or ""}, oculta=True)
         bruto = info.get("caminho_na_bin") or ""
         if bruto and Path(bruto).is_file():
             anexar._vincular(proj, ref["id"], "original", Path(bruto), "o caminho AMA da bin", anexar.Conta())

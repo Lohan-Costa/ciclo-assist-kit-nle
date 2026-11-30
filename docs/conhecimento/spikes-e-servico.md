@@ -97,3 +97,13 @@ motor não conhecia (`tool_progress`, `system/task_started`, `system/task_notifi
 traduz os tipos que conhece, então passam calados (sem erro). ⚠️ O `claude -p` também BLOQUEIA o `sleep` sozinho no Bash
 ("Blocked: standalone sleep") — para esperar num spike, `python3 -c "import time; time.sleep(N)"`.
 
+
+## ⛔⛔ A rota que espera o EDITOR é paciente (medido 2026-11-29, macOS 15.6, a janela Tauri/WKWebView)
+
+O seletor do sistema roda DENTRO do pedido (`seletor.escolher` numa rota). O `fetch` do WKWebView desiste com o pedido
+ocioso há **60 s**: com o seletor aberto 7 s o "Indicar arquivo…" da Carta funcionou; aberto 65 s, a janela disse
+"Não consegui falar com o serviço do Ciclo Assist" e a escolha do editor se perdeu (o serviço respondeu certo, para
+ninguém). Conserto num lugar só: `@rota(..., paciente=True)` (`http.PACIENTES`) — passados 15 s sem resposta, o serviço
+manda o cabeçalho 200 e um espaço a cada 15 s até o JSON (espaço antes do JSON é JSON válido; o erro vai no corpo).
+⛔ Toda rota que abre o seletor é paciente: `tests/test_rota_paciente.py` confere pelo código-fonte das rotas. Remedido
+depois do conserto: 65 s ✅. Banco: `transversal/matriz-de-plataforma.md` (Windows `pendente`).

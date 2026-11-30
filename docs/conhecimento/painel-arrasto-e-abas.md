@@ -93,3 +93,16 @@ embaixo, "Salvar como atalho…" e "Limpar conversa". ⛔ Clicar num atalho **pr
 bin antes). ⛔ O menu fica FORA do `<form>`: o campo de apelido submeteria a pergunta no Enter. ⛔ Atalho não guarda
 anexo nem caminho. Os prompts fixos da demo de sexta moram aí (fonte: `docs/demo/*.txt`). Falta retomar a conversa e
 carregar de arquivo — plano `docs/plano/2026-09-14-menu-do-compositor.md`.
+
+## A janela da Carta: o arrasto PARA FORA só com o botão apertado na timeline (2026-11-28, pilotado no Mac)
+
+O arrasto de uma timeline da Carta para a bin do MC é NATIVO: a página só ARMA o envelope (`window.cartaArrastoSaida`) e
+`app/src-tauri/src/arrasto_saida_mac.rs` começa o arrasto quando vê o mouse arrastando com a variável cheia. ⛔⛔ Um
+clique SIMPLES na linha da timeline (só para selecioná-la) deixava a variável cheia até o próximo clique numa timeline
+— e a resposta do "armar" (até ~1 s) a enchia de novo mesmo depois de soltar o botão. Daí QUALQUER arrasto na janela (a
+barra de rolagem da aba Arquivos, o divisor do painel, a alça de uma coluna) virava "levar a timeline para fora": medido
+duas vezes na 5.5 (o log `carta: arrasto para fora começou`; a janela recusou a soltura nela mesma, "arquivo solto do
+Finder/Explorer não entra por aqui"; nada mudou na Carta). Conserto em `carta.js`: desarma no `mouseup` e em todo
+`mousedown` fora da linha de uma timeline; a resposta do armar só enche a variável com o botão AINDA apertado na linha.
+Provado: o mesmo gesto depois do conserto = 0 arrastos para fora. ⚠️ Rolar a lista virtual da aba Arquivos no piloto:
+a roda não pega; Page Down com o foco nela (clique numa linha) pega.

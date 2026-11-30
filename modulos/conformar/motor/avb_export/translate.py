@@ -63,6 +63,11 @@ _MASTER_LEN = {}
 def set_master_len(d):
     global _MASTER_LEN
     _MASTER_LEN = dict(d or {})
+# {media_hex -> taxa (edit rate) do master na bin de mídia}: o som de OUTRA taxa leva o adaptador do Avid (`_som_conform`)
+_MASTER_ER = {}
+def set_master_er(d):
+    global _MASTER_ER
+    _MASTER_ER = dict(d or {})
 
 # HANDLE p/ masters OFFLINE: uma transição precisa que o clipe ANTES dela tenha (L-cutpoint) frames de
 # mídia DEPOIS do out, e o clipe DEPOIS tenha cutpoint frames ANTES do in (regra medida na bin nativa:
@@ -1165,21 +1170,24 @@ def _seg_to_entry_base(s, m2h, name2h, kind):
         return ("gap", None, 0, dur, None)
     if kind == "picture" and not MOTION_OFF:
         ot = _entry_outra_taxa(s, h)                        # fonte de OUTRA taxa (Premiere): adaptador do Avid
-        if ot is not None: return ot
+        if ot is not None: return _com_brutos(s, ot, dur)
     if kind == "picture" and s.get("has_motion_effect") and not MOTION_OFF:  # velocidade de vídeo
         me = _motion_entry_from_seg(s, h)
-        if me is not None: return me
+        if me is not None: return _com_brutos(s, me, dur)
     slot = s.get("source_slot_id") if kind == "sound" else 1                # canal (áudio) / trilha única (vídeo)
     src_start = s["source_start_frames"]
     if _OFFLINE_H and _R(h) in _OFFLINE_HEXES:        # master offline: desloca +H (centraliza na folga)
         src_start += _OFFLINE_H                        # -> handle nos dois lados p/ transições (ver acima)
     clip = ("clip", h, src_start, dur, slot)          # reframe dropado: mantém clipe
-    if kind == "sound" and _ORIGEM == "premiere" and s.get("reverso_som") and not MOTION_OFF and dur:
+    conform = _som_conform(s, h, src_start, dur, slot) if kind == "sound" and _ORIGEM == "premiere" else None
+    if conform is not None:
+        clip = conform
+    elif kind == "sound" and _ORIGEM == "premiere" and s.get("reverso_som") and not MOTION_OFF and dur:
         # ⭐ o SOM em reverso do Premiere: o AudioSuite REVERSE do MC sobre o trecho para a frente (molde lido da bin do
         #   laboratório B32, 2026-11-26: sem chunk, `precomputed` nulo — o editor renderiza; medido de ouvido: as claques
         #   de trás para a frente, iguais às do Premiere)
-        return ("asplugin", "Reverse", clip, dur, None)
-    if kind == "sound" and _ORIGEM == "premiere" and s.get("has_motion_effect") and s.get("speed_ratio") \
+        clip = ("asplugin", "Reverse", clip, dur, None)
+    elif kind == "sound" and _ORIGEM == "premiere" and s.get("has_motion_effect") and s.get("speed_ratio") \
             and not MOTION_OFF and dur:
         # ⭐ VELOCIDADE DO SOM (2026-11-26): o Premiere muda a velocidade do clipe inteiro, som junto; antes o som saía a
         #   100 % calado (achado na EDL da B30: M2 no som do Premiere, nada no do MC). ⛔ O Audio Warp
@@ -1193,13 +1201,55 @@ def _seg_to_entry_base(s, m2h, name2h, kind):
         if abs(vel - 1.0) > 1e-6:
             # ⭐ o TOM (2026-11-26, B32): sem o "Maintain Audio Pitch" o Premiere toca como fita (50 % → o tom cai uma
             #   oitava: 5400 → 2700 Hz, medido); no Time Shift isso é o Shift (`d_c005`) = a velocidade
-            return ("asplugin", "Time Shift", clip, dur, ("vel", (vel, s.get("mantem_tom", True) is not False)))
+            clip = ("asplugin", "Time Shift", clip, dur, ("vel", (vel, s.get("mantem_tom", True) is not False)))
+    clip = _com_brutos(s, clip, dur)
     if kind == "sound":
+        # ⛔ o GANHO por CIMA do AudioSuite (Reverse/Time Shift), nunca um OU outro: antes o AudioSuite saía com `return`
+        #   e o ganho do mesmo clipe sumia calado (40 de 152 na PRODA_CORTE.00.2 pela Carta, 2026-11-27)
         lv = _gain_level(s)                            # ganho/volume do clipe (Audio Gain, não-unity)
         auto = s.get("volume_auto")                    # automação de VOLUME: [(quadro do clipe, level)]
         if lv is not None or auto:
             return ("gain", lv if lv is not None else UNITY_GAIN, clip, dur, tuple(auto) if auto else None)
     return clip
+
+def _som_conform(s, h, src_start, dur, slot):
+    """O som que só tem o CONFORM de taxa (a mídia noutra taxa, nenhuma velocidade do editor: `motion_class`
+    native/conform, `relative_speed` 1) volta COMO O AVID O TEM — sem efeito nenhum para renderizar (autor, 2026-11-28).
+    Antes ia um AudioSuite TIME SHIFT a 100,1 % (o caminho da velocidade do Premiere): 58 na PRODA_CORTE pela Carta, que o
+    original não tem. Master noutra taxa (a OP-Atom trazida pelo MobID, a 24 numa timeline de 23,976): o ADAPTADOR de taxa
+    mista do MC (`EFF_TIMEWARP.AUDIO_TIME_WARP`, `speed_ratio` = timeline ÷ master, que o MC toca a 100 %) com o clipe de
+    dentro NA TAXA DO MASTER — início em quadros dele, comprimento ⌈duração ÷ razão⌉ (370 → 371, como o MC grava).
+    Master na taxa da timeline (o som autorado, o offline): o clipe simples. None = não é o caso."""
+    if not s.get("has_motion_effect") or s.get("reverso_som") or MOTION_OFF or not dur:
+        return None
+    if s.get("motion_class") not in ("native", "conform") or abs(float(s.get("relative_speed") or 1.0) - 1.0) > 1e-3:
+        return None
+    er = _MASTER_ER.get(_R(h))
+    if not er or not _TL_FPS or abs(er - float(_TL_FPS)) < 1e-3:
+        return ("clip", h, src_start, dur, slot)
+    from fractions import Fraction
+    ntsc = lambda x: round(x) * 1000 / 1001 if abs(x - round(x) * 1000 / 1001) < 1e-3 else x   # 23,976 → 24000/1001
+    sr = Fraction(ntsc(float(_TL_FPS)) / ntsc(er)).limit_denominator(100000)                    # [1000, 1001]
+    # ⭐ o comprimento de dentro como o MC grava (os 30 adaptadores da PRODA_CORTE, 30/30): o MC parte do ponto do editor
+    #   em quadros da TIMELINE (S) — na fonte, S × 1/razão, com fração — e cobre até ⌈(S + duração) / razão⌉. O início
+    #   de dentro é o piso disso (a entrada da Carta); S vem do 1º ponto da curva (−S). Sem ele: ⌈duração / razão⌉ (25 de 30).
+    inv = 1.0 / float(sr)
+    curva = s.get("speed_curve") or []
+    S = -float(curva[0][0]) if curva and curva[0] and curva[0][0] is not None else None
+    folga = _OFFLINE_H if (_OFFLINE_H and _R(h) in _OFFLINE_HEXES) else 0     # o offline vem deslocado +H
+    base = int(src_start) - folga
+    if S is not None and int(math.floor(S * inv + 1e-9)) == base:
+        dentro = int(math.ceil((S + dur) * inv - 1e-9)) - base
+    else:
+        dentro = int(math.ceil(dur * inv - 1e-9))
+    return ("awarp", [sr.numerator, sr.denominator], ([], None, ("clip", h, src_start, dentro, slot), er), dur, None)
+
+def _com_brutos(s, entry, dur):
+    """Os efeitos que entraram do Avid e voltam IGUAIS (`efeitos_brutos`, de fora para dentro: a "cópia fiel", autor
+    2026-11-28; `merge.efeito_bruto`) em volta da entry, o de dentro primeiro. Por dentro do ganho (a trilha o vê)."""
+    for bruto in reversed(s.get("efeitos_brutos") or []):
+        entry = ("bruto", bruto, entry, dur, None)
+    return entry
 
 def _tc_frames(tc, fps):
     """'HH:MM:SS:FF' (relativo ao início da TL) -> frames. Non-drop: round(fps) frames/s."""
@@ -1213,7 +1263,7 @@ def _position_row(segs, m2h, name2h, kind, fps):
     (overlap: pos -= dur) se estiver ENTRE dois clipes reais — senão pos se corrompe (transição
     órfã/no início) e todos os clipes seguintes deslocam. Gaps do parser: preenchimento por tc cobre."""
     ents = [(_seg_to_entry(s, m2h, name2h, kind), s) for s in segs]
-    _clip_like = ("clip", "motion", "gain", "title", "collapse", "adapter", "geo", "animatte", "mudo", "awarp", "asplugin")   # ocupam a timeline (posicionados por tc_in)
+    _clip_like = ("clip", "motion", "gain", "title", "collapse", "adapter", "geo", "animatte", "mudo", "awarp", "asplugin", "bruto")   # ocupam a timeline (posicionados por tc_in)
     pos = 0
     out = []
     pending_head_trim = 0    # TRANS_OFF: frames a cortar da CABEÇA do próximo clipe (ver bloco "trans")
@@ -1230,6 +1280,23 @@ def _position_row(segs, m2h, name2h, kind, fps):
             prev_gap = i > 0 and ents[i - 1][0][0] == "gap"          # filler/silêncio (fade)
             next_gap = i + 1 < len(ents) and ents[i + 1][0][0] == "gap"
             dur_t, cp = s["duration_frames"], s["cutpoint"]
+            # ⭐ O VAZIO PELO TEMPO (2026-11-28): quem não traz segmento de vazio (a Carta) tem o clipe vizinho na lista
+            #   mesmo quando ele está LONGE — o fade de som para o vazio e a partir do vazio sumia (33 na PRODA_CORTE pela
+            #   Carta: [T74]@27257 só no original). Vizinho que não ENCOSTA na transição = vazio.
+            t_in = _tc_frames(s.get("timeline_tc_in"), fps) if s.get("timeline_tc_in") else None
+            if t_in is not None:
+                if prev_clip:
+                    ps = ents[i - 1][1]
+                    if _tc_frames(ps["timeline_tc_in"], fps) + int(ps["duration_frames"] or 0) < t_in:
+                        prev_clip, prev_gap = False, True
+                elif i == 0 or not prev_gap:
+                    prev_gap = True                              # nada antes (o começo da trilha) = vazio
+                if next_clip:
+                    ns = ents[i + 1][1]
+                    if _tc_frames(ns["timeline_tc_in"], fps) > t_in + dur_t:
+                        next_clip, next_gap = False, True
+                elif not next_gap:
+                    next_gap = True
             # FADE-IN (silêncio->clipe) e FADE-OUT (clipe->silêncio): transição com UM lado gap. Só no
             # modo dissolve (TRANS_OFF=corte seco deixa o clipe começar/terminar seco no tc_in, sem
             # transição). O lado filler não precisa de handle; o lado clipe já tem (online de sobra,
@@ -1421,8 +1488,8 @@ def _collect_clip_mobs(entry, acc):
         acc.add(a2[0])                      # motion: a2 = (mob_hex, start, len) [_aaf_inner_clip]
     elif kind == "fx" and a2:
         _collect_clip_mobs(a2, acc)         # fx: a2 = ENTRY recursiva (multiefeito) -> recursar
-    elif kind == "asplugin" and a2:
-        _collect_clip_mobs(a2, acc)         # AudioSuite: a2 = ENTRY do clipe-fonte -> recursar
+    elif kind in ("asplugin", "bruto") and a2:
+        _collect_clip_mobs(a2, acc)         # AudioSuite / efeito do Avid guardado: a2 = ENTRY de dentro -> recursar
     elif kind == "adapter" and a2:
         acc.add(a2[0])
     elif kind in ("geo", "animatte", "mudo") and a2:
@@ -1947,6 +2014,14 @@ def _build_one(f, entry, tkind, tpl):
         return _build_collapse(f, a1, length, tkind, tpl)
     if kind == "title":          # Avid Title+: a1=mqp_hex (estilo do AAF), a2=texto
         return _build_title(f, a1, a2, length, tkind, tpl)
+    if kind == "bruto":          # o efeito do Avid como o MC o gravou (a Carta): a1 = o nó guardado, a2 = a entry de dentro
+        from .merge import efeito_de_bruto
+        dentro = _build_one(f, a2, tkind, tpl)
+        try:
+            return efeito_de_bruto(f, a1, dentro, length, ER)
+        except Exception as e:  # noqa: BLE001 — o efeito que não se recria não leva o plano junto
+            log.warning("o efeito guardado não foi recriado (%s): vai só o clipe", e)
+            return dentro
     if kind == "asplugin":       # AudioSuite: a1=nome do plugin, a2=inner entry, slot_id=(chunk,preset)
         key = "__asp__" + str(a1)
         if key not in tpl:       # plugin sem template -> dropa o efeito, mantém o clipe-fonte
@@ -1988,12 +2063,15 @@ def _build_one(f, entry, tkind, tpl):
             ct = p.property_data.get("control_track")
             if ct is not None:
                 ct.property_data["length"] = length
-        comb_clips, comb_len, inner_entry = a2
+        comb_clips, comb_len, inner_entry, *resto = a2
         inner = me.tracks[0].component
         if type(inner).__name__ == "TrackEffect" and comb_clips:
             _set_combiner_clips(f, inner, comb_clips, comb_len)             # warp de clipe estéreo (combiner)
         elif inner_entry is not None:
-            me.tracks[0].component = _build_one(f, inner_entry, tkind, tpl) # warp de CLIPE SIMPLES: troca o combiner do template
+            dentro = _build_one(f, inner_entry, tkind, tpl)                # warp de CLIPE SIMPLES: troca o combiner do template
+            if resto and resto[0]:                                         # o de dentro NA TAXA DO MASTER (`_som_conform`)
+                dentro.edit_rate = resto[0]
+            me.tracks[0].component = dentro
         return me
     if kind == "trans":
         te = materialize(f, tpl[a1]); te.length = length; te.cutpoint = a2; te.edit_rate = ER
@@ -2352,6 +2430,7 @@ def build_avb(segments, timeline_fps, media_bin, out, seqname,
     # {media_hex -> comprimento do master} p/ clampar o OUT dos clipes (leitura TOLERANTE: a bin tem PCMA)
     from .reader import topen as _topen
     ml = {}
+    er: dict[str, float] = {}
     som: dict[str, list[int]] = {}                       # {media_hex -> índices das trilhas de SOM do master}
     with _topen(media_bin) as rf:
         for m in rf.content.mobs:
@@ -2369,7 +2448,14 @@ def build_avb(segments, timeline_fps, media_bin, out, seqname,
                     except Exception:                    # noqa: BLE001 — sem o índice, o canal segue a regra do AAF
                         pass
             ml[m.mob_id.bytes_le.hex()] = L
+            try:
+                er[m.mob_id.bytes_le.hex()] = float(next(t.property_data.get("component").edit_rate
+                                                         for t in m.property_data.get("tracks") or []
+                                                         if t.property_data.get("component") is not None))
+            except Exception:                            # noqa: BLE001 — sem a taxa, o som vai como antes
+                pass
     set_master_len(ml)
+    set_master_er(er)
     # ⛔ O CANAL de quem não vem de AAF (o .prproj): o `source_slot_id` JÁ É o canal do arquivo (1…N) = a trilha de som do
     #   master. Sem isto o `_chan` aplicava a regra do AAF ("slot − 1", o slot 1 do AAF costuma ser vídeo/TC): o R do
     #   estéreo tocava o L e os 5 canais de um WAV saíam 1, 1, 2, 3, 4 (medido 2026-11-25, B03 a 23,976, MC 25.12 Mac).

@@ -145,6 +145,9 @@ def _referencia(proj: Projeto, pasta: str, nome: str, ident: dict, entrou_por: d
                 return None
     if existentes:
         ref = existentes[0]
+        if not visivel:                            # a camada de um item desta bin: a bin carrega uma cópia oculta
+            from . import bins
+            bins.garantir(proj, pasta, [ref["id"]])
         if visivel and _trazer_de_volta(proj, pasta, ref):
             conta.voltaram.append(nome)
         else:
@@ -155,23 +158,20 @@ def _referencia(proj: Projeto, pasta: str, nome: str, ident: dict, entrou_por: d
     else:
         # ⭐ Entrou só porque um ITEM a usa (o master de um subclipe que o editor mandou): oculta, como o fecho da bin do
         #    Avid (autor, 2026-11-13). "Mostrar clipes referenciados" a revela.
-        from . import vitrine
-        proj.ocultas.mkdir(parents=True, exist_ok=True)
-        caminho, ref = referencias.criar(proj, proj.ocultas, nome, ident, entrou_por)
-        vitrine.esconder(proj, caminho, ref, referencias.SUFIXO)
+        _caminho, ref = referencias.criar(proj, pasta, nome, ident, entrou_por, oculta=True)
     conta.novas.append(nome)
     return ref
 
 
 def _trazer_de_volta(proj: Projeto, pasta: str, ref: dict) -> bool:
-    """A referência estava REMOVIDA da vista (oculta) e o editor a mandou de novo: volta para `pasta`."""
-    from . import vitrine
-    from .vista import pasta_do_projeto
-    for caminho, d in referencias.todas(proj):
-        if d["id"] == ref["id"] and vitrine.oculta(proj, caminho):
-            vitrine.mostrar_em(proj, caminho, d, referencias.SUFIXO, pasta_do_projeto(proj, pasta))
-            return True
-    return False
+    """A referência não está à VISTA em bin nenhuma (removida, ou só no fecho de alguma) e o editor a mandou de novo:
+    passa a ser vista na bin `pasta` (a cópia oculta das outras bins fica: elas continuam completas)."""
+    from . import bins, vitrine
+    vistas = [c for c, d in bins.entradas(proj) if d.get("id") == ref["id"] and not bins.e_oculto(c)]
+    if vistas:
+        return False
+    vitrine.mostrar_na_bin(proj, ref, referencias.SUFIXO, pasta)
+    return True
 
 
 def mandar_arquivos(proj: Projeto, pasta: str, arquivos: list[str | Path], forma: str, nle: str,
@@ -201,8 +201,14 @@ def mandar_do_avid(proj: Projeto, pasta: str, clipes, visivel: bool = True) -> C
     ⭐ A identidade sai da SONDA de um arquivo do master, nunca do nome da bin: o editor renomeia o take na bin
     (`…PRAIA 03-04/001`), e o nome de dentro da OP-Atom é o do arquivo do gravador (`…PRAIA 03-04-T001.WAV`) — o que
     casa com a versão de trabalho (banco `transversal/banco-de-midias-compartilhado.md` §8b, defeito 3)."""
+    from ..servico import andamento as _and
     conta = Conta()
-    for c in clipes:
+    clipes = list(clipes)
+    for i, c in enumerate(clipes):
+        # ⭐ o andamento e o PÂNICO (2026-11-29): o que já entrou fica; para entre um master e outro
+        if _and.cancelada():
+            break
+        _and.passo("masters", i, len(clipes))
         arquivos = [Path(a) for a in c.arquivos]
         principal = Path((c.por_tipo.get("video") or c.por_tipo.get("audio") or c.arquivos)[0])
         s = _sondar(principal, conta)
@@ -220,7 +226,13 @@ def mandar_do_avid(proj: Projeto, pasta: str, clipes, visivel: bool = True) -> C
         if ref is None:
             continue
         _vincular(proj, ref["id"], "avid", principal, "entrou por aqui", conta,
-                  arquivos=[str(a) for a in arquivos])
+                  arquivos=[str(a) for a in arquivos], origem=getattr(c, "origem_por", None))
+        # ⭐ as OUTRAS cópias (o mesmo UMID noutro disco) ficam de reserva para quem não tiver o disco de origem (autor,
+        #   2026-11-29). Sem a impressão: ela lê o começo e o fim do arquivo, e a reserva costuma estar no disco lento.
+        for o in getattr(c, "outras", None) or []:
+            p_o = Path((o.por_tipo.get("video") or o.por_tipo.get("audio") or o.arquivos)[0])
+            _vincular(proj, ref["id"], "avid", p_o, "outra cópia (o mesmo UMID noutro disco)", conta,
+                      arquivos=list(o.arquivos), impressao=False)
     return conta
 
 
@@ -230,26 +242,38 @@ def _nfc(caminho: str) -> str:
 
 
 def _vincular(proj: Projeto, midia: str, forma: str, arquivo: Path, por: str, conta: Conta,
-              medida: float | None = None, arquivos: list[str] | None = None) -> None:
+              medida: float | None = None, arquivos: list[str] | None = None, origem: str | None = None,
+              impressao: bool = True) -> None:
+    """`origem`: o porquê de esta ser a cópia que o NLE de origem usa (o fato leva `origem`; a resolução de cada
+    máquina a põe na frente, `entrega_premiere._forma_aqui`)."""
     lugar = referencias.onde(arquivo)
     if arquivos:
         lugar["arquivos"] = arquivos            # a OP-Atom: um arquivo por trilha
     # ⛔ o MESMO caminho em duas normalizações (o caminho AMA da bin vem NFC; o `rglob` no exFAT do Mac devolve NFD):
     #   sem normalizar, a forma de um arquivo com acento entrava DUAS vezes (B30 `CENA_AÇÃO`, 2026-11-26)
     alvo = _nfc(lugar["arquivo"])
-    ja = any(f["forma"] == forma and _nfc(f.get("arquivo") or "") == alvo and f["maquina"] == diario.maquina()
-             for f in diario.formas(proj).get(midia, []))
-    if ja:
+    ja = [f for f in diario.formas(proj).get(midia, [])
+          if f["forma"] == forma and _nfc(f.get("arquivo") or "") == alvo and f["maquina"] == diario.maquina()]
+    if ja and (not origem or any(f.get("origem") for f in ja)):
         return
     # ⭐ a IMPRESSÃO do arquivo (plano 2026-11-26: o hash em dois níveis — a rápida aqui; tamanho + começo + fim) acha a
     #   cópia movida fora do nosso controle. Arquivo que não se lê agora fica sem ela (não barra o vínculo).
+    imp = None
+    if impressao:
+        try:
+            from ..midia import identidade as _id
+            imp = _id.impressao(arquivo)
+        except OSError:
+            imp = None
+    # ⭐ o TAMANHO (5.4, 2026-11-28): o relink procura numa pasta só o que pode ser esta forma — a faixa de tamanho
+    #   evita abrir (ffprobe) milhares de arquivos que nunca seriam ela; e tamanho igual + impressão igual = a cópia
     try:
-        from ..midia import identidade as _id
-        imp = _id.impressao(arquivo)
+        tam = arquivo.stat().st_size
     except OSError:
-        imp = None
+        tam = None
     diario.acrescentar(proj, {"fato": "forma", "midia": midia, "forma": forma, **lugar, "por": por, "medida": medida,
-                              **({"impressao": imp} if imp else {})})
+                              **({"origem": origem} if origem else {}),
+                              **({"impressao": imp} if imp else {}), **({"tamanho": tam} if tam is not None else {})})
     conta.vinculos.append(f"{arquivo.name} → {forma}")
 
 
@@ -259,13 +283,37 @@ def anexar(proj: Projeto, pasta_de_midia: str | Path, forma: str, ids: set[str] 
         raise ValueError(f"forma desconhecida: {forma}")
     conta = Conta()
     refs = [(p, d) for p, d in referencias.todas(proj) if ids is None or d["id"] in ids]
+    # ⛔ nunca de dentro de pasta OCULTA (matriz de plataforma, "pastas ocultas": `.sync/Archive/` guardava 955 `.mxf` de
+    #   conflito com o MESMO UMID dos originais — viravam empate ou, pior, a forma)
+    raiz = Path(pasta_de_midia)
+    arquivos = [a for a in sorted(raiz.rglob("*"))
+                if a.is_file() and not a.name.startswith(".") and a.suffix.lower() in EXTENSOES
+                and not any(x.startswith(".") for x in a.relative_to(raiz).parts[:-1])]
+    for d, achados, por, medida, medidas in casar(proj, [d for _, d in refs], arquivos, forma, conta):
+        if len(achados) != 1:
+            conta.empates[d["nome"]] = medidas
+            continue
+        arqs = achados[0]
+        _vincular(proj, d["id"], forma, arqs[0], por, conta, medida=medida,
+                  arquivos=[str(x) for x in arqs] if len(arqs) > 1 else None)
+    # ⭐ o MANIFESTO da conversão (plano 2026-11-26, etapa 2): o par original ⇄ convertido com a transformação, gravado
+    #   por quem converteu — vira o fato `relacao` no diário (`relacoes.py`)
+    if forma != "avid":
+        from . import relacoes
+        for nome in relacoes.registrar_do_manifesto(proj, pasta_de_midia, forma, conta):
+            conta.vinculos.append(f"{nome}: a relação com o original (manifesto)")
+    return conta
+
+
+def casar(proj: Projeto, refs: list[dict], arquivos: list[Path], forma: str, conta: Conta):
+    """O CASADOR, separado de quem acha os arquivos (o `anexar` varre uma pasta; o relink da 5.4 passa só os que podem
+    ser a forma procurada): para cada referência com candidato, `(ref, grupos achados, por, medida, medidas)` — um
+    grupo = UM candidato (a OP-Atom: os arquivos de um UMID). Mais de um grupo depois do desempate = empate do editor."""
     # ⭐ Os arquivos de UMA OP-Atom (o mesmo UMID de material, uma trilha cada) são UM candidato — medido na D01
     #    da PRODUCAO-A (2026-11-12): `…-T001_A01/A02/A03.mxf` ao lado do WAV davam empate de 4 com 1 mídia.
     #    E a forma decide o que entra: `avid` só OP-Atom; `trabalho`/`original` nunca OP-Atom.
     grupos: dict[str, list[tuple[Path, dict]]] = {}
-    for a in sorted(Path(pasta_de_midia).rglob("*")):
-        if not a.is_file() or a.name.startswith("._") or a.suffix.lower() not in EXTENSOES:
-            continue
+    for a in arquivos:
         if _e_op_atom(a) != (forma == "avid"):
             conta.fora_da_forma.append(a.name)
             continue
@@ -274,15 +322,15 @@ def anexar(proj: Projeto, pasta_de_midia: str | Path, forma: str, ids: set[str] 
             continue
         chave = f"umid:{s['umid']}" if forma == "avid" and s.get("umid") else f"arq:{a}"
         grupos.setdefault(chave, []).append((a, s))
-    candidatos: dict[str, list[list[Path]]] = {d["id"]: [] for _, d in refs}
+    candidatos: dict[str, list[list[Path]]] = {d["id"]: [] for d in refs}
     por_umid: set[str] = set()
     for membros in grupos.values():
         a, s = membros[0]
         if len(membros) > 1:      # a duração do som e a imagem vêm do arquivo que tiver imagem, se houver
             a, s = next(((x, y) for x, y in membros if y.get("tipo") == "video"), membros[0])
             s = {**s, "tipo": "video" if any(y.get("tipo") == "video" for _, y in membros) else "audio"}
-        pela_chave = _pela_chave([d for _, d in refs], s)
-        alvo = pela_chave or [d for _, d in refs if _id.e_candidato(_ident(d), s)]
+        pela_chave = _pela_chave(refs, s)
+        alvo = pela_chave or [d for d in refs if _id.e_candidato(_ident(d), s)]
         for d in alvo:
             candidatos[d["id"]].append([x for x, _ in membros])
             if pela_chave:
@@ -290,25 +338,16 @@ def anexar(proj: Projeto, pasta_de_midia: str | Path, forma: str, ids: set[str] 
         if not alvo:
             conta.sem_par.extend(x.name for x, _ in membros)
     formas_vivas = diario.formas(proj)
-    for _, d in refs:
+    out = []
+    for d in refs:
         achados = candidatos[d["id"]]
-        por, medida = ("umid" if d["id"] in por_umid else "nome+taxa+tc+quadros"), None
+        if not achados:
+            continue
+        por, medida, medidas = ("umid" if d["id"] in por_umid else "nome+taxa+tc+quadros"), None, []
         if len(achados) > 1:
             achados, por, medida, medidas = _desempatar(d, achados, formas_vivas.get(d["id"], []))
-            if len(achados) != 1:
-                conta.empates[d["nome"]] = medidas
-                continue
-        if len(achados) == 1:
-            arqs = achados[0]
-            _vincular(proj, d["id"], forma, arqs[0], por, conta, medida=medida,
-                      arquivos=[str(x) for x in arqs] if len(arqs) > 1 else None)
-    # ⭐ o MANIFESTO da conversão (plano 2026-11-26, etapa 2): o par original ⇄ convertido com a transformação, gravado
-    #   por quem converteu — vira o fato `relacao` no diário (`relacoes.py`)
-    if forma != "avid":
-        from . import relacoes
-        for nome in relacoes.registrar_do_manifesto(proj, pasta_de_midia, forma, conta):
-            conta.vinculos.append(f"{nome}: a relação com o original (manifesto)")
-    return conta
+        out.append((d, achados, por, medida, medidas))
+    return out
 
 
 def _desempatar(ref: dict, grupos: list[list[Path]], formas_da_ref: list[dict]):
@@ -331,3 +370,41 @@ def _desempatar(ref: dict, grupos: list[list[Path]], formas_da_ref: list[dict]):
         g, medida, _, fonte = passam[0]
         return [g], f"conteúdo ({fonte})", round(medida, 4), descricao
     return [m[0] for m in passam] or grupos, "", None, descricao
+
+
+def achar_no_acervo(proj: Projeto, midias: list[str], varrer: bool = True) -> dict[str, str]:
+    """As referências `midias` que vieram do AVID e não têm arquivo NESTA máquina: procura o master delas pelo UMID nas
+    `Avid MediaFiles` montadas (`acervo.achar`) e grava a forma `avid` achada. Devolve {midia: arquivo principal}.
+
+    ⭐ Achado no CORTE (PRODA_CORTE.00.2, 2026-11-29): a timeline entrou na Carta com 16 masters sem forma ("Cruz carro
+    rua", "Cruz Deixa eu ver", "car inside…" — trilha e sons do fim do curta), e a mídia ESTAVA no SSD
+    (`MXF/231009_Trilhas01`, `MXF/2`), com o MESMO UMID. Sem procurar de novo na hora de levar a timeline, esses clipes
+    ficavam de fora calados (61 no Premiere 23.6). O que não for achado continua offline — e é dito por quem chama."""
+    from ..midia import acervo as _acervo
+    from ..midia import cache as _cache
+    chaves: dict[str, str] = {}
+    for _, r in referencias.todas(proj):
+        if r["id"] not in midias:
+            continue
+        ep = r.get("entrou_por") or {}
+        master = ep.get("master") if ep.get("nle") == "avid" else None
+        master = master or (r.get("identidade") or {}).get("umid")
+        if not master:
+            continue
+        try:
+            chaves[_cache.de_umid(str(master)).lower()] = r["id"]
+        except _cache.ChaveInvalida:
+            continue
+    if not chaves:
+        return {}
+    achados = _acervo.achar(chaves, varrer_o_resto=varrer)
+    conta, out = Conta(), {}
+    for chave, c in achados.items():
+        midia = chaves.get(chave.lower())
+        if not midia:
+            continue
+        principal = Path((c.por_tipo.get("video") or c.por_tipo.get("audio") or c.arquivos)[0])
+        _vincular(proj, midia, "avid", principal, "achada pelo UMID ao levar a timeline", conta,
+                  arquivos=[str(a) for a in c.arquivos])
+        out[midia] = str(principal)
+    return out

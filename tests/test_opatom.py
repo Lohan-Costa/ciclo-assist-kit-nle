@@ -77,6 +77,17 @@ def test_o_filho_compila():
     compile(O._CODIGO, "<filho>", "exec")
 
 
+def test_o_filho_casa_o_clipe_com_acento_nfd_e_nfc():
+    """exFAT no Mac lista NFD, o Resolve devolve NFC: o mesmo arquivo tem de casar (2026-11-27, B30_CENA_AÇÃO)."""
+    import os
+    import unicodedata
+    linhas = [ln for ln in O._CODIGO.splitlines() if ln.startswith(("import unicodedata", "norm = "))]
+    ns: dict = {"os": os}
+    exec("\n".join(linhas), ns)
+    nome = "/Volumes/X/B30_CENA_AÇÃO_MOV-PRORES.mov"
+    assert ns["norm"](unicodedata.normalize("NFD", nome)) == ns["norm"](unicodedata.normalize("NFC", nome))
+
+
 def test_o_preset_versionado_existe_e_e_mxf():
     texto = O.PRESET_ARQ.read_text(encoding="utf-8", errors="replace")
     assert "mxf" in texto.lower()

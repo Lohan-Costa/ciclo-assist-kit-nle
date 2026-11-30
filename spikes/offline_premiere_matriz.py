@@ -78,7 +78,8 @@ def escrever(parcial: bool = False) -> dict:
         raise SystemExit(f"a Carta de laboratório já existe: {CARTA} (versione a pasta antes de refazer)")
     CARTA.mkdir()
     p = projeto.novo(CARTA, "Offline matriz", "25")
-    (CARTA / "D").mkdir()
+    from cicloassist.carta import bins
+    bins.nova(p, "", "D")                           # desde 2026-11-28 a mídia mora numa BIN (`D.cartabin`)
     trilhas: dict[tuple[str, int], list] = {}
     casos = []
     for i, arq in enumerate(_arquivos()):

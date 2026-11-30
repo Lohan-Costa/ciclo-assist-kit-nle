@@ -6,13 +6,15 @@ vão entrar. A Carta o lê sozinha quando a pasta dos convertidos é anexada (`a
 `relacao` por par. O mesmo formato serve para o JSON feito à mão (a conversão feita fora: o laboratório, o DIT).
 
     {"formato": "ciclo-conversao/1", "feito_por": "resolve_proxy", "quando": "…",
-     "pares": [{"original":   {"arquivo": "/…/A001C003.mov", "impressao": "…", "tc": "…", "taxa": "24000/1001",
+     "pares": [{"modo"?: "fit",                                      # como foi convertido (quando se sabe)
+                "original":   {"arquivo": "/…/A001C003.mov", "impressao": "…", "tc": "…", "taxa": "24000/1001",
                                "quadros": 240, "largura": 3840, "altura": 2160, "canais": 2},
                 "convertido": {"arquivo": "A001C003.mov",            # relativo à pasta do manifesto (ou absoluto)
                                "impressao": "…", …os mesmos campos…},
                 "transformacao": {"tc_desloc_q": 0, "taxa": "igual" | {"de": "25", "para": "24000/1001"},
-                                  "enquadramento": {"tipo": "escala" | "letterbox" | "pillarbox" | "corte",
-                                                    "fator": 0.5, "area": [x, y, l, a] | null},
+                                  "enquadramento": {"tipo": "escala" | "letterbox" | "pillarbox" | "corte" | "stretch",
+                                                    "modo": "fit" | "fill" | "stretch", "fator": 0.5 | [fx, fy],
+                                                    "area": [x, y, l, a] | null, "suposto"?: true},
                                   "trecho": null | {"inicio_q": 10, "fim_q": 200},
                                   "canais": "iguais" | [[1, 1], [2, 2]]}}]}
 
@@ -38,18 +40,54 @@ def _taxa_texto(t) -> str | None:
     return str(t) if t else None
 
 
-def transformacao(original: dict, convertido: dict) -> dict:
-    """A transformação de um par, pelas sondas dos dois (taxa, tamanho, TC, quadros, canais)."""
+MODOS = ("fit", "fill", "stretch")
+
+
+def enquadramento(lo: int, ao: int, lc: int, ac: int, modo: str | None = None) -> dict | None:
+    """Onde o original cai no convertido (`lo`×`ao` → `lc`×`ac`), pelo MODO da conversão (o do laboratório,
+    `lab/convertido.py`): ``fit`` = cabe inteiro (proporção diferente = TARJA), ``fill`` = preenche e corta, ``stretch``
+    = deforma. O fator certo é a escala do CONTEÚDO (banco `prproj/relink-e-geometria.md` §6.2): o MENOR das razões no
+    fit, o MAIOR no fill, as duas no stretch — nunca a razão das larguras.
+
+    `area`: no fit, o retângulo da IMAGEM dentro do convertido `[x, y, l, a]` (a tarja é o resto); no fill, o trecho do
+    ORIGINAL que ficou `[x, y, l, a]`. Sem `modo` (quem converteu não disse) e com proporção diferente, supõe-se a tarja
+    (o caso comum) e o fato diz `suposto: true`. Mesma proporção = `escala`, sem área."""
     from fractions import Fraction
+    lo, ao, lc, ac = int(lo), int(ao), int(lc), int(ac)
+    if (lo, ao) == (lc, ac):
+        return None
+    sx, sy = Fraction(lc, lo), Fraction(ac, ao)
+    if abs(float(Fraction(lo, ao) - Fraction(lc, ac))) < 0.01:
+        return {"tipo": "escala", "fator": round(float(min(sx, sy)), 6), "area": None}
+    suposto = modo is None
+    modo = modo or "fit"
+    if modo not in MODOS:
+        raise ValueError(f"modo de conversão desconhecido: {modo}")
+    if modo == "stretch":
+        return {"tipo": "stretch", "modo": modo, "fator": [round(float(sx), 6), round(float(sy), 6)], "area": None}
+    if modo == "fill":
+        s = max(sx, sy)
+        l, a = round(lc / s), round(ac / s)                  # o trecho do original que coube
+        return {"tipo": "corte", "modo": modo, "fator": round(float(s), 6),
+                "area": [(lo - l) // 2, (ao - a) // 2, l, a]}
+    s = min(sx, sy)
+    l, a = round(lo * s), round(ao * s)                      # a imagem dentro do convertido
+    e = {"tipo": "letterbox" if sx < sy else "pillarbox", "modo": modo, "fator": round(float(s), 6),
+         "area": [(lc - l) // 2, (ac - a) // 2, l, a]}
+    if suposto:
+        e["suposto"] = True
+    return e
+
+
+def transformacao(original: dict, convertido: dict, modo: str | None = None) -> dict:
+    """A transformação de um par, pelas sondas dos dois (taxa, tamanho, TC, quadros, canais) e o MODO da conversão
+    quando quem converteu o sabe (`enquadramento`)."""
     t: dict = {"tc_desloc_q": 0, "taxa": "igual", "enquadramento": None, "trecho": None, "canais": "iguais"}
     if (original.get("taxa") or None) != (convertido.get("taxa") or None):
         t["taxa"] = {"de": _taxa_texto(original.get("taxa")), "para": _taxa_texto(convertido.get("taxa"))}
     lo, ao, lc, ac = (original.get("largura"), original.get("altura"), convertido.get("largura"), convertido.get("altura"))
-    if lo and ao and lc and ac and (lo, ao) != (lc, ac):
-        po, pc = Fraction(int(lo), int(ao)), Fraction(int(lc), int(ac))
-        tipo = "escala" if abs(float(po - pc)) < 0.01 else ("letterbox" if po > pc else "pillarbox")
-        t["enquadramento"] = {"tipo": tipo, "fator": round(int(ac) / int(ao), 6) if tipo != "pillarbox"
-                              else round(int(lc) / int(lo), 6), "area": None}
+    if lo and ao and lc and ac:
+        t["enquadramento"] = enquadramento(lo, ao, lc, ac, modo)
     if (original.get("tc") or "") != (convertido.get("tc") or "") and original.get("tc") and convertido.get("tc"):
         t["tc_desloc_q"] = None                          # TC diferente: o deslocamento exato fica para quem sabe a taxa
         t["tc"] = {"de": original.get("tc"), "para": convertido.get("tc")}
@@ -74,8 +112,10 @@ def escrever_manifesto(pasta: str | Path, pares: list[dict], feito_por: str) -> 
             pass
         if conv["arquivo"] in vistos:
             continue
-        atual["pares"].append({"original": p["original"], "convertido": conv,
-                               "transformacao": p.get("transformacao") or transformacao(p["original"], p["convertido"])})
+        atual["pares"].append({**({"modo": p["modo"]} if p.get("modo") else {}),
+                               "original": p["original"], "convertido": conv,
+                               "transformacao": p.get("transformacao") or transformacao(p["original"], p["convertido"],
+                                                                                        p.get("modo"))})
     atual.update(feito_por=feito_por, quando=datetime.datetime.now().astimezone().isoformat(timespec="seconds"))
     tmp = destino.with_suffix(".json.parcial")
     tmp.write_text(json.dumps(atual, ensure_ascii=False, indent=1), encoding="utf-8")

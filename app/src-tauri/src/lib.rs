@@ -21,10 +21,13 @@
 mod ajustes;
 #[cfg(target_os = "macos")]
 mod arrasto_mac;
+#[cfg(target_os = "macos")]
+mod arrasto_saida_mac;
 #[cfg(windows)]
 mod arrasto_win;
 mod carta;
 mod oficina;
+mod espera;
 mod registro;
 mod supervisor;
 use registro::registrar;
@@ -400,6 +403,22 @@ fn parar_motores(app: &tauri::AppHandle) {
     for (m, mut filho) in app.state::<Motores>().0.lock().unwrap().drain(..) {
         let t = std::time::Instant::now();
         let pid = filho.id();
+        // ⭐ (2026-11-29) o serviço do Assist SAI SOZINHO primeiro: ele solta os cadeados das bins da Carta. O `kill`
+        //   direto deixava o cadeado para trás, e a bin voltava "aberta por" o próprio editor. Até 3 s; senão, à força.
+        if m == Modulo::Assistir && pedir_saida_ao_assist() {
+            let prazo = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            while std::time::Instant::now() < prazo {
+                if let Ok(Some(_)) = filho.try_wait() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            if let Ok(Some(codigo)) = filho.try_wait() {
+                registrar(&format!("motor de {} (pid {pid}) saiu sozinho ({:?}) em {} ms: cadeados soltos",
+                                   m.rotulo(), codigo.code(), t.elapsed().as_millis()));
+                continue;
+            }
+        }
         let morto = filho.kill();
         let fim = filho.wait();
         registrar(&format!("motor de {} (pid {pid}) encerrado: kill {:?}, wait {:?}, {} ms",
@@ -641,6 +660,26 @@ fn pedir_ao_assist(caminho: &str) -> Option<String> {
     cabeca.starts_with("HTTP/1.1 200").then(|| corpo.to_string())
 }
 
+/// O pedido de saída ao serviço do Assist (`/servico/sair`): ele solta os cadeados das bins e encerra. `true` = o
+/// serviço aceitou (vale esperar ele sair); qualquer falha = `false`, e quem chama encerra à força como antes.
+fn pedir_saida_ao_assist() -> bool {
+    use std::io::{Read, Write};
+    use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+    use std::time::Duration;
+    let alvo = SocketAddr::from((Ipv4Addr::LOCALHOST, 7824));
+    let Ok(mut s) = TcpStream::connect_timeout(&alvo, Duration::from_millis(300)) else { return false };
+    let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
+    let pedido = "POST /servico/sair HTTP/1.1\r\nHost: 127.0.0.1:7824\r\nSec-Fetch-Site: same-origin\r\n\
+                  Content-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
+    if s.write_all(pedido.as_bytes()).is_err() {
+        return false;
+    }
+    let mut bruto = Vec::new();
+    let _ = s.read_to_end(&mut bruto);
+    let texto = String::from_utf8_lossy(&bruto);
+    texto.starts_with("HTTP/1.1 200") && texto.contains("\"ok\": true")
+}
+
 /// O estado da conexão com os NLEs, para o topo (`/conexao` do Assist: o programa, a versão, o projeto).
 /// ⛔ `async`: o pedido pode levar segundos (o MC fechado custa 3 s), e um comando síncrono seguraria a interface.
 #[tauri::command]
@@ -803,7 +842,7 @@ fn fixar(app: &tauri::AppHandle, sim: bool) {
     }
     ajustes::acompanhar_o_pino(app, sim);
     oficina::acompanhar_o_pino(app, sim);
-    carta::acompanhar_o_pino(app, sim);
+    // ⛔ a Carta NÃO acompanha mais (2026-11-29): ela tem o pino dela, e um desfaria a escolha do outro
 }
 
 /// A revisão de mídias do De Lá Pra Cá pede a janela LARGA (`--janela-larga`) e a devolve (`--janela-painel`): alarga
@@ -874,11 +913,38 @@ pub fn run() {
                         registrar(&e);
                     }
                 });
+            } else if tem("--espera") || tem("--espera-fim") {
+                // ⭐ a janela de espera por cima do NLE (2026-11-29): o passo que prende o Premiere. Fora da thread da
+                //   janela, pelo mesmo motivo do `--fluxos-e-agentes`.
+                let app = app.clone();
+                let abrir = tem("--espera");
+                tauri::async_runtime::spawn(async move {
+                    if abrir {
+                        if let Err(e) = espera::abrir(&app) {
+                            registrar(&e);
+                        }
+                    } else {
+                        espera::fechar(&app);
+                    }
+                });
+            } else if tem("--fixar-carta") || tem("--soltar-carta") {
+                // ⭐ o pino PRÓPRIO da Carta (autor, 2026-11-29: "ajudando em locais onde só temos uma tela")
+                carta::fixar(app, tem("--fixar-carta"));
             } else if tem("--carta-aberta") {
                 // ⛔ Fora da thread da janela, pelo mesmo motivo do `--fluxos-e-agentes`.
                 let app = app.clone();
                 tauri::async_runtime::spawn(async move {
                     if let Err(e) = carta::abrir(&app) {
+                        registrar(&e);
+                    }
+                });
+            } else if tem("--ajustes-carta") {
+                // ⭐ "Configurações…" do menu Carta Aberta (autor, 2026-11-28): a MESMA janela de configurações do app.
+                //   A seção Carta Aberta ainda não existe: abre em Geral (quando existir, abrir nela). Fora da thread da
+                //   janela, pelo mesmo motivo da engrenagem.
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(e) = ajustes::abrir(&app, "geral") {
                         registrar(&e);
                     }
                 });
@@ -962,6 +1028,7 @@ pub fn run() {
                     }
                     oficina::fechar(app);
                     carta::fechar(app);
+                    espera::fechar(app);
                     registrar("janela destruída: gravando preferências e encerrando os motores");
                     gravar_preferencias(app);
                     parar_motores(app);

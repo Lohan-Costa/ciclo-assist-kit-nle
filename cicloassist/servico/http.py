@@ -123,14 +123,26 @@ Manipulador = Callable[[Pedido], Resposta | Fluxo]
 #: {(metodo, caminho) -> (handler, exige_painel)}
 ROTAS: dict[tuple[str, str], tuple[Manipulador, bool]] = {}
 
+#: As rotas que podem demorar o quanto o EDITOR quiser (as que abrem o seletor do sistema). ⛔⛔ MEDIDO (2026-11-29,
+#: macOS 15.6, janela Tauri/WKWebView): o `fetch` da janela desiste com o pedido OCIOSO há 60 s — o seletor aberto 7 s
+#: funcionou, aberto 65 s deu "Não consegui falar com o serviço", e a escolha do editor se perdeu. É o `timeoutInterval`
+#: do `NSURLRequest` (de ociosidade, não total). Nestas rotas, passados `RESPIRO_S` sem resposta, o serviço manda o
+#: cabeçalho (200) e um ESPAÇO a cada `RESPIRO_S` até o JSON: o pedido nunca fica ocioso, e espaço antes do JSON é JSON
+#: válido. O WebView2 do Windows não mostrou o prazo, e o respiro não o atrapalha.
+PACIENTES: set[tuple[str, str]] = set()
+RESPIRO_S = 15.0
 
-def rota(metodo: str, caminho: str, *, exige_painel: bool = True):
+
+def rota(metodo: str, caminho: str, *, exige_painel: bool = True, paciente: bool = False):
     """Registra um handler.
 
     `exige_painel` liga o porteiro do ADR 0005: só passa quem vem da nossa própria
     página (`Sec-Fetch-Site: same-origin`) ou do loader dentro do `.avpi`
     (`Origin: avpi://`). Fica `False` só no que precisa ser alcançável antes disso —
     a navegação que carrega o painel, e o `/saude` que o loader consulta de fora.
+
+    `paciente`: a rota espera o editor (abre o seletor do sistema) — ver `PACIENTES`. ⛔ Toda rota que abre o seletor
+    é paciente (um teste confere); depois do respiro o status é sempre 200, e o erro vai no corpo.
     """
 
     def registrar(fn: Manipulador) -> Manipulador:
@@ -142,6 +154,8 @@ def rota(metodo: str, caminho: str, *, exige_painel: bool = True):
                 f"{anterior.__module__}.{anterior.__qualname__}"
             )
         ROTAS[chave] = (fn, exige_painel)
+        if paciente:
+            PACIENTES.add(chave)
         return fn
 
     return registrar
@@ -197,6 +211,53 @@ def veio_do_painel(pedido: Pedido) -> bool:
     return pedido.cabecalho("origin").strip().lower() == ORIGEM_DO_LOADER
 
 
+# ── a PORTA para agentes (autor, 2026-11-29: "o Ciclo Assist deve ser aberto ao controle de IAs agênticas") ──────────
+#: O cabeçalho com o token ÚNICO do Ciclo Assist (`servico/nucleo.py`, `<dados>/plugin-token`, 0600, sorteado a cada
+#: arranque). Quem o apresenta passa no porteiro como a janela passaria — sem imitar o `Sec-Fetch-Site`. Uma página web
+#: não lê arquivo do usuário, então o token não abre o serviço ao navegador (o ADR 0005 continua de pé).
+CABECALHO_DO_AGENTE = "x-ciclo-token"
+
+_agente = threading.local()
+
+
+def veio_de_agente(pedido: Pedido) -> bool:
+    from . import nucleo
+    return nucleo.confere(pedido.cabecalho(CABECALHO_DO_AGENTE))
+
+
+def pedido_de_agente() -> Pedido | None:
+    """O pedido de AGENTE que esta thread atende agora (ou None, se é a janela). É o que deixa uma rota que abriria o
+    seletor do sistema usar o caminho que veio no corpo (`rotas_carta._escolher_pasta`): um agente não responde a
+    diálogo."""
+    return getattr(_agente, "pedido", None)
+
+
+def chamar_como_agente(metodo: str, caminho: str, corpo: dict | None = None) -> Any:
+    """Roda a rota `metodo caminho` POR DENTRO, como um agente a chamaria pela porta — a ferramenta MCP é o botão (o
+    mesmo handler, a mesma regra). Devolve o JSON da resposta; status de erro vira `{"ok": false, "status", "erro"}`."""
+    registro = ROTAS.get((metodo.upper(), caminho))
+    if registro is None:
+        raise KeyError(f"rota desconhecida: {metodo.upper()} {caminho}")
+    from . import nucleo
+    pedido = Pedido(metodo.upper(), caminho, {CABECALHO_DO_AGENTE: nucleo.token(), "content-type": "application/json"},
+                    json.dumps(corpo or {}, ensure_ascii=False).encode("utf-8"))
+    anterior = getattr(_agente, "pedido", None)
+    _agente.pedido = pedido
+    try:
+        r = registro[0](pedido)
+    finally:
+        _agente.pedido = anterior
+    if isinstance(r, Fluxo):
+        raise ValueError(f"{caminho} responde em fluxo (SSE): não é uma rota para agente")
+    try:
+        dado = json.loads(r.corpo.decode("utf-8") or "null") if r.tipo.startswith("application/json") else None
+    except ValueError:
+        dado = None
+    if r.status >= 400:
+        return {"ok": False, "status": r.status, "erro": dado if dado is not None else r.corpo[:300].decode("utf-8", "replace")}
+    return dado if dado is not None else {"ok": True, "tipo": r.tipo, "bytes": len(r.corpo)}
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "cicloassist"
@@ -239,16 +300,33 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         manipulador, exige_painel = registro
+        de_agente = exige_painel and not veio_do_painel(pedido) and veio_de_agente(pedido)
         if exige_painel and veio_do_painel(pedido):
             # ⭐ Toda fala do painel é presença: é o que separa "o editor está aqui" de
             #   "o Media Composer foi fechado" sem perguntar nada a ninguém
-            #   (`servico/presenca.py`).
+            #   (`servico/presenca.py`). ⚠️ O agente NÃO é presença do editor.
             _presenca.bater()
+        if de_agente:
+            _agente.pedido = pedido
+            try:
+                self._atender_rota(manipulador, pedido, metodo, caminho)
+            finally:
+                _agente.pedido = None
+            return
         if exige_painel and not veio_do_painel(pedido):
             log.warning("recusado %s %s: não veio do painel", metodo, caminho)
             self._responder(
                 Resposta(403, b'{"erro":"esta rota so atende o painel do Media Composer"}')
             )
+            return
+
+        self._atender_rota(manipulador, pedido, metodo, caminho)
+
+    def _atender_rota(self, manipulador: Manipulador, pedido: Pedido, metodo: str, caminho: str) -> None:
+        # ⚠️ o agente NÃO passa pelo respiro: a rota paciente roda noutra thread (e a marca do agente é desta), e o
+        #   prazo de 60 s que o respiro contorna é do WebView da janela, não de um cliente HTTP
+        if (metodo, caminho) in PACIENTES and pedido_de_agente() is None:
+            self._com_paciencia(manipulador, pedido)
             return
 
         try:
@@ -271,6 +349,50 @@ class Handler(BaseHTTPRequestHandler):
             self._responder(resultado)
 
     # ── saída ────────────────────────────────────────────────────────────────
+
+    def _com_paciencia(self, manipulador: Manipulador, pedido: Pedido) -> None:
+        """A rota paciente (`PACIENTES`): roda numa thread; se responde em `RESPIRO_S`, sai como qualquer outra; senão o
+        cabeçalho 200 vai já e um espaço a cada `RESPIRO_S` mantém o pedido vivo até o JSON."""
+        pronto, caixa = threading.Event(), {}
+
+        def rodar() -> None:
+            try:
+                r = manipulador(pedido)
+                caixa["r"] = r if isinstance(r, Resposta) else Resposta(500, b'{"erro":"rota paciente sem JSON"}')
+            except CorpoInvalido as e:
+                log.warning("%s %s recusado: %s", pedido.metodo, pedido.caminho, e)
+                caixa["r"] = Resposta.de_json({"erro": str(e)}, 400)
+            except Exception:
+                log.exception("rota %s %s falhou", pedido.metodo, pedido.caminho)
+                caixa["r"] = Resposta(500, b'{"erro":"falha interna"}')
+            finally:
+                pronto.set()
+
+        threading.Thread(target=rodar, name="rota-paciente", daemon=True).start()
+        cors = cors_para(pedido)
+        if pronto.wait(RESPIRO_S):
+            r = caixa["r"]
+            r.extras.update(cors)
+            self._responder(r)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        for k, v in cors.items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.close_connection = True
+        try:
+            self.wfile.write(b" ")
+            self.wfile.flush()
+            while not pronto.wait(RESPIRO_S):
+                self.wfile.write(b" ")
+                self.wfile.flush()
+            self.wfile.write(caixa["r"].corpo or b"{}")
+            self.wfile.flush()
+        except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
+            log.debug("a janela desligou no meio da espera de %s", pedido.caminho)
 
     def _responder(self, r: Resposta) -> None:
         self.send_response(r.status)

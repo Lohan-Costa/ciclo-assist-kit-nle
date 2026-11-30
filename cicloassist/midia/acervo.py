@@ -291,11 +291,33 @@ def arquivos_de(pasta: Path) -> list[Path]:
     def falhou(e: OSError) -> None:
         log.warning("não consegui listar %s (%s)", pasta, e)
 
-    for raiz, pastas, arquivos in os.walk(pasta, onerror=falhou):
-        pastas[:] = sorted(d for d in pastas if not d.startswith("."))
-        achados.extend(Path(raiz) / a for a in arquivos
-                       if a.lower().endswith(".mxf") and not a.startswith("._"))
+    for inicio in pastas_que_o_avid_enxerga(Path(pasta)):
+        for raiz, pastas, arquivos in os.walk(inicio, onerror=falhou):
+            pastas[:] = sorted(d for d in pastas if not d.startswith("."))
+            achados.extend(Path(raiz) / a for a in arquivos
+                           if a.lower().endswith(".mxf") and not a.startswith("._"))
     return sorted(achados)
+
+
+#: as pastas de mídia que o Media Composer ENXERGA dentro de `Avid MediaFiles` (banco `msm/pmr-fmid.md`)
+PASTAS_DO_AVID = ("mxf", "ume")
+
+
+def pastas_que_o_avid_enxerga(pasta: Path) -> list[Path]:
+    """Onde varrer: numa `Avid MediaFiles`, só `MXF/` e `UME/` (sem depender da caixa); qualquer outra pasta (a que o
+    editor escolheu: `MXF/0200230405`, uma pasta de originais), ela inteira.
+
+    ⛔ `MXF-<algo>` é mídia que o editor tirou do ar DE PROPÓSITO — o Avid só conhece `MXF` e `UME`, e renomear é a
+    convenção para guardar o material de um projeto no mesmo disco (banco `msm/pmr-fmid.md`). Com os MESMOS MobIDs,
+    varrê-la é o bug mais calado possível: medido em 2026-11-29 no V-001, o `a001_03170214_C001` virava UM clipe com
+    `MXF/` + `MXF-producaoa-tbm/` (2 vídeos e 4 áudios onde há 1 e 2)."""
+    if pasta.name.lower() != "avid mediafiles":
+        return [pasta]
+    try:
+        return sorted(p for p in pasta.iterdir() if p.is_dir() and p.name.lower() in PASTAS_DO_AVID)
+    except OSError as e:
+        log.warning("não consegui listar %s (%s)", pasta, e)
+        return []
 
 
 def varrer(
@@ -328,35 +350,101 @@ def varrer(
             indice.guardar(arquivo, sonda)
         if not sonda:
             continue
-
-        clipe = clipes.get(sonda["chave"])
-        if clipe is None:
-            clipe = clipes[sonda["chave"]] = Clipe(sonda["chave"], sonda.get("nome", ""))
-        # ⭐ O nome vem de qualquer track — é o mesmo em todas. Mas o primeiro que aparece
-        #   pode estar vazio, e um nome vazio não pode ganhar de um preenchido.
-        if not clipe.nome and sonda.get("nome"):
-            clipe.nome = sonda["nome"]
-        if not clipe.fps and sonda.get("fps"):
-            # A duração da IMAGEM ganha: é nela que se contam os quadros.
-            clipe.fps = str(sonda["fps"])
-            clipe.duracao_s = float(sonda.get("duracao_s") or 0)
-        elif not clipe.duracao_s and sonda.get("duracao_s"):
-            clipe.duracao_s = float(sonda["duracao_s"])
-        if not clipe.amostragem and sonda.get("amostragem"):
-            clipe.amostragem = int(sonda["amostragem"])
-        clipe.arquivos.append(str(arquivo))
-        for tipo, quantos in (sonda.get("tipos") or {}).items():
-            clipe.tracks[tipo] = clipe.tracks.get(tipo, 0) + quantos
-            clipe.por_tipo.setdefault(tipo, []).append(str(arquivo))
-        try:
-            clipe.bytes += arquivo.stat().st_size
-        except OSError:
-            pass
+        _juntar(clipes, arquivo, sonda)
 
     indice.gravar()
     if aviso is not None:
         aviso(1.0, f"{len(clipes)} clipe(s)")
     return sorted(clipes.values(), key=lambda c: (c.nome.lower(), c.chave))
+
+
+def _juntar(clipes: dict[str, "Clipe"], arquivo: Path, sonda: dict[str, Any]) -> None:
+    """Um arquivo sondado no clipe do master dele (o agrupamento de `varrer`, usado também por `achar`)."""
+    clipe = clipes.get(sonda["chave"])
+    if clipe is None:
+        clipe = clipes[sonda["chave"]] = Clipe(sonda["chave"], sonda.get("nome", ""))
+    # ⭐ O nome vem de qualquer track — é o mesmo em todas. Mas o primeiro que aparece
+    #   pode estar vazio, e um nome vazio não pode ganhar de um preenchido.
+    if not clipe.nome and sonda.get("nome"):
+        clipe.nome = sonda["nome"]
+    if not clipe.fps and sonda.get("fps"):
+        # A duração da IMAGEM ganha: é nela que se contam os quadros.
+        clipe.fps = str(sonda["fps"])
+        clipe.duracao_s = float(sonda.get("duracao_s") or 0)
+    elif not clipe.duracao_s and sonda.get("duracao_s"):
+        clipe.duracao_s = float(sonda["duracao_s"])
+    if not clipe.amostragem and sonda.get("amostragem"):
+        clipe.amostragem = int(sonda["amostragem"])
+    clipe.arquivos.append(str(arquivo))
+    for tipo, quantos in (sonda.get("tipos") or {}).items():
+        clipe.tracks[tipo] = clipe.tracks.get(tipo, 0) + quantos
+        clipe.por_tipo.setdefault(tipo, []).append(str(arquivo))
+    try:
+        clipe.bytes += arquivo.stat().st_size
+    except OSError:
+        pass
+
+
+def achar(chaves: Iterable[str], pastas: Iterable[Path] | None = None,
+          sondagem: Sondagem | None = None, varrer_o_resto: bool = True,
+          copias: dict[str, list["Clipe"]] | None = None) -> dict[str, "Clipe"]:
+    """{chave: Clipe} dos masters `chaves` nas `pastas` de mídia (padrão: `pastas_de_midia()`), SEM varrer tudo.
+
+    ⭐ MEDIDO em 2026-11-29 (Mac, o "mandar para a Carta" do MC): `varrer` as três `Avid MediaFiles` montadas para
+    achar UM master levava ~20 s a cada soltura — 15 s só na NAS (`nas`, 811 `.mxf`: o `stat` pela rede custa
+    ~6 ms, duas vezes por arquivo), com a sondagem inteira já guardada. A sondagem SABE o UMID de cada arquivo: os
+    candidatos saem dela, e só ELES são conferidos no disco (a marca de tamanho + data). O master que ela não conhece
+    (mídia nova, nunca sondada) cai na varredura de sempre, pasta a pasta, e para quando todos foram achados.
+
+    ⭐ O master em DOIS volumes fica com o PRIMEIRO na ordem de `pastas_de_midia` (o disco do sistema, depois
+    `/Volumes` em ordem alfabética). Antes valia o ÚLTIMO varrido: o `a001` da PRODUCAO-A entrou apontando o V-001
+    (o HD lento) com a mesma mídia no SSD. `copias` (um dict): recebe TODAS as cópias de cada chave, por pasta — a
+    Carta escolhe a de ORIGEM (o disco que o NLE usa) e guarda as outras de reserva (autor, 2026-11-29)."""
+    faltam = {str(c).lower() for c in chaves if c}
+    if not faltam:
+        return {}
+    pastas = list(pastas) if pastas is not None else pastas_de_midia()
+    indice = sondagem if sondagem is not None else Sondagem()
+    achados: dict[str, Clipe] = {}
+    # 1. pelo índice: os arquivos já sondados cujo master foi pedido, por pasta
+    candidatos: dict[int, list[Path]] = {}
+    for caminho, g in indice._dados.items():
+        sonda = g.get("sonda") if isinstance(g, dict) else None
+        if not sonda or str(sonda.get("chave") or "").lower() not in faltam:
+            continue
+        for k, p in enumerate(pastas):
+            if caminho.startswith(str(p) + os.sep):
+                # ⛔ a sombra `._` e as pastas ocultas (`.sync` do Resilio), como em `arquivos_de` — só ABAIXO da pasta
+                partes = Path(caminho[len(str(p)) + 1:]).parts
+                fora = p.name.lower() == "avid mediafiles" and (not partes or partes[0].lower() not in PASTAS_DO_AVID)
+                if not fora and not any(parte.startswith(".") for parte in partes):
+                    candidatos.setdefault(k, []).append(Path(caminho))
+                break
+    for k in sorted(candidatos):
+        clipes: dict[str, Clipe] = {}
+        for arquivo in sorted(candidatos[k]):
+            sonda = indice.de(arquivo)          # confere a marca: o arquivo que sumiu ou mudou não conta
+            if sonda and sonda["chave"].lower() in faltam:
+                _juntar(clipes, arquivo, sonda)
+        for chave, c in clipes.items():
+            if copias is not None:               # TODAS as cópias, na ordem das pastas (a origem é escolhida por quem chama)
+                copias.setdefault(chave.lower(), []).append(c)
+            achados.setdefault(chave.lower(), c)
+        if copias is None:
+            faltam -= set(clipes)
+    faltam -= set(achados)
+    # 2. o que o índice não conhece: a varredura de sempre, e para quando todos foram achados (`varrer_o_resto=False`:
+    #    só o índice — quem chama ainda não sabe se a chave é de um master ou de um item da bin)
+    for p in (pastas if varrer_o_resto else []):
+        if not faltam:
+            break
+        for c in varrer(p, sondagem=indice):
+            if c.chave.lower() in faltam:
+                achados[c.chave.lower()] = c
+                faltam.discard(c.chave.lower())
+                if copias is not None:
+                    copias.setdefault(c.chave.lower(), []).append(c)
+    return achados
 
 
 # ── o resultado guardado ─────────────────────────────────────────────────────

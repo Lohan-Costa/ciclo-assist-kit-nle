@@ -6,6 +6,7 @@ varrer de diretório: um `import *` mágico esconde exatamente esse tipo de aus�
 """
 
 from . import arquivos  # noqa: F401
+from . import carta  # noqa: F401  (a Carta Aberta para agentes, 2026-11-29)
 from . import avid  # noqa: F401
 from . import conformar  # noqa: F401
 from . import corte  # noqa: F401

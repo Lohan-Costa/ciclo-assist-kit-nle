@@ -28,6 +28,8 @@ from .projeto import CartaErro, Projeto
 #: (Movie e Video do Premiere), Audio e Fotos (Still Image), e os subclipes em `Subclipes` — cada subpasta só existe
 #: quando há o que pôr nela (`cicloArrumarMidias` e `cicloImportarSequencias` no host)
 BIN_MIDIAS = "Carta Aberta/Midias"
+#: quanto se espera o projeto salvo mostrar a mídia que acabou de entrar (o 23.6 num projeto vazio, 2026-11-29)
+ESPERA_DO_SALVO_S = 30.0
 #: o prazo da importação da mídia (mais 1 s por arquivo): 259 arquivos levam ~2,4 s no 27.0 e ~2,5 min no 23.6
 PRAZO_DA_MIDIA_S = 180.0
 #: quando a importação da mídia não volta: quase sempre o aviso "File Import Failure" do Premiere, que SEGURA a resposta
@@ -121,29 +123,106 @@ def transcricao_nos_merged(versao: str) -> bool:
         return False
 
 
+def offline_no_lugar(versao: str) -> bool:
+    """O plano SEM mídia nesta máquina entra como "Arquivo offline" (`entrega_prproj.itens_offline`)? O item é o que o
+    26.0.2 grava (medido em 2026-11-25). ⛔ No 23.6.0 ele faz o `importSequences` responder ok e NÃO trazer nada — nem a
+    timeline, nem os merged, nem os subclipes (medido em 2026-11-29: o mesmo arquivo, 91 → 91 clipes; sem o offline,
+    a C04 inteira entrou). Abaixo do 26: ⬜ não medido no 25 — vai o caminho conhecido (o plano fica de fora, contado
+    e dito). Versão desconhecida: não."""
+    # ⭐ 23 (2026-11-29): o item com as `Version` e os CAMPOS que o próprio 23.6 grava (`entrega_prproj._campos_da_versao`,
+    #   medido com o "Arquivo offline" pilotado no 23.6) entra no lugar — a C07 com um plano forçado offline: a sequência
+    #   veio, o plano na V1 no lugar e na duração certos. ⬜ 24 e 25: não medidos (o formato de cor pode ser outro).
+    try:
+        maior = int(str(versao).split(".")[0])
+    except ValueError:
+        return False
+    return maior >= 26 or maior == 23
+
+
+#: o `importSequences` que responde ok e não traz a sequência (o 23.6 com o offline do 26, 2026-11-29): é erro DITO
+SEQUENCIA_NAO_VEIO = ("o Premiere {versao} aceitou o pedido mas não trouxe a timeline \"{nome}\" (o projeto ficou "
+                      "igual). Nada foi mudado no seu projeto além da mídia importada.")
+
+
+#: o que a barra diz em cada passo (o que vem DEPOIS do passo que terminou)
+ROTULOS_DOS_PASSOS = {"inicio": "importando a mídia no Premiere", "midia": "copiando o projeto",
+                      "copia": "montando os moldes no Premiere", "calibragem": "montando os moldes no Premiere",
+                      "molde_do_titulo": "montando os moldes no Premiere", "moldes": "escrevendo a timeline",
+                      "escrita": "trazendo a timeline para o seu projeto", "importada": "os acabamentos",
+                      "estabilizacao": "os acabamentos"}
+#: o título da JANELA DE ESPERA por cima do Premiere (ele não atende cliques durante o `importSequences`)
+ESPERA_DO_PREMIERE = "A Carta está trazendo {nome} para o Premiere"
+#: a espera do `importSequences`, medida de fora (`nle/premiere/headless.py`)
+ROTULOS_DA_ESPERA = {"abrindo": "o Premiere está se preparando para ler a timeline",
+                     "conferindo": "o Premiere está conferindo a mídia da timeline"}   # a página põe o "N de M"
+
+
+def e_copia_de_trabalho(caminho: str) -> bool:
+    """O `.prproj` é uma cópia de trabalho de alguma Carta (`<Carta>/.carta/premiere/…`), nunca o projeto do editor."""
+    partes = [x.lower() for x in str(caminho).replace("\\", "/").split("/")]
+    return any(a == ".carta" and b == "premiere" for a, b in zip(partes, partes[1:]))
+
+
+def escolher_o_do_editor(ativo: str, abertos: list[str]) -> str:
+    """O projeto do EDITOR entre os abertos no Premiere: o ativo, se não for uma cópia de trabalho da Carta.
+
+    ⛔ Achado em 2026-11-29 (o CORTE no 23.6): uma importação travada pelo aviso de fontes deixou a cópia de trabalho
+    ABERTA e ATIVA, e a seguinte tomou a cópia pelo projeto do editor — a timeline entrou nela, e se perdeu quando a
+    cópia foi fechada. Com a cópia ativa, vale o outro projeto aberto; só cópias abertas = erro dito."""
+    if ativo.endswith(".prproj") and not e_copia_de_trabalho(ativo):
+        return ativo
+    do_editor = [a for a in abertos if str(a).endswith(".prproj") and not e_copia_de_trabalho(a)]
+    if len(do_editor) == 1:
+        return do_editor[0]
+    if not do_editor:
+        raise CartaErro("não há projeto do editor aberto no Premiere" +
+                        (" (só a cópia de trabalho da Carta, que sobrou de uma importação interrompida — feche-a)"
+                         if abertos else ""))
+    raise CartaErro("há mais de um projeto aberto no Premiere e o da frente é a cópia de trabalho da Carta: "
+                    "ponha o seu projeto à frente e importe de novo")
+
+
 def importar_timeline(proj: Projeto, item: dict, chamar, quadro: tuple[int, int] | None = None,
                       forma: str = "avid", relatar=None, modelo: str | None = None,
-                      transcricao: bool | None = None) -> dict:
+                      transcricao: bool | None = None, destino: dict | None = None) -> dict:
     """Leva a timeline `item` ao projeto ABERTO no Premiere. `chamar(funcao, *args, prazo=)` é a ponte. Devolve o
     relatório (passos com o tempo de cada um, o que ficou de fora, a contagem do projeto antes/depois)."""
     rel: dict = {"passos": []}
     t0 = time.monotonic()
 
+    from ..servico import andamento as _and
+    #: os passos, na ordem, para a FRAÇÃO da barra (2026-11-29); calibragem/título/estabilização entram quando há
+    ordem = ["midia", "copia", "moldes", "escrita", "importada"]
+
     def passo(nome: str, **extra) -> None:
         rel["passos"].append({"passo": nome, "s": round(time.monotonic() - t0, 1), **extra})
         if relatar:
             relatar(nome)
+        feitos = sum(1 for x in rel["passos"] if x["passo"] in ordem)
+        _and.passo(ROTULOS_DOS_PASSOS.get(nome, nome), feitos, len(ordem))
+        _and.conferir()                       # o PÂNICO: entre um passo e outro (o de dentro do Premiere termina antes)
 
-    editor = (chamar("cicloProjetosAbertos", prazo=30.0) or {}).get("ativo") or ""
-    if not editor.endswith(".prproj"):
-        raise CartaErro("não há projeto aberto no Premiere")
+    _and.passo(ROTULOS_DOS_PASSOS["inicio"], 0, len(ordem))
+
+    abertos = chamar("cicloProjetosAbertos", prazo=30.0) or {}
+    editor = escolher_o_do_editor(abertos.get("ativo") or "", abertos.get("abertos") or [])
     rel["editor"] = editor
     rel["premiere"] = str((chamar("cicloProjeto", prazo=30.0) or {}).get("versao") or "")
     # o DESTINO (autor): a bin selecionada, ou a aberta por último — lida ANTES, porque abrir a cópia muda o foco
-    b = chamar("cicloBinDeInsercao", editor, prazo=30.0) or {}
+    # `destino` (o arrasto, 2026-11-29): a bin onde o editor SOLTOU — {caminho, nodeId, raiz}
+    b = destino if destino is not None else (chamar("cicloBinDeInsercao", editor, prazo=30.0) or {})
     rel["bin"] = "" if b.get("raiz") else (b.get("caminho") or "")
     # 1. a mídia que falta, pelo Premiere, e o projeto do editor salvo
     arquivos, offline = _ep.arquivos_da_timeline(proj, item, forma)
+    # ⭐ o master SEM arquivo aqui é procurado de novo pelo UMID antes de ficar de fora (o CORTE, 2026-11-29: a trilha
+    #   "Cruz carro rua" estava no SSD e sumia da timeline). O que for achado vira forma na Carta.
+    if offline and forma == "avid":
+        from . import anexar as _anexar
+        _and.passo("procurando a mídia que faltava", 0, 0)
+        achados = _anexar.achar_no_acervo(proj, list(offline))
+        if achados:
+            rel["achados_no_acervo"] = len(achados)
+            arquivos, offline = _ep.arquivos_da_timeline(proj, item, forma)
     rel["offline"] = offline
     R = _ep._ler_prproj(editor)
     ja = _ep.midia_do_projeto(R)
@@ -181,6 +260,17 @@ def importar_timeline(proj: Projeto, item: dict, chamar, quadro: tuple[int, int]
     s = chamar("cicloSalvar", editor, prazo=120.0) or {}
     if not s.get("salvo"):
         raise CartaErro("o Premiere não salvou o projeto do editor")
+    # ⛔ o projeto SALVO tem de ter a mídia que acabou de entrar: no 23.6, num projeto VAZIO, a cópia saiu sem ela
+    #   ("nenhum arquivo de imagem da timeline está no projeto", o arrasto do autor, 2026-11-29) — o Premiere ainda
+    #   não tinha gravado a importação. Relê o arquivo e salva de novo até ela aparecer (`ESPERA_DO_SALVO_S`).
+    nomes_recusados = {x.split(":", 1)[0] for x in recusados}
+    esperados = {_ep._norm(a) for a in faltando if Path(a).name not in nomes_recusados}
+    fim = time.monotonic() + ESPERA_DO_SALVO_S
+    while esperados and time.monotonic() < fim:
+        if not esperados - set(_ep.midia_do_projeto(_ep._ler_prproj(editor))):
+            break
+        time.sleep(1.0)
+        chamar("cicloSalvar", editor, prazo=120.0)
     passo("midia", importados=len(faltando) - len(recusados), recusados=len(recusados),
           ja_estavam=len(arquivos) - len(faltando))
     # 2. a cópia de trabalho, e o que ela já tem de molde
@@ -242,14 +332,32 @@ def importar_timeline(proj: Projeto, item: dict, chamar, quadro: tuple[int, int]
     rel["escrita"] = _ep.escrever_timeline(proj, item, str(copia), str(saida), _mo.NOME_DOS_MOLDES, nome,
                                            None, forma=forma, quadro=quadro,
                                            transcricao_vazia=(transcricao_nos_merged(rel["premiere"])
-                                                              if transcricao is None else transcricao))
+                                                              if transcricao is None else transcricao),
+                                           com_offline=offline_no_lugar(rel["premiere"]))
     passo("escrita", saida=str(saida))
     # 5. só a sequência volta, para o projeto do editor
     uid = rel["escrita"]["uid"]
-    r = chamar("cicloImportarSequencias", str(saida), uid, "" if b.get("raiz") else str(b.get("nodeId") or ""),
-               editor, BIN_MIDIAS + "/Subclipes", prazo=600.0) or {}
+    # ⭐ a ESPERA com porcentagem real (REA, 2026-11-29): o `importSequences` não mede nada por dentro; o Premiere
+    #   invisível que ele abre confere a mídia do `.prproj` arquivo a arquivo, e isso se conta de fora
+    #   (`nle/premiere/headless.py`). Ele NÃO é fechado: fechar faz o Dynamic Link abrir outro que relê o projeto
+    from ..nle.premiere import headless as _hl
+    tarefa = _and.atual()
+
+    def _espera(fase: str, feito: int | None, de: int | None) -> None:
+        if fase == "abrindo":
+            _and.passo(ROTULOS_DA_ESPERA["abrindo"], 0, 0, tarefa=tarefa)      # sem fração: só o relógio
+        else:
+            _and.passo(ROTULOS_DA_ESPERA["conferindo"], feito, de, tarefa=tarefa)
+
+    with _and.espera(tarefa, ESPERA_DO_PREMIERE.format(nome=item.get("nome") or "a timeline")), \
+            _hl.Vigia(str(saida), _espera) as vigia:
+        r = chamar("cicloImportarSequencias", str(saida), uid, "" if b.get("raiz") else str(b.get("nodeId") or ""),
+                   editor, BIN_MIDIAS + "/Subclipes", prazo=600.0) or {}
+    rel["premiere_invisivel"] = vigia.relato
     if r.get("erro") or not r.get("ok"):
         raise CartaErro(f"o Premiere não importou a sequência: {r.get('erro') or r}")
+    if not any(s.get("nome") == nome for s in (r.get("novas") or [])):
+        raise CartaErro(SEQUENCIA_NAO_VEIO.format(versao=rel["premiere"], nome=nome))
     rel["contagem"] = {"antes": r.get("antes"), "depois": r.get("depois")}
     # os MARKERS da timeline do Avid, na sequência que acabou de entrar (autor, 2026-11-15: "completar a troca")
     plano_m, sem_par = plano_de_marcadores(item)
@@ -266,8 +374,20 @@ def importar_timeline(proj: Projeto, item: dict, chamar, quadro: tuple[int, int]
     rel["novas"] = r.get("novas") or []
     rel["movidos"] = {"para": r.get("destino") or "", "itens": r.get("movidos", 0), "na_raiz": r.get("na_raiz", 0),
                       "subclipes": r.get("subclipes", 0)}
+    # ⭐ a bin da Carta OCULTA no painel Project (autor, 2026-11-29: "fica mais limpo o import quando só se traz
+    #   timeline"), menos o que ficou OFFLINE — o editor tem de achar o que não ficou online. Cortesia: nunca derruba.
+    try:
+        rel["ocultos"] = chamar("cicloOcultarBin", editor, BIN_MIDIAS.split("/")[0], True, prazo=120.0) or {}
+    except Exception as e:  # noqa: BLE001
+        rel["ocultos"] = {"erro": str(e)}
     passo("importada", uid=uid)
     rel["voltou"] = (chamar("cicloAtivarProjeto", editor, prazo=60.0) or {}).get("ativo")
+    # ⭐ o painel PROJECT de volta à frente (autor, 2026-11-29: fechada a cópia, ficava o Media Browser) — pelo menu
+    try:
+        from ..nle.premiere import painel as _painel
+        rel["painel_do_projeto"] = _painel.mostrar_projeto(editor)
+    except Exception:  # noqa: BLE001 — cortesia: nunca derruba a importação
+        rel["painel_do_projeto"] = False
     # o STABILIZE do Avid → o Warp Stabilizer, na sequência que entrou (o QE pede o projeto do editor À FRENTE)
     plano_e = plano_de_estabilizacao(item)
     if plano_e:

@@ -22,6 +22,7 @@ A CHAVE de cada master é o caminho do arquivo achado nesta máquina, ou `offlin
 
 from __future__ import annotations
 
+import math
 import os
 
 OFFLINE = "offline:"
@@ -29,6 +30,12 @@ OFFLINE = "offline:"
 
 def _nome(caminho: str) -> str:
     return os.path.basename(str(caminho).replace("\\", "/"))
+
+
+def _nome_offline(s: dict, ref: str) -> str:
+    """O nome do master OFFLINE do plano `s`: o do clipe, quando a origem o diz (a Carta: `media_ref.nome_da_midia`),
+    senão o do arquivo (o Premiere nomeia o clipe pelo arquivo)."""
+    return (s.get("media_ref") or {}).get("nome_da_midia") or _nome(ref)
 
 
 def _achado(s: dict, analise: dict) -> str | None:
@@ -130,7 +137,7 @@ def planejar(analise: dict) -> dict:
                 if auto:
                     s["volume_auto"] = auto
             if not arq:
-                ausentes[chave] = _nome(ref)
+                ausentes[chave] = _nome_offline(s, ref)
             elif s.get("is_audio") and not _so_som(arq):
                 video[arq] = _nome(arq)
             elif s.get("is_audio"):
@@ -333,7 +340,7 @@ def sem_master(plano: dict, arquivos) -> int:
         if s.get("mob_id") in fora:
             ref = (s.get("media_ref") or {}).get("local_path") or s["mob_id"]
             s["mob_id"] = OFFLINE + ref
-            plano["ausentes"][s["mob_id"]] = _nome(ref)
+            plano["ausentes"][s["mob_id"]] = _nome_offline(s, ref)
             n += 1
     for arq in fora:
         plano["video"].pop(arq, None)
@@ -387,6 +394,31 @@ def specs_offline(plano: dict) -> tuple[dict, int]:
     specs = _offline_specs(plano["segmentos"], [{"segment_index": i, "matched_path": "x"} for i in faltam], handle)
     for chave, d in specs.items():
         d["name"] = plano["ausentes"].get(chave, d["name"])
+    # ⭐ o som usado SÓ com o conform de taxa (a mídia a 24 numa timeline de 23,976, nenhuma velocidade do editor) nasce
+    #   na taxa da MÍDIA, com o comprimento em quadros dela — o escritor o liga pelo adaptador do MC (`translate.
+    #   _som_conform`), como o original (2026-11-28: 48 na PRODA_CORTE entravam como clipe simples a 23,976)
+    fps_tl = float(plano["fps"])
+    taxas: dict = {}
+    for s in plano["segmentos"]:
+        d = specs.get(s.get("mob_id"))
+        if d is None or s.get("is_gap") or s.get("is_transition"):
+            continue
+        sf = s.get("source_fps")
+        conform = (s.get("is_audio") and s.get("has_motion_effect") and s.get("motion_class") in ("native", "conform")
+                   and abs(float(s.get("relative_speed") or 1.0) - 1.0) <= 1e-3 and sf and 10 <= float(sf) <= 120
+                   and abs(float(sf) - fps_tl) > 1e-3)
+        taxas.setdefault(s["mob_id"], set()).add(round(float(sf), 3) if conform else None)
+    for chave, ts in taxas.items():
+        if len(ts) != 1 or None in ts:
+            continue                                   # usado de mais de um jeito: fica na taxa da timeline
+        sf = next(iter(ts))
+        fim = 0
+        for s in plano["segmentos"]:
+            if s.get("mob_id") == chave and not (s.get("is_gap") or s.get("is_transition")):
+                fim = max(fim, int(s.get("source_start_frames") or 0)
+                          + int(math.ceil(int(s.get("duration_frames") or 0) * sf / fps_tl)) + 1)
+        specs[chave]["fps"] = 24000 / 1001 if abs(sf - 23.976) < 1e-3 else sf
+        specs[chave]["master_len"] = fim + 2 * int(handle or 0)
     # o som offline com TODOS os canais que a timeline usa (aqui o `source_slot_id` é o canal do arquivo, 1…N): sem isto
     # o master offline tinha 2 trilhas e o canal 3+ apontava para trilha inexistente no MC (2026-11-25)
     for s in plano["segmentos"]:

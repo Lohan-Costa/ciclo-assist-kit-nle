@@ -47,6 +47,8 @@ python tools/olhar_painel.py --aba busca --termo x --premiere  # …e a tela do 
 (PILOTO, `avid/abrir.py` — `spikes/abrir_e_fechar_o_mc.py`, mexe o mouse). O mapa está no docstring de
 `mcp/ferramentas/programas.py`. Todos provados na máquina em 01/11; ⬜ ainda não pelo CHAT.
 
+⭐⭐⭐ **A PORTA para agentes** (autor, 2026-11-29): o app se opera por API/MCP, SEM a tela — o piloto é para simular o usuário e provar a interface. Pela HTTP: o cabeçalho `X-Ciclo-Token` com `<dados>/plugin-token` (catálogo em `GET /api`); pelo MCP: `carta_catalogo`/`carta_ler`/`carta_fazer` (`mcp/ferramentas/carta.py`, a ponte `tools/ponte_mcp_stdio.py`, registrada no Claude Code como `ciclo-carta`). ⛔ Botão novo = rota + classe (leitura · escrita · tela) — o teste `test_porta_da_carta.py` barra. Onde a janela abriria o seletor, o agente manda `pasta`. Proposta: `docs/plano/2026-11-29-origem-barra-porta/`.
+
 ⭐⭐ **O GUARDA-CHUVA** (2026-10-21): a janela do app tem as abas **Preparar** (Sincronizar, o ex-Órbita: servidor Python `modulos/sincronizar/servidor`, o Rust aposentado em 2026-11-07) ·
 **Assistir** (este repo) · **Conformar** (De Lá Pra Cá) · **Entregar** (em breve), cada uma mostrando o painel do motor
 do módulo (`app/src-tauri/src/lib.rs`). ⭐⭐ **Desde 2026-11-07 é UM app só** (autor, reafirmado em 2026-11-20): o De Lá

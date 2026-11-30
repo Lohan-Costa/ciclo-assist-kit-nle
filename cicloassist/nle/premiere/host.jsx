@@ -503,6 +503,59 @@ function cicloDescrever(plano) {
   } catch (e) { return cicloErro(e); }
 }
 
+/* ── OCULTAR na bin (autor, 2026-11-29: "fica mais limpo o import quando só se traz timeline") ───────────────────────
+ * O "Hide" do painel Project é o campo `Column.PropertyBool.Hide` do metadado PRIVADO do item (medido no 23.6 Mac: o
+ * projeto que o autor salvou com tudo oculto — a bin escondida esconde o que tem dentro). Esconde TUDO dentro da bin
+ * `caminho` do projeto `projeto`, MENOS o que está offline (e a bin que tem algo offline): o editor tem de achar o que
+ * não ficou online. `ocultar` false desfaz. */
+function cicloOcultarBin(projeto, caminho, ocultar) {
+  try {
+    if (ExternalObject.AdobeXMPScript === undefined) {
+      ExternalObject.AdobeXMPScript = new ExternalObject("lib:AdobeXMPScript");
+    }
+    var P = projeto ? cicloProjetoAberto(projeto) : app.project;
+    if (!P) return cicloErro("o projeto " + projeto + " não está aberto no Premiere");
+    var NS = "http://ns.adobe.com/premierePrivateProjectMetaData/1.0/", CAMPO = "Column.PropertyBool.Hide";
+    var bin = cicloGarantirBinEm(P, caminho);
+    if (!bin) return cicloErro("não achei a bin " + caminho);
+    var r = { ocultos: 0, visiveis_offline: [], bins_com_offline: 0, ja: 0, falhas: 0 };
+    function marcar(it, sim) {
+      var meta = cicloTentar(function () { return String(it.getProjectMetadata()); }, "");
+      if (!meta) { r.falhas++; return; }
+      var x = new XMPMeta(meta);
+      var atual = x.doesPropertyExist(NS, CAMPO) ? String(x.getProperty(NS, CAMPO)) : "false";
+      if ((atual === "true") === sim) { r.ja++; return; }
+      x.setProperty(NS, CAMPO, sim ? "true" : "false");
+      if (cicloTentar(function () { it.setProjectMetadata(x.serialize(), [CAMPO]); return true; }, false)) {
+        if (sim) r.ocultos++;
+      } else r.falhas++;
+    }
+    // devolve true se a bin tem algo offline (ela e o caminho até ela ficam à vista)
+    function andar(pasta, cam) {
+      var tem = false, f = cicloFilhos(pasta);
+      for (var i = 0; i < f.length; i++) {
+        var it = f[i];
+        if (cicloEspecie(it) === "bin") {
+          var dentro = andar(it, cam + "/" + it.name);
+          if (dentro) { tem = true; r.bins_com_offline++; marcar(it, false); }
+          else marcar(it, ocultar);
+        } else if (cicloEspecie(it) === "sequencia") {
+          marcar(it, false);
+        } else {
+          var off = cicloTentar(function () { return it.isOffline(); }, false);
+          if (off && ocultar) { tem = true; r.visiveis_offline.push(cam + "/" + it.name); marcar(it, false); }
+          else marcar(it, ocultar);
+        }
+      }
+      return tem;
+    }
+    var temOff = andar(bin, String(caminho));
+    // a própria bin da Carta: oculta se nada dentro ficou offline
+    marcar(bin, ocultar && !temOff);
+    return cicloJ(r);
+  } catch (e) { return cicloErro(e); }
+}
+
 "ciclo host carregado";
 
 /* ── escrita: organizar o projeto (bins, mover, renomear) ──────────────────

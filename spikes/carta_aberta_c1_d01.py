@@ -39,7 +39,10 @@ def main(raiz: str) -> int:
     raiz = Path(raiz)
     proj = projeto.abrir(raiz) if (raiz / projeto.PASTA_INTERNA).exists() else projeto.novo(raiz, "PRODUCAO-A",
                                                                                               "24000/1001")
-    (raiz / "Diarias" / "D01").mkdir(parents=True, exist_ok=True)     # o EDITOR cria a pasta (aqui, o spike por ele)
+    (raiz / "Diarias").mkdir(parents=True, exist_ok=True)             # o EDITOR cria a pasta e a bin (aqui, o spike por ele)
+    if not (raiz / "Diarias" / "D01.cartabin").exists():
+        from cicloassist.carta import bins
+        bins.nova(proj, "Diarias", "D01")
 
     t = time.time(); c = anexar.mandar_do_avid(proj, "Diarias/D01", acervo.varrer(MXF)); dizer("mandar do Avid", c, t)
     cams = sorted(p for p in (D01 / "01_CAMERAS").rglob("*.mp4") if not p.name.startswith("._"))

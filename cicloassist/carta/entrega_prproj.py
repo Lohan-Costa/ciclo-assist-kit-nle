@@ -289,6 +289,41 @@ def itens_offline(proj: Projeto, item: dict, clipes: list[tuple[dict, bool]], qu
     return out
 
 
+def versoes_do_projeto(R: ET.Element) -> dict[str, str]:
+    """{tipo de objeto: a `Version` que ESTE projeto grava para ele} (a mais comum; só os objetos de topo)."""
+    from collections import Counter
+    contas: dict[str, Counter] = {}
+    for e in R:
+        if e.get("Version") and (e.get("ObjectID") or e.get("ObjectUID")):
+            contas.setdefault(e.tag, Counter())[e.get("Version")] += 1
+    return {t: c.most_common(1)[0][0] for t, c in contas.items()}
+
+
+def _campos_da_versao(e: ET.Element) -> None:
+    """Os CAMPOS que mudam com a versão, no objeto do offline já com a `Version` do projeto de destino.
+
+    MEDIDO em 2026-11-29 (23.6.0 Mac): o "Arquivo offline" que o próprio 23.6 grava (Arquivo ▸ Novo ▸ Arquivo offline,
+    pilotado) × o do gerador (o do 26.0.2), objeto a objeto: só dois diferem — o `VideoStream` do 23 (versão 19) não
+    tem o `OriginalColorSpace` do sistema de cor novo e leva `InputLUTID`/`InputLUTSpecified`/`OverriddenColorSpace`/
+    `SelectedColorSpace`; a `AudioComponentChain` do 23 (versão 3) leva `AutomationMode` e `FrameRate`. Com eles fora
+    do lugar o `importSequences` do 23.6 respondia ok e não trazia NADA."""
+    try:
+        versao = int(e.get("Version") or 0)
+    except ValueError:
+        return
+    if e.tag == "VideoStream" and versao < 22:
+        for x in e.findall("OriginalColorSpace"):
+            e.remove(x)
+        for campo, valor in (("InputLUTID", "00000000-0000-0000-0000-000000000000"), ("InputLUTSpecified", "false"),
+                             ("OverriddenColorSpace", "{}"), ("SelectedColorSpace", "{}")):
+            if e.find(campo) is None:
+                ET.SubElement(e, campo).text = valor
+    elif e.tag == "AudioComponentChain" and versao < 4:
+        for campo, valor in (("AutomationMode", "1"), ("FrameRate", "5292000")):
+            if e.find(campo) is None:
+                ET.SubElement(e, campo).text = valor
+
+
 def enxertar_offline(R: ET.Element, itens: dict, proximo_id: int) -> tuple[dict, int]:
     """Os itens offline (`itens_offline`) no projeto `R`, como o Premiere os grava (`prproj.offline.item`), cada
     `ClipProjectItem` na bin raiz. Devolve ({id da mídia: chave em `midia_do_projeto`}, o próximo ObjectID livre)."""
@@ -304,9 +339,16 @@ def enxertar_offline(R: ET.Element, itens: dict, proximo_id: int) -> tuple[dict,
         lista = ET.Element("Items", {"Version": "1"})
         cont.insert(0, lista)
     chaves = {}
+    # ⭐ cada objeto com a VERSÃO que o próprio projeto de destino usa para aquele tipo (2026-11-29): o gerador escreve
+    #   as do 26.0.2, e o 23.6 recusava o enxerto calado (o `importSequences` ok sem trazer nada). O tipo que o projeto
+    #   não tem fica com a do gerador.
+    versoes = versoes_do_projeto(R)
     for m, args in itens.items():
         texto, uid, proximo_id = off.item(proximo_id=proximo_id, **args)
         for e in ET.fromstring(f"<r>{texto}</r>"):
+            if e.tag in versoes and e.get("Version"):
+                e.set("Version", versoes[e.tag])
+            _campos_da_versao(e)
             R.append(e)
         ET.SubElement(lista, "Item", {"Index": str(len(lista)), "ObjectURef": uid})
         chaves[m] = CHAVE_OFFLINE + uid
@@ -546,6 +588,10 @@ def _efeitos_sem_par(c: dict, audio: bool, rot: str, fora, offline: bool = False
             fora(f"efeito de áudio {nome}: sem correspondência no Premiere {sufixo}")
         elif offline:
             fora(f"efeito {nome} {sufixo}")
+        elif e.get("categoria") == "color" and not e.get("params"):
+            # ⭐ a timeline entrou na Carta SEM os valores da cor (a PONTUAL 5.5, cópia de antes de a Carta ler a cor:
+            #   2026-11-29) — com eles, o 23.6 e o 26 levam ProcAmp + Lumetri. O editor resolve mandando de novo.
+            fora(f"efeito {nome}: a Carta não tem os valores — mande a timeline de novo do Media Composer ({rot})")
         else:
             fora(f"efeito {nome} ({rot})")
 
@@ -590,6 +636,9 @@ def _moldes_de_som(R: ET.Element, por: dict) -> dict[str, ET.Element]:
 #: a transição do Avid → a do Premiere que faz o mesmo (o molde, achado pelo MatchName, que não muda com o idioma)
 TRANSICAO_DO_AVID = {"EFF2_BLEND_DISSOLVE": ("V", "AE.AE_Impact_Dissolve"),
                      "BLEND_AUDIO_DISSOLVE": ("A", "Constant Power")}
+#: o MESMO efeito com outro nome interno noutra versão: a Cross Dissolve do 23.6 é "ADBE Cross Dissolve" (medido em
+#: 2026-11-29: o molde montado pelo 23.6 estava na cópia e não era achado — o fade do título ficava "sem molde")
+NOMES_ANTIGOS_DA_TRANSICAO = {"AE.AE_Impact_Dissolve": ("ADBE Cross Dissolve",)}
 
 
 def _moldes_de_transicao(R: ET.Element) -> dict[str, ET.Element]:
@@ -603,7 +652,8 @@ def _moldes_de_transicao(R: ET.Element) -> dict[str, ET.Element]:
         if tti is None or tti.findtext("HasOutgoingClip") != "true" or tti.findtext("HasIncomingClip") != "true":
             continue
         for lado, mn in TRANSICAO_DO_AVID.values():
-            if tti.findtext("MatchName") == mn and (e.tag[0] == "V") == (lado == "V"):
+            nomes = (mn,) + NOMES_ANTIGOS_DA_TRANSICAO.get(mn, ())
+            if tti.findtext("MatchName") in nomes and (e.tag[0] == "V") == (lado == "V"):
                 achados.setdefault(lado, e)
     return achados
 
@@ -825,7 +875,9 @@ def _os_merged(proj: Projeto, R: ET.Element, por: dict, item: dict, trilhas: lis
         arq = achou[1].get("V1") if achou and achou[0] == "avid" else None
         info = midia.get(_norm(arq or "")) or {}
         if not info.get("mc") or not info.get("cpi"):
-            rel["subclipes_fora"][nome] = "a imagem do master não está no projeto (vai pela mídia nativa)"
+            rel["subclipes_fora"][nome] = ("a mídia do master não está nesta máquina (o plano fica offline)"
+                                           if achou is None else
+                                           "a imagem do master não está no projeto (vai pela mídia nativa)")
             continue
         ini_t, fim_t = int(it["entrada_q"]) * tpf, int(it["saida_q"]) * tpf
         r = subs_ja.get(_mp.assinatura_do_subclipe(por[info["mc"]], por, ini_t, fim_t))

@@ -71,9 +71,17 @@ button { font: inherit; color: inherit; }
 .faixa .conta { flex: 1; min-width: 0; }
 .faixa .conta em { font-style: normal; color: var(--warn); font-weight: 600; }
 .faixa .x { background: none; border: 0; color: var(--tinta-3); cursor: pointer; font-size: 14px; }
+/* a barra da tarefa e o pânico (2026-11-29): verde andando; âmbar quando não avança há mais de 10 s */
+.faixa .trilho { flex: none; width: 160px; height: 6px; border-radius: 3px; background: var(--bg-3); overflow: hidden; }
+.faixa .trilho i { display: block; height: 100%; width: 0; background: var(--ok); border-radius: 3px; transition: width .3s; }
+.faixa.parada .trilho i { background: var(--warn); }
+.faixa .panico { flex: none; color: var(--err); border-color: var(--err); }
+.faixa .relogio { color: var(--tinta-3); font-variant-numeric: tabular-nums; }
 
 /* a lista */
 .tabela-caixa { flex: 1; min-height: 0; overflow: auto; position: relative; background: var(--bg-1); }
+/* ⭐ a folga embaixo da lista: é onde o clique DESMARCA (autor, 2026-11-29) — com a lista comprida não sobrava vazio nenhum */
+.tabela-caixa::after { content: ""; display: block; height: 52px; }
 table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; table-layout: fixed; }
 th { position: sticky; top: 0; z-index: 1; background: var(--bg-2); text-align: left; font-weight: 500; font-size: 12px; color: var(--tinta-2);
      padding: 5px 10px; border-bottom: 1px solid var(--borda-1); border-right: 1px solid var(--borda-1); white-space: nowrap;
@@ -279,3 +287,302 @@ img.mini-q { display: block; width: 62px; height: 35px; object-fit: cover; borde
 .dialogo label.opcao input { padding: 0; accent-color: var(--realce); }
 .faixa.aviso .origem { background: var(--warn-fundo); color: var(--warn); }
 .dialogo .nota-job { margin: 0; color: var(--tinta); font-size: 12px; }
+.aviso-arrasto { justify-self: start; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+
+/* o indicador de carregamento do interruptor (autor, 2026-11-28) */
+.interruptor .girando { display: none; width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--borda-2);
+  border-top-color: var(--realce); animation: girar .7s linear infinite; flex: none; }
+.interruptor.carregando .girando { display: inline-block; }
+@keyframes girar { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .interruptor .girando { animation-duration: 2s; } }
+/* o som não tem quadro: a caixa do mesmo tamanho, sem pedir miniatura (a linha não muda de altura) */
+.mini-som { background: var(--bg-2); }
+
+/* ── O NAVEGADOR (etapa 5.2, opção C, autor 2026-11-28) ─────────────────────────────────────────────────────────────
+   Locais na lateral ESCURA (a moldura, no lugar da árvore), colunas e barra de caminho CLARAS (o conteúdo), como no
+   esboço docs/plano/2026-11-28-carta-navegador/index.html. */
+.locais { --e-painel: #242424; --e-linha: #3f3f3f; --e-tinta: #e2e2e2; --e-tinta-2: #b8b8b8; --e-tinta-3: #a3a3a3;
+  width: 184px; flex: none; background: var(--e-painel); border-right: 1px solid var(--e-linha); display: flex; flex-direction: column; min-height: 0; color: #d0d0d0; }
+.locais-rot { padding: 12px 14px 4px; font-size: 10px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--e-tinta-3); }
+.locais-lista { display: flex; flex-direction: column; gap: 1px; padding: 0 8px; overflow-y: auto; }
+.locais-lista:last-of-type { flex: 1; }
+.local { display: flex; align-items: center; gap: 7px; width: 100%; padding: 4px 8px; border: 1px solid transparent; border-radius: var(--raio);
+  background: none; color: inherit; text-align: left; cursor: pointer; white-space: nowrap; }
+.local:hover { background: #2e2e2e; }
+.local.ativo { background: #2a7f77; color: #fff; }
+.local.desligado { color: #8a8a8a; }
+.local .nome { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.local small { color: var(--e-tinta-3); font-size: 10px; }
+.local svg { flex: none; }
+.locais .vazio-local { padding: 2px 8px 6px; color: var(--e-tinta-3); font-size: 11px; }
+.locais-pe { flex: none; padding: 8px; display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--e-linha); }
+.locais .tracejado { border: 1.5px dashed #5f5f5f; color: var(--e-tinta-2); background: none; }
+.locais .tracejado:hover:not(:disabled) { border-color: #4cc4b8; color: var(--e-tinta); }
+.locais .tracejado:disabled { cursor: default; color: #a3a3a3; border-color: #444; }
+.locais .quarentena { color: var(--e-tinta-3); }
+
+.colunas { flex: none; height: 168px; display: flex; overflow-x: auto; overflow-y: hidden; border-bottom: 1px solid var(--borda-1); background: var(--bg-1); scroll-behavior: smooth; }
+.coluna { position: relative; flex: none; width: 210px; border-right: 1px solid var(--borda-1); overflow-y: auto; padding: 4px 0; }
+.coluna .vazia { padding: 6px 12px; color: var(--tinta-3); font-size: 11px; font-style: italic; }
+.pasta-c { display: flex; align-items: center; gap: 7px; width: 100%; padding: 3px 10px; border: 1px solid transparent; background: none; cursor: pointer;
+  text-align: left; white-space: nowrap; color: var(--tinta); }
+.pasta-c .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pasta-c .q { color: var(--tinta-3); font-size: 11px; font-variant-numeric: tabular-nums; }
+.pasta-c .seta { color: var(--tinta-3); }
+.pasta-c svg { flex: none; color: var(--tinta-2); }
+.pasta-c:hover { background: var(--hover); }
+.pasta-c.no-caminho { background: var(--bg-3); }
+.pasta-c.atual { background: var(--realce); color: #fff; }
+.pasta-c.atual svg, .pasta-c.atual .seta, .pasta-c.atual .q { color: #fff; }
+.pasta-c.alvo { border-color: var(--realce); background: var(--realce-claro); color: var(--tinta); }
+.selo { flex: none; font-size: 9px; font-weight: 600; letter-spacing: .05em; padding: 2px 4px; border-radius: 3px; background: var(--realce-claro); color: var(--realce); }
+.pasta-c.atual .selo { background: rgba(255,255,255,.22); color: #fff; }
+
+.barra-caminho { flex: none; display: flex; align-items: center; gap: 2px; padding: 3px 12px; background: var(--bg-2); border-bottom: 1px solid var(--borda-1);
+  font: 11px var(--mono); color: var(--tinta-2); overflow-x: auto; white-space: nowrap; scrollbar-width: none; }
+.barra-caminho button { flex: none; border: 0; background: none; padding: 1px 4px; border-radius: 3px; cursor: pointer; font: inherit; color: inherit; }
+.barra-caminho button:hover { background: var(--bg-3); color: var(--tinta); }
+.barra-caminho button:last-child { color: var(--tinta); font-weight: 600; }
+.barra-caminho span { color: var(--tinta-3); }
+
+/* os grupos: o recuo de 20 px por nível com a guia vertical, a seta que abre e fecha, quantos o grupo tem */
+td.nome .nm { display: flex; align-items: center; gap: 6px; min-width: 0; }
+td.nome .nm .rotulo { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.recuo { display: flex; flex: none; align-self: stretch; margin: -3px 0; }
+.recuo i { width: 20px; flex: none; position: relative; }
+.recuo i::before { content: ""; position: absolute; left: 7px; top: 0; bottom: 0; border-left: 1px solid var(--borda-2); }
+.seta-g { flex: none; width: 16px; height: 16px; border: 0; padding: 0; background: none; cursor: pointer; color: var(--tinta-2); border-radius: 3px; display: grid; place-items: center; }
+.seta-g:hover { background: var(--bg-3); }
+.seta-g svg { transition: transform .12s; }
+.seta-g[aria-expanded="true"] svg { transform: rotate(90deg); }
+.sem-seta { flex: none; width: 16px; }
+.conta-g { flex: none; font-size: 11px; color: var(--tinta-3); font-variant-numeric: tabular-nums; }
+tbody tr.mais td { background: var(--bg-1); color: var(--tinta-3); font-size: 12px; cursor: pointer; }
+tbody tr.mais td:hover { color: var(--realce); }
+tbody tr.mais .nm { display: flex; align-items: center; gap: 6px; }
+
+/* as colunas da bin: o pop-up de escolher */
+.ferramentas .escolher-colunas { position: relative; margin-left: auto; }
+.ferramentas .escolher-colunas + .importar { margin-left: 0; }
+.pop-colunas { position: absolute; right: 0; top: 28px; z-index: 12; width: 200px; padding: 6px; background: var(--bg-1); border: 1px solid var(--borda-2);
+  border-radius: 8px; box-shadow: 0 10px 28px rgba(0,0,0,.14); display: flex; flex-direction: column; }
+.pop-colunas p { margin: 4px 6px 4px; font-size: 11px; color: var(--tinta-3); }
+.pop-colunas label { display: flex; gap: 8px; align-items: center; padding: 3px 6px; border-radius: 4px; cursor: pointer; color: var(--tinta); font-size: 12px; }
+.pop-colunas label:hover { background: var(--hover); }
+.pop-colunas input { accent-color: var(--realce); }
+.pop-colunas button { margin: 4px 6px 2px; align-self: flex-start; border: 0; background: none; padding: 0; color: var(--realce); cursor: pointer; font-size: 11px; }
+.direita > .vazio-projeto { flex: 1; }
+@media (max-width: 760px) { .locais { width: 150px; } .coluna { width: 170px; } }
+@media (prefers-reduced-motion: reduce) { .seta-g svg { transition: none; } .colunas { scroll-behavior: auto; } }
+
+/* ── O PAINEL DE ABAS (etapa 5.3): Identidade · Arquivos · Metadados · Markers · Histórico ─────────────────────── */
+.detalhe { display: flex; flex-direction: column; padding: 0; overflow: hidden; height: 290px; }
+.aba-detalhe-linha + .detalhe { padding-top: 0; }
+.abas-painel { flex: none; display: flex; gap: 2px; padding: 0 10px; background: var(--bg-2); border-bottom: 1px solid var(--borda-1); }
+.abas-painel button { border: 0; border-bottom: 2px solid transparent; background: none; padding: 7px 10px 5px; cursor: pointer; color: var(--tinta-2); font-size: 12px; }
+.abas-painel button:hover { color: var(--tinta); }
+.abas-painel button[aria-selected="true"] { color: var(--tinta); border-bottom-color: var(--realce); font-weight: 600; }
+.aba-corpo { flex: 1; min-height: 0; overflow: auto; padding: 10px 14px; }
+.aba-corpo .falta { margin: 0; color: var(--tinta-3); }
+.aba-corpo dl { margin: 0; display: grid; grid-template-columns: 130px 1fr; gap: 3px 12px; font-size: 12px; }
+.aba-corpo dt { color: var(--tinta-3); }
+.aba-corpo dd { margin: 0; color: var(--tinta); overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
+.aba-corpo code { font-family: var(--mono); font-size: 11px; }
+.aba-corpo .txt-err { color: var(--err); }
+.identidade { display: grid; grid-template-columns: minmax(260px, 1.3fr) minmax(200px, 1fr); gap: 0 24px; align-items: start; }
+.aba-corpo.arquivos { padding: 0; display: flex; flex-direction: column; }
+.aba-corpo.arquivos > .falta { padding: 10px 14px; }      /* "Nada selecionado." não cola na borda (pilotado, 29/11) */
+.resumo-arq { flex: none; display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; padding: 7px 12px; border-bottom: 1px solid var(--borda-1); font-size: 12px; overflow: hidden; }
+.resumo-arq > * { flex: none; }
+/* ⭐ (autor, 2026-11-29) os chips viraram o menu "Filtro ▾" (caixas de marcar) e abriram espaço para a BUSCA na lista */
+.resumo-arq > .sel-arq { flex: 0 1 auto; min-width: 0; margin-left: auto; color: var(--realce); text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.resumo-arq #relinkar, .resumo-arq #adicionarRef, .resumo-arq #indicarArq, .botao.pequeno { padding: 2px 10px; font-size: 12px; }
+.botao.pequeno.ligado { border-color: var(--realce); background: var(--realce-claro); color: var(--realce); }
+.resumo-arq > .busca-arq { flex: 1 1 240px; min-width: 120px; max-width: 380px; height: 24px; padding: 2px 8px; border: 1px solid var(--borda-2); border-radius: var(--raio);
+  background: var(--bg-1); color: var(--tinta); font: inherit; font-size: 12px; }
+.busca-arq:focus { outline: none; border-color: var(--realce); box-shadow: 0 0 0 2px var(--realce-claro); }
+.conta-arq { color: var(--tinta-2); white-space: nowrap; }
+.conta-arq b { color: var(--tinta); }
+.pop-colunas.pop-arq { position: fixed; right: auto; width: 230px; z-index: 30; }
+.pop-arq label .n { margin-left: auto; color: var(--tinta-3); font-variant-numeric: tabular-nums; }
+.dialogo .empates { max-height: 50vh; overflow: auto; display: flex; flex-direction: column; gap: 8px; }
+.dialogo fieldset.empate { border: 1px solid var(--borda-1); border-radius: var(--raio); padding: 6px 8px; margin: 0; display: flex; flex-direction: column; gap: 4px; }
+.dialogo fieldset.empate legend { font-size: 12px; color: var(--tinta-2); padding: 0 4px; }
+.dialogo fieldset.empate small { color: var(--tinta-3); }
+.virt-arq { flex: 1; min-height: 0; overflow: auto; position: relative; outline: none; }
+/* ⭐ as colunas da aba Arquivos se escolhem e se puxam (autor, 2026-11-29): a grade vem do JS (`gradeArq`); as colunas
+   largas (nome, caminho) acompanham a largura do painel enquanto o editor não as puxa */
+.virt-cab, .vl { display: grid; grid-template-columns: var(--grade-arq, 22px 1fr); align-items: center; gap: 8px; padding: 0 12px; min-width: var(--largura-arq, 600px); }
+.virt-cab { position: sticky; top: 0; z-index: 1; height: 24px; background: var(--bg-2); border-bottom: 1px solid var(--borda-1); color: var(--tinta-2); font-size: 11px; }
+.virt-corpo { position: relative; min-width: var(--largura-arq, 600px); }
+.th-arq { position: relative; display: flex; align-items: center; gap: 4px; height: 100%; min-width: 0; cursor: default; user-select: none; }
+.th-arq .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.th-arq.ordenada { color: var(--tinta); font-weight: 600; }
+.th-arq .seta { font-size: 9px; color: var(--realce); }
+.alca-arq { position: absolute; top: 0; right: -6px; bottom: 0; width: 7px; cursor: col-resize; z-index: 2; }
+.alca-arq:hover, .alca-arq.puxando { background: rgba(0,0,0,.12); }
+.vl { position: absolute; left: 0; right: 0; height: 26px; border-bottom: 1px solid var(--borda-1); font-size: 12px; white-space: nowrap; }
+.vl > * { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.vl.midia { background: var(--bg-1); }
+.vl.midia .nm { font-weight: 600; }
+.vl.midia:hover { background: var(--hover); }
+.vl .multiplos { color: var(--tinta-3); font-style: italic; }
+.vl.midia .nm { display: flex; align-items: center; gap: 6px; }
+.vl.forma { cursor: default; }
+.vl.forma:hover { background: var(--hover); }
+.vl.forma.sel, .vl.forma.sel:hover, .vl.midia.sel, .vl.midia.sel:hover { background: var(--sel); }
+.vl.forma .nm { display: flex; align-items: center; gap: 6px; padding-left: 22px; color: var(--tinta); }
+.vl .cam code { color: var(--tinta-2); }
+.forma-et { display: inline-block; font-size: 10px; font-weight: 600; letter-spacing: .03em; padding: 1px 6px; border-radius: 3px; background: var(--bg-3); color: var(--tinta-2); }
+.forma-et.avid { background: var(--realce-claro); color: var(--realce); }
+.forma-et.original { background: var(--warn-fundo); color: #854f0b; }
+.estado { font-size: 11px; font-weight: 400; }
+.estado.on { color: var(--ok); } .estado.off { color: var(--err); } .estado.volta { color: var(--warn); } .estado.outra { color: var(--tinta-3); }
+@media (max-width: 760px) { .identidade { grid-template-columns: 1fr; } }
+/* a altura acompanha a JANELA (medido 28/11: com 730 px de altura, colunas de 168 + painel de 290 deixavam UMA linha
+   da tabela à vista) — a tabela é o que mais importa e fica com o resto */
+.detalhe { align-items: stretch; height: clamp(150px, 32vh, 290px); }
+.colunas { height: clamp(96px, 19vh, 168px); }
+.vl .ic-ref { width: 14px; height: 10px; flex: none; color: var(--tinta-2); }
+
+/* ── o cadeado da bin (2026-11-28): o ponto na coluna e a faixa de só leitura ── */
+/* ⭐ O CADEADO à vista (autor, 2026-11-29, "como no Media Composer"): aberto VERDE = sua; fechado VERMELHO = de outra
+   pessoa; vermelho VAZADO = sem sinal há 2 min. Nas colunas, entre o envelope e o nome (o nome anda só quando há um). */
+.cadeado { display: block; width: 12px; height: 12px; }
+.cadeado.meu, .pasta-c .cadeado.meu, .pasta-c.atual .cadeado.meu { color: var(--ok); }
+.cadeado.outro, .cadeado.parado, .pasta-c .cadeado.outro, .pasta-c .cadeado.parado { color: var(--err); }
+.cad-ic { flex: none; display: inline-flex; align-items: center; }
+.pasta-c .cad-ic { margin-left: -2px; }
+.pasta-c.alvo-preso { outline: 2px solid var(--err); outline-offset: -2px; background: var(--err-fundo); cursor: not-allowed; }
+.cad-titulo { display: inline-flex; align-items: center; }
+.cad-titulo:empty { display: none; }
+.cad-titulo .cadeado { width: 14px; height: 14px; }
+#modoLeitura:empty { display: none; }
+.modo-leitura { border: 1px solid var(--borda-2); border-radius: 10px; padding: 1px 9px; background: var(--bg-2); color: var(--tinta-2);
+  font: inherit; font-size: 11px; cursor: pointer; }
+.modo-leitura:hover { border-color: var(--realce); color: var(--realce); }
+.aberta-l { display: flex; align-items: center; gap: 2px; }
+.aberta-l .local { flex: 1; min-width: 0; }
+.aberta-l .local .cadeado { color: #4fd1a5; }
+.fechar-aberta { flex: none; width: 22px; height: 22px; border: 0; border-radius: var(--raio); background: none; color: var(--e-tinta-3);
+  font-size: 15px; line-height: 1; cursor: pointer; }
+.fechar-aberta:hover { background: #2e2e2e; color: var(--e-tinta); }
+.solte.preso { flex-direction: column; border-color: var(--err); background: rgba(252, 235, 235, .94); color: #a32d2d; cursor: not-allowed; }
+.solte.preso .cadeado { width: 18px; height: 18px; margin: 0 auto 6px; }
+.cadeado-faixa { flex: none; display: flex; align-items: center; gap: 10px; padding: 7px 14px; background: var(--warn-fundo);
+  border-bottom: 1px solid #e7c590; color: var(--tinta-1, #1f1f1f); font-size: 12px; }
+.cadeado-faixa .cad { flex: none; display: inline-flex; }
+.cadeado-faixa #cadeadoTexto { margin-right: auto; }
+
+/* a miniatura que não existe: a caixa do mesmo tamanho (a linha não muda de altura) */
+.mini-vazia { background: transparent; border-style: dashed; opacity: .55; }
+/* a Carta nas colunas: o envelope verde-água */
+.pasta-c svg.ic-proj { color: var(--realce); }
+.pasta-c.atual svg.ic-proj { color: #fff; }
+
+/* ── os painéis REDIMENSIONÁVEIS (autor, 2026-11-28): a lateral, a altura das colunas, a do painel de abas e a largura de
+   cada coluna; mínimos e máximos no JS (`TAMANHOS`), lembrados nesta máquina ── */
+.locais { width: var(--w-locais, 184px); }
+.colunas { height: var(--h-colunas, clamp(96px, 19vh, 168px)); scroll-behavior: auto; }
+.detalhe { height: var(--h-detalhe, clamp(150px, 32vh, 290px)); }
+.col-caixa { position: relative; flex: none; height: 100%; border-right: 1px solid var(--borda-1); }
+.col-caixa .coluna { width: 100%; height: 100%; border-right: 0; box-sizing: border-box; }
+.alca-col { position: absolute; top: 0; right: -3px; width: 6px; height: 100%; cursor: col-resize; z-index: 3; }
+.divisor-v { flex: none; width: 5px; margin: 0 -3px 0 -2px; cursor: col-resize; position: relative; z-index: 4; }
+.divisor-h { flex: none; height: 5px; margin: -3px 0 -2px; cursor: row-resize; position: relative; z-index: 4; }
+.divisor-h.no-detalhe { position: absolute; left: 0; right: 0; top: -3px; margin: 0; }
+.alca-col:hover, .divisor-v:hover, .divisor-h:hover, body.redimensionando .ativa { background: var(--realce); opacity: .45; }
+body.redimensionando { cursor: col-resize; -webkit-user-select: none; user-select: none; }
+body.redimensionando.vertical { cursor: row-resize; }
+body.redimensionando iframe, body.redimensionando .tabela-caixa { pointer-events: none; }
+.barra-caminho button.acima { opacity: .5; }
+.barra-caminho button.acima:hover { opacity: 1; }
+.aba-detalhe { z-index: 5; }
+
+/* voltar · avançar · subir (como o Finder) */
+.nav-botoes { flex: none; display: flex; gap: 2px; margin-right: 4px; }
+.nav-botoes button { width: 26px; height: 24px; display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--raio);
+  background: none; color: var(--tinta-2); cursor: pointer; }
+.nav-botoes button:hover:not(:disabled) { background: var(--hover); color: var(--tinta); }
+.nav-botoes button:disabled { color: var(--tinta-3); opacity: .4; cursor: default; }
+.vazio-projeto { flex: 1 1 auto; min-height: 0; overflow: auto; }
+.tabela-caixa, .vazio-projeto { min-height: 90px; } .detalhe { flex-shrink: 1; min-height: 90px; }
+
+/* ── a barra de cima do PAINEL (autor, 2026-11-28): o menu na largura da lateral; ‹ › ↑ e o caminho alinhados às colunas ── */
+.cabeca { flex-wrap: nowrap; padding: 6px 12px 6px 0; gap: 6px; }
+.cabeca .cabeca-lado { flex: none; width: var(--w-locais, 184px); padding-left: 10px; box-sizing: border-box; }
+.cabeca .cabeca-lado .botao { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cabeca .nav-botoes { margin: 0; }
+.cabeca .nav-botoes button { color: var(--e-tinta-2); }
+.cabeca .nav-botoes button:hover:not(:disabled) { background: #3a3a3a; color: var(--e-tinta); }
+.cabeca .nav-botoes button:disabled { color: #8a8a8a; }
+.cabeca .barra-caminho { flex: 1 1 auto; min-width: 0; padding: 0; background: none; border: 0; color: var(--e-tinta-2); overflow: hidden; }
+.cabeca .barra-caminho button { color: var(--e-tinta-2); }
+.cabeca .barra-caminho button:hover { background: #3a3a3a; color: var(--e-tinta); }
+.cabeca .barra-caminho button:last-child { color: var(--e-tinta); }
+.cabeca .barra-caminho span { color: #8a8a8a; }
+.cabeca .botao.decidir { flex: none; }
+.menu button:disabled { opacity: .55; cursor: default; }
+
+/* os ícones de criar junto da navegação; o favorito com o ícone CHEIO */
+.cabeca .nav-botoes.criar { padding-left: 6px; border-left: 1px solid #444; }
+.cabeca .nav-botoes.criar button { width: 28px; }
+.pasta-c.atual svg.fav { color: #fff; }
+svg.fav .miolo { stroke: var(--bg-1); }
+.pasta-c.atual svg.fav .miolo { stroke: var(--realce); }
+.local svg.fav { color: var(--e-tinta-2, #b8b8b8); }
+
+/* ⭐ (autor, 2026-11-28) a linha escolhida nas colunas: verde-água DESATURADO, sem mudar a cor da letra nem do ícone —
+   o favorito (cheio) e a aberta ficam sempre mais chamativos que o destaque, sem confundir */
+.pasta-c.atual { background: #d6ebe7; color: var(--tinta); }
+.pasta-c.atual svg, .pasta-c.atual .q { color: var(--tinta-2); }
+.pasta-c.atual .seta { color: var(--tinta-3); }
+.pasta-c.atual svg.ic-proj { color: var(--realce); }
+.pasta-c.atual svg.fav .miolo { stroke: var(--bg-1); }
+.pasta-c.atual .selo { background: var(--realce-claro); color: var(--realce); }
+.pasta-c.atual .n { font-weight: 600; }
+/* os ícones de criar: desligados, mas legíveis */
+.cabeca .nav-botoes button { color: #c8c8c8; }
+.cabeca .nav-botoes button:disabled { color: #8f8f8f; opacity: .7; }
+.cabeca .barra-caminho { white-space: nowrap; }
+.barra-caminho button.reticencias { letter-spacing: .05em; }
+
+/* o menu Carta Aberta: a largura do TEXTO (não a da lateral) — abre por cima, temporário */
+#menuProjeto { width: max-content; min-width: 190px; max-width: 360px; }
+#menuProjeto button { white-space: nowrap; }
+
+/* ⭐ Ocultar navegação (autor, 2026-11-28): o ícone na barra de cima; ligado = a navegação à vista */
+.nav-botoes .sep-nav { width: 1px; align-self: stretch; margin: 4px 4px; background: var(--borda-2); opacity: .5; }
+.nav-botoes button.alterna[aria-pressed="false"] .cheio { opacity: 0; }
+
+/* as provas da referência indicada (5.6) */
+.dialogo { width: 440px; }
+.dialogo table.provas { width: 100%; border-collapse: collapse; font-size: 12px; }
+.dialogo table.provas th { text-align: left; font-weight: 500; color: var(--tinta-3); padding: 2px 6px; border-bottom: 1px solid var(--borda-1); }
+.dialogo table.provas td { padding: 3px 6px; border-bottom: 1px solid var(--borda-1); font-family: var(--mono); font-size: 11px; }
+.dialogo table.provas td:first-child { font-family: inherit; font-size: 12px; color: var(--tinta-2); }
+.dialogo table.provas .ok { color: var(--realce); } .dialogo table.provas .nao { color: #a32d2d; font-weight: 600; } .dialogo table.provas .nm- { color: var(--tinta-3); }
+
+
+/* ⭐ O MENU DA NAVEGAÇÃO (autor, 2026-11-29): o ícone de ocultar ganhou a setinha e um menu — ocultar e ordenar as pastas */
+.nav-menu { position: relative; display: inline-flex; }
+.cabeca .nav-botoes button#abaNav { width: 38px; display: flex; align-items: center; justify-content: center; gap: 3px; }
+#abaNav .caret { opacity: .7; }
+.menu.menu-nav { top: 30px; left: 0; min-width: 220px; }
+.menu-nav .marca { display: inline-block; width: 16px; color: var(--realce); }
+/* os itens do menu NÃO são botões da barra: sem o 26 px e a tinta clara de `.cabeca .nav-botoes button` */
+.cabeca .nav-botoes .menu-nav button { width: auto; height: auto; display: flex; align-items: center; justify-content: flex-start; padding: 6px 10px;
+  color: var(--tinta); white-space: nowrap; border-radius: 5px; }
+.cabeca .nav-botoes .menu-nav button:hover { background: var(--hover); color: var(--tinta); }
+
+/* o "Modo leitura" junto do nome da Carta (a legenda vai para a ponta) */
+.direita-cabeca h2 { flex: 0 1 auto; }
+.direita-cabeca .chave { margin-left: auto; }
+
+/* o pino da Carta: o mesmo desenho do pino da janela principal (quadrado verde-água quando ligado) */
+.pino-carta { flex: none; display: grid; place-items: center; width: 26px; height: 26px; margin-left: auto; padding: 0;
+  border: 1px solid transparent; border-radius: 5px; background: none; color: var(--e-tinta-2, #b8b8b8); cursor: pointer; }
+.pino-carta svg { width: 16px; height: 16px; }
+.pino-carta:hover { color: #fff; background: #3a3a3a; }
+.pino-carta[aria-pressed="true"], .pino-carta[aria-pressed="true"]:hover { color: #fff; background: #2a7f77; border-color: #2a7f77; }
+.pino-carta + .decidir { margin-left: 8px; }

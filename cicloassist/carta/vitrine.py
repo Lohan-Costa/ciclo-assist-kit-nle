@@ -1,15 +1,16 @@
 """A VITRINE da Carta Aberta: o que cada pasta mostra, e os gestos que mexem nela (C2 parte 2, decisões do autor de
 2026-11-13 no plano).
 
-⭐ A régua é a bin do Avid: a lista é a vitrine; por baixo, o projeto carrega OCULTO (`proj.ocultas`) o que os itens
-precisam para serem recriados.
+⭐ A régua é a bin do Avid: a lista é a vitrine; por baixo, cada BIN carrega OCULTO (o fecho, `<bin>/.ocultas/`) o que
+os itens dela precisam para serem recriados (a bin num arquivo só, 2026-11-28: `bins.py`).
 
 - **Remover** leva a referência (ou o item) para a área oculta: some da vista, e só. Nenhum arquivo de mídia é tocado,
   e quem a usa continua a usá-la ("Mostrar clipes referenciados" a revela). Sem ninguém que a referencie, ela fica
   inacessível até ser mandada de novo — o "mandar" a reconhece e a traz de volta.
-- **Mover** leva entre pastas (e da área oculta para uma pasta, o que a torna visível ali). O vínculo é do `id`.
-- **Pastas:** criar (`vista.nova_pasta`), renomear, mover e remover. Remover uma pasta remove da vista o que ela mostra
-  (vai para a área oculta, como acima) e leva a pasta, já sem nada da Carta, para a `Quarentena/<data>/` — nada se apaga.
+- **Mover** leva entre bins (e do fecho para a vista). O vínculo é do `id`. Pede o cadeado das duas bins.
+- **Pastas e bins:** criar (`vista.nova_pasta`, `bins.nova`), renomear, mover e remover. Remover leva a pasta (com as
+  bins de dentro) ou a bin para a `Quarentena/<data>/` — nada se apaga; o que outra bin usa, ela carrega no fecho.
+  Com uma bin ali dentro aberta por OUTRA pessoa, o gesto é recusado dizendo.
 """
 
 from __future__ import annotations
@@ -22,18 +23,15 @@ from pathlib import Path
 from . import itens as _itens
 from . import referencias as _refs
 from .projeto import QUARENTENA, CartaErro, Projeto
+from . import bins as _bins
 from .vista import pasta_do_projeto
 
 
 def _todos(proj: Projeto) -> dict[str, tuple[Path, dict, str]]:
-    """{id: (caminho, dados, sufixo)} de referências e itens, visíveis e ocultos."""
+    """{id: (caminho, dados, sufixo)} de referências e itens, visíveis e ocultos (um por `id`, o visível primeiro)."""
     out = {d["id"]: (c, d, _refs.SUFIXO) for c, d in _refs.todas(proj)}
     out.update({d["id"]: (c, d, _itens.SUFIXO) for c, d in _itens.todos(proj)})
     return out
-
-
-def oculta(proj: Projeto, caminho: Path) -> bool:
-    return Path(caminho).resolve().parent == proj.ocultas.resolve()
 
 
 def _livre(pasta: Path, base: str, sufixo: str) -> Path:
@@ -44,26 +42,54 @@ def _livre(pasta: Path, base: str, sufixo: str) -> Path:
     return destino
 
 
+def oculta(proj: Projeto, caminho: Path) -> bool:
+    """Está no fecho (oculto) de uma bin, não à vista."""
+    return _bins.e_oculto(caminho)
+
+
+def _usada_na_bin(ed: "_bins.Edicao", i: str) -> bool:
+    """Algum item da bin usa (descendo as camadas) o `id`? Então a bin precisa guardar a cópia oculta dele."""
+    por_id = {(e.get("dados") or {}).get("id"): e.get("dados") or {} for e in ed.dados["entradas"]}
+    fila, vistos = [d for d in por_id.values() if d.get("carta_aberta") == _itens.FORMATO and d.get("id") != i], set()
+    while fila:
+        d = fila.pop()
+        for _k, pid in _itens.partes(d):
+            if pid == i:
+                return True
+            if pid not in vistos and pid in por_id:
+                vistos.add(pid)
+                fila.append(por_id[pid])
+    return False
+
+
 def esconder(proj: Projeto, caminho: Path, dados: dict, sufixo: str) -> Path:
-    """Leva para a área oculta, com o `id` no nome (dois homônimos ocultos nunca se pisam)."""
-    proj.ocultas.mkdir(parents=True, exist_ok=True)
-    destino = proj.ocultas / f"{dados['id']}{sufixo}"
-    if Path(caminho).resolve() != destino.resolve():
-        os.replace(caminho, destino)
-    return destino
-
-
-def mostrar_em(proj: Projeto, caminho: Path, dados: dict, sufixo: str, pasta: Path) -> Path:
-    """Leva para a pasta do editor `pasta` (absoluta, já conferida), com o nome da mídia/item."""
-    if Path(caminho).resolve().parent == pasta.resolve():
+    """Tira da VISTA na bin onde mora: a entrada vai para o fecho da mesma bin, com o `id` no nome."""
+    b, arq, ja_oculta = _bins.do_lugar(caminho)
+    if ja_oculta:
         return Path(caminho)
-    destino = _livre(pasta, _refs._nome_de_arquivo(dados.get("nome") or dados["id"]), sufixo)
-    os.replace(caminho, destino)
+    with _bins.editar(proj, b) as ed:
+        e = ed.tirar(arq, False)
+        if e is not None and not ed.achar(dados["id"] + sufixo, True):
+            ed.por(dados["id"] + sufixo, e["dados"], oculta=True)
+    return _bins.lugar(b, dados["id"] + sufixo, True)
+
+
+def mostrar_na_bin(proj: Projeto, dados: dict, sufixo: str, pasta) -> Path:
+    """Passa a ser VISTA na bin `pasta`: sai do fecho dela, se estava lá; senão entra como uma entrada nova (a cópia
+    oculta de outras bins fica — elas continuam completas)."""
+    b = _bins.resolver(proj, pasta)
+    base = _refs._nome_de_arquivo(dados.get("nome") or dados["id"])
+    with _bins.editar(proj, b) as ed:
+        ed.tirar(dados["id"] + sufixo, True)
+        for e in ed.dados["entradas"]:
+            if not e.get("oculta") and (e.get("dados") or {}).get("id") == dados["id"]:
+                return _bins.lugar(b, e["arquivo"])
+        destino = ed.por(ed.livre(base, sufixo), dados)
     return destino
 
 
 def remover(proj: Projeto, ids: list[str]) -> dict:
-    """Some da vista: cada referência/item vai para a área oculta. Devolve {removidos, nao_achados}."""
+    """Some da vista: cada referência/item vai para o fecho (oculto) da bin onde mora. Devolve {removidos, nao_achados}."""
     todos = _todos(proj)
     removidos, nao = [], []
     for i in ids:
@@ -78,69 +104,108 @@ def remover(proj: Projeto, ids: list[str]) -> dict:
 
 
 def mover(proj: Projeto, ids: list[str], pasta: str) -> dict:
-    """Leva as referências/itens para `pasta` (da área oculta também: aí passam a ser vistos). {movidos, ja_estavam}."""
-    destino = pasta_do_projeto(proj, pasta)
-    if not destino.is_dir():
-        raise CartaErro(f"a pasta {pasta or proj.nome} não existe mais (outro editor pode tê-la mudado)")
+    """Leva as referências/itens para a bin `pasta` (do fecho também: aí passam a ser vistos). Na bin de onde saem
+    fica a cópia oculta se um item dela ainda os usa. Pede o cadeado das duas. {movidos, ja_estavam}."""
+    destino = _bins.resolver(proj, pasta)
     todos = _todos(proj)
     movidos, ja = [], []
     for i in ids:
         if i not in todos:
             continue
         c, d, suf = todos[i]
-        if Path(c).resolve().parent == destino:
+        origem, arq, era_oculta = _bins.do_lugar(c)
+        if origem.resolve() == destino and not era_oculta:
             ja.append(d.get("nome") or i)
             continue
-        mostrar_em(proj, c, d, suf, destino)
+        mostrar_na_bin(proj, d, suf, destino)
+        if origem.resolve() != destino:
+            with _bins.editar(proj, origem) as ed:
+                e = ed.tirar(arq, era_oculta)
+                if e is not None and _usada_na_bin(ed, i) and not ed.achar(i + suf, True):
+                    ed.por(i + suf, e["dados"], oculta=True)
         movidos.append(d.get("nome") or i)
     return {"movidos": movidos, "ja_estavam": ja}
 
 
 # ── as pastas ─────────────────────────────────────────────────────────────────
 
+def _travas(proj: Projeto, alvo: Path) -> None:
+    """Antes de renomear, mover ou remover uma pasta ou uma bin: nenhuma bin ali dentro pode estar aberta por OUTRO."""
+    bins_ = [alvo] if _bins.e_bin(alvo) else [b for b in _bins.todas(proj) if alvo in b.resolve().parents]
+    for b in bins_:
+        e = _bins.estado(b)
+        if e["estado"] in ("de_outro", "parado"):
+            raise _bins.BinDeOutro(f"a Carta {_bins.nome_da_bin(b)} está aberta por {e.get('quem') or 'outra pessoa'}: "
+                                   "espere ela fechar")
+
+
+def _novo_nome(alvo: Path, nome: str) -> str:
+    return nome.strip() + (_bins.SUFIXO if _bins.e_bin(alvo) else "")
+
+
+def _levar(antes: Path, depois: Path) -> None:
+    """Renomeia (a bin leva o cadeado junto) e avisa os cadeados deste processo do caminho novo."""
+    os.replace(antes, depois)
+    if _bins.e_bin(antes):
+        from . import cadeado
+        lck = cadeado.do_arquivo(antes)
+        if lck.exists():
+            os.replace(lck, cadeado.do_arquivo(depois))
+    _bins.relocar(antes, depois)
+
+
 def renomear_pasta(proj: Projeto, pasta: str, nome: str) -> str:
-    """Renomeia a pasta (não a raiz). O nome passa pela mesma régua de "+ Nova pasta"."""
+    """Renomeia a pasta ou a bin (não a raiz). O nome passa pela mesma régua de "+ Nova pasta"."""
     if not pasta:
         raise CartaErro("a raiz do projeto não se renomeia por aqui (é a pasta que você escolheu)")
     atual = pasta_do_projeto(proj, pasta)
-    if not atual.is_dir():
-        raise CartaErro(f"a pasta {pasta} não existe mais")
-    _validar_nome(proj, atual.parent, nome)
-    novo = atual.parent / nome.strip()
-    os.replace(atual, novo)
+    if not atual.exists():
+        raise CartaErro(f"{pasta} não existe mais")
+    _validar_nome(proj, atual.parent, _novo_nome(atual, nome))
+    _travas(proj, atual)
+    novo = atual.parent / _novo_nome(atual, nome)
+    _levar(atual, novo)
     return novo.resolve().relative_to(proj.raiz.resolve()).as_posix()
 
 
 def mover_pasta(proj: Projeto, pasta: str, para: str) -> str:
-    """Leva a pasta (com o que tem dentro) para dentro de `para`."""
+    """Leva a pasta (com o que tem dentro) ou a bin para dentro da pasta `para`."""
     if not pasta:
         raise CartaErro("a raiz do projeto não se move")
     atual = pasta_do_projeto(proj, pasta)
     destino = pasta_do_projeto(proj, para)
     if destino == atual or atual in destino.parents:
         raise CartaErro("uma pasta não vai para dentro dela mesma")
+    if not destino.is_dir():
+        raise CartaErro("o destino tem de ser uma pasta")
     if destino == atual.parent:
         return pasta
     _validar_nome(proj, destino, atual.name)
+    _travas(proj, atual)
     novo = destino / atual.name
-    os.replace(atual, novo)
+    _levar(atual, novo)
     return novo.resolve().relative_to(proj.raiz.resolve()).as_posix()
 
 
 def remover_pasta(proj: Projeto, pasta: str, agora: float | None = None) -> dict:
-    """Remove da vista tudo o que a pasta (e as de dentro) mostra, e leva a pasta para a Quarentena. Nada se apaga."""
+    """Leva a pasta (com as bins de dentro) ou a bin para a Quarentena. Nada se apaga: o que outra bin usa, ela carrega
+    no fecho dela."""
     if not pasta:
         raise CartaErro("a raiz do projeto não se remove")
     alvo = pasta_do_projeto(proj, pasta)
-    if not alvo.is_dir():
-        raise CartaErro(f"a pasta {pasta} não existe mais")
-    dentro = [i for i, (c, _, _) in _todos(proj).items() if alvo in Path(c).resolve().parents]
-    conta = remover(proj, dentro)
+    if not alvo.exists():
+        raise CartaErro(f"{pasta} não existe mais")
+    _travas(proj, alvo)
+    dentro = [alvo] if _bins.e_bin(alvo) else [b for b in _bins.todas(proj) if alvo in b.resolve().parents]
+    removidos = [d.get("nome") or d.get("id") for b in dentro for e in (_bins.lida(b) or {}).get("entradas", [])
+                 if not e.get("oculta") for d in [e.get("dados") or {}]]
+    for b in dentro:
+        _bins.fechar(proj, b)
     data = datetime.date.fromtimestamp(agora if agora is not None else datetime.datetime.now().timestamp()).isoformat()
     destino = _livre(proj.raiz / QUARENTENA / data, alvo.name, "")
     destino.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(str(alvo), str(destino))
-    return {**conta, "quarentena": destino.relative_to(proj.raiz).as_posix()}
+    return {"removidos": removidos, "nao_achados": [], "quarentena": destino.relative_to(proj.raiz).as_posix()}
 
 
 def _validar_nome(proj: Projeto, pai: Path, nome: str) -> None:
@@ -153,4 +218,4 @@ def _validar_nome(proj: Projeto, pai: Path, nome: str) -> None:
     if pai.resolve() == proj.raiz.resolve() and nome in (PASTA_INTERNA, QUARENTENA):
         raise CartaErro(f"{nome} é um nome reservado da Carta Aberta")
     if (pai / nome).exists():
-        raise CartaErro(f"já existe {nome} ali")
+        raise CartaErro(f"já existe {_bins.nome_da_bin(nome)} ali")

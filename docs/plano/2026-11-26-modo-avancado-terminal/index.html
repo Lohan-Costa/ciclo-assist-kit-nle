@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Modo avançado: terminal</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@400..700&display=swap">
+<link rel="stylesheet" href="tema.css">
+<style>
+/* VOICE: plano de produto, calmo, para decidir.
+   IDEA: a janela estreita do Ciclo Assist, aberta nos dois modos lado a lado.
+   PICTURE: duas janelas do app (Chat e Terminal) com a chave no topo.
+   COLOUR/TYPE: o design system do autor (tema.css): verde-água, âmbar só no aviso.
+   LAYOUT: capa, as duas janelas, o caminho por dentro, a troca, o que medir, as fases e as decisões. */
+.duas{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:22px;align-items:start}
+.janela{border:2px solid var(--line);border-radius:12px;overflow:hidden;background:var(--surface-card);box-shadow:0 10px 30px rgba(16,40,36,.12)}
+.janela .barra-t{display:flex;align-items:center;gap:6px;padding:8px 10px;background:var(--surface-alt);border-bottom:1px solid var(--line)}
+.janela .barra-t i{width:10px;height:10px;border-radius:50%;background:var(--line);display:block}
+.janela .barra-t span{margin-left:8px;font:600 12px var(--display);color:var(--ink-muted)}
+.abas{display:flex;gap:2px;padding:8px 10px 0;font:500 12px var(--display)}
+.abas b{padding:6px 10px;border-radius:8px 8px 0 0;color:var(--ink-muted);font-weight:500}
+.abas b.sel{background:var(--teal-soft);color:var(--teal-strong);font-weight:600}
+.chave{display:flex;margin:10px;border:1.5px solid var(--teal-line);border-radius:999px;overflow:hidden;font:600 12px var(--display)}
+.chave span{flex:1;text-align:center;padding:6px 0;color:var(--teal-strong)}
+.chave span.on{background:var(--teal-fill);color:var(--on-fill)}
+.corpo-j{min-height:330px;padding:12px;display:grid;gap:10px;align-content:start}
+.bal{max-width:85%;padding:9px 12px;border-radius:12px;font-size:14px;line-height:1.4}
+.bal.eu{justify-self:end;background:var(--teal-soft)}
+.bal.ele{background:var(--surface-alt)}
+.cartao{border:2px solid var(--amber-strong);background:var(--amber-soft);border-radius:10px;padding:10px 12px;font-size:13px}
+.cartao b{display:block;font:600 13px var(--display);margin-bottom:4px}
+.cartao .bt{display:inline-block;margin-top:8px;padding:4px 12px;border-radius:6px;background:var(--teal-fill);color:var(--on-fill);font-weight:600}
+.term{background:#0B1513;color:#DCEFEC;font:12.5px/1.55 var(--mono);min-height:330px;padding:12px 14px;white-space:pre-wrap;overflow-wrap:anywhere}
+.term .v{color:#5EE0CF}.term .a{color:#F5B24A}.term .m{color:#93A3AB}
+.term .cursor{display:inline-block;width:8px;height:15px;background:#5EE0CF;vertical-align:-2px;animation:pisca 1s steps(1) infinite}
+@keyframes pisca{50%{opacity:0}}
+@media (prefers-reduced-motion:reduce){.term .cursor{animation:none}}
+.legenda{font-size:14px;color:var(--ink-muted);margin-top:8px}
+.fluxo{display:grid;gap:8px;max-width:760px}
+.no{border:2px solid var(--line);border-radius:10px;padding:10px 14px;background:var(--surface-card);display:grid;gap:2px}
+.no b{font:600 15px var(--display)}.no span{font-size:14px;color:var(--ink-muted)}
+.no.local{border-color:var(--teal-line);background:var(--teal-tint)}
+.no.mesmo{border-style:dashed}
+.seta{padding-left:22px;font:500 13px var(--mono);color:var(--teal-strong)}
+.sim{color:var(--teal-strong);font-weight:600}.nao{color:var(--ink-muted)}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head><body>
+
+<header class="capa"><div class="wrap">
+  <p class="eyebrow">Ciclo Assist · plano de recurso</p>
+  <h1>O Assistir ganha um modo avançado: um terminal de verdade, ao lado do chat</h1>
+  <div class="barra"></div>
+  <p class="lead">O chat continua o padrão, para quem quer simplicidade. Com o modo avançado ligado em Ajustes › Geral, o <strong>terminal toma o lugar do chat</strong>: um pseudo-terminal legítimo rodando o <code>claude</code> interativo, com o tema do app e as mesmas ferramentas do app — o Media Composer, o Premiere, o Resolve e a Carta. Quem liga é o <strong>administrador do computador</strong>.</p>
+  <div class="numeros">
+    <div class="numero"><b>5</b><span>de 5 decisões tomadas</span></div>
+    <div class="numero"><b>0</b><span>mudanças no chat de hoje</span></div>
+    <div class="numero"><b>1</b><span>sessão de login por liberação</span></div>
+    <div class="numero"><b>5</b><span>fases, a primeira um spike</span></div>
+  </div>
+</div></header>
+
+<main class="wrap">
+<section>
+  <div class="cab"><p class="eyebrow">Os dois modos</p><h2>A mesma aba e a mesma janela estreita: ligado o modo, o terminal toma o lugar do chat</h2>
+    <p class="muted">Esboço: o pedido e as respostas são ilustrativos. À esquerda, o chat como é hoje, com o cartão de aprovação. À direita, o terminal, com o comando <code>/</code>, as ferramentas do app chamadas por nome e a pergunta de permissão do próprio Claude Code.</p></div>
+  <div class="duas">
+    <div>
+      <div class="janela" aria-label="esboço do modo chat">
+        <div class="barra-t"><i></i><i></i><i></i><span>Ciclo Assist</span></div>
+        <div class="abas"><b>Preparar</b><b class="sel">Assistir</b><b>Conformar</b><b>Entregar</b></div>
+        <div class="chave"><span class="on">Modo normal · chat</span></div>
+        <div class="corpo-j">
+          <div class="bal eu">Separa as falas da cena 12 na timeline aberta</div>
+          <div class="bal ele">Achei 9 falas em 3 personagens. Vou montar a timeline nova numa bin ao lado.</div>
+          <div class="cartao"><b>Separar falas · cena 12</b>9 cortes na bin CENA 12_FALAS, a timeline do editor fica intacta.<br><span class="bt">Fazer</span></div>
+        </div>
+      </div>
+      <p class="legenda">Chat: simples, com cartões que esperam o editor sem prazo, miniaturas e arrastar clipe do MC.</p>
+    </div>
+    <div>
+      <div class="janela" aria-label="esboço do modo terminal">
+        <div class="barra-t"><i></i><i></i><i></i><span>Ciclo Assist</span></div>
+        <div class="abas"><b>Preparar</b><b class="sel">Assistir</b><b>Conformar</b><b>Entregar</b></div>
+        <div class="chave"><span class="on">Modo avançado · terminal</span></div>
+<div class="term"><span class="v">›</span> /plan separar as falas da cena 12
+
+<span class="m">● ciclo · ler_timeline (CENA 12, 4 trilhas)
+● ciclo · transcrever (14 clipes, do cache)</span>
+Plano: 9 falas em 3 personagens; a timeline
+nova vai para CENA 12_FALAS.
+
+<span class="a">Permitir ciclo · separar_falas?</span>
+<span class="v">❯ 1. Sim</span>   2. Sim, sempre   3. Não
+
+<span class="v">›</span> <span class="cursor"></span></div>
+      </div>
+      <p class="legenda">Terminal: comandos <code>/</code>, plano, Esc para interromper, retomar a sessão, cada passo à vista.</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="cab"><p class="eyebrow">Por dentro</p><h2>O terminal é uma página do app que fala com o Rust; as ferramentas são as mesmas</h2>
+    <p class="muted">Os painéis servidos pelo serviço não falam com o Rust, de propósito: mostram texto que um modelo escreveu. O terminal é uma página empacotada no app, como a barra de abas. O pseudo-terminal mora no Rust e morre junto com a janela.</p></div>
+  <div class="fluxo">
+    <div class="no local"><b>Página local do terminal</b><span>xterm.js empacotado (sem CDN), o tema do design system, IBM Plex Mono</span></div>
+    <div class="seta">↕ IPC do Tauri (só página local)</div>
+    <div class="no local"><b>Pseudo-terminal no Rust</b><span>ConPTY no Windows, openpty no Mac; o processo morre com o app</span></div>
+    <div class="seta">↕ roda direto, sem shell no meio</div>
+    <div class="no"><b>claude interativo</b><span><code>--mcp-config</code> do app + <code>--strict-mcp-config</code> · persona por <code>--append-system-prompt</code> · leitura liberada por <code>--allowedTools</code> · todas as ferramentas nativas · pasta de trabalho na de dados do app</span></div>
+    <div class="seta">↕ MCP em 127.0.0.1:7824</div>
+    <div class="no mesmo"><b>O serviço do Assist, como hoje</b><span>as ferramentas do app, a ponte gRPC do MC, o Premiere, o Resolve, a Carta, o cache</span></div>
+  </div>
+</section>
+
+<section>
+  <div class="cab"><p class="eyebrow">A política</p><h2>Em todas as cópias do app, e só o administrador do computador liga</h2>
+    <p class="muted">A escolha não mora nas preferências do usuário, que ele mesmo edita: mora num arquivo de política do sistema, lido ao abrir o app e de novo a cada vez que o terminal sobe. Contas comuns e convidados veem a opção cinza, com "só o administrador deste computador liga este modo".</p></div>
+  <div class="card acao" style="margin-bottom:16px"><p class="eyebrow">Liberação temporária</p><p>Para uma conta comum ou de convidado, a liberação vale <strong>só para aquela conta e só naquela sessão de login</strong>. Saiu da conta ou reiniciou o computador, ela volta a ver o chat normal, e é preciso liberar de novo. A liberação guarda a identidade da sessão (no Windows, o identificador do logon; no Mac, o número da sessão de login) e a hora em que o computador ligou: se um dos dois mudar, ela não vale. <span class="muted">A interpretar com o autor: a conta do próprio administrador, quando ele liga para si, fica ligada sem expirar.</span></p></div>
+  <div class="tabela"><table class="stack"><thead><tr><th></th><th>Windows</th><th>macOS</th></tr></thead><tbody id="politica"></tbody></table></div>
+  <div class="grade" style="margin-top:16px">
+    <div class="card aviso"><p class="eyebrow">A pasta de sistema não basta</p><p>O banco mediu subpastas do <code>ProgramData</code> criadas sem elevação e graváveis por qualquer usuário, e pastas de fabricante em <code>/Library/Application Support</code> abertas a todos. Por isso o dono e a permissão vão explícitos, e o app <strong>recusa</strong> a política se o arquivo estiver gravável por quem não é administrador.</p></div>
+    <div class="card"><p class="eyebrow">O limite</p><p>É a trava de um recurso do app, não um cofre: quem tem a senha de administrador, ou já roda o <code>claude</code> no Terminal do sistema, não é impedido por ela.</p></div>
+  </div>
+</section>
+
+<section>
+  <div class="cab"><p class="eyebrow">A troca</p><h2>O que cada modo dá</h2></div>
+  <div class="tabela"><table class="stack"><thead><tr><th>O que</th><th>Chat (hoje)</th><th>Terminal</th></tr></thead><tbody id="troca"></tbody></table></div>
+</section>
+
+<section>
+  <div class="cab"><p class="eyebrow">Decisões de desenho propostas</p><h2>Oito escolhas para o terminal nascer seguro</h2></div>
+  <div class="grade" id="desenho"></div>
+</section>
+
+<section>
+  <div class="cab"><p class="eyebrow">Medido no spike</p><h2>O que o primeiro teste já mostrou</h2>
+    <p class="muted">Claude Code 2.1.332 no Mac, o <code>claude</code> interativo num pseudo-terminal de verdade, com um servidor de ferramentas mínimo. Registrado no banco.</p></div>
+  <div class="grade">
+    <div class="card aviso"><p class="eyebrow">O modo automático aprova sozinho</p><p>Sem escolher o modo, o Claude Code aprovou sem perguntar até uma ferramenta que diz "apaga uma bin, sem volta". O terminal sobe em <strong>modo manual</strong>, com a leitura liberada por lista, como no chat.</p></div>
+    <div class="card acao"><p class="eyebrow">A pergunta é da tela</p><p>No modo manual a pergunta aparece antes da chamada e a ferramenta só roda depois do Enter: ficou 5 min e meio sem resposta, nada desistiu. Não é chamada de ferramenta, então o prazo de 60 s do chat não vale para ela.</p></div>
+    <div class="card"><p class="eyebrow">A confiança na pasta</p><p>Na primeira abertura numa pasta nova, o padrão é "No, exit": um Enter direto fecha o Claude. O app marca a pasta do terminal como confiável ao criá-la.</p></div>
+    <div class="card"><p class="eyebrow">A conferência na execução</p><p>O servidor executa a ferramenta de escrita chamada direto, mas a conferência só roda no caminho do cartão. Na fase 2 ela passa a rodar na execução, e o terminal ganha um endereço próprio no servidor.</p></div>
+  </div>
+</section>
+
+<section>
+  <div class="cab"><p class="eyebrow">Ainda a medir</p><h2>O que falta conferir</h2></div>
+  <ol class="passos">
+    <li><strong>A aprovação de escrita espera sem prazo no modo interativo?</strong> No <code>claude -p</code> eram 60 s (ADR 0008). Se esperar, a ferramenta de escrita roda direto depois do "sim" no terminal, e a conferência de cada ferramenta passa a rodar na execução, não só antes do cartão.</li>
+    <li>O que sobra de ferramentas nativas com <code>--tools ""</code> e com <code>--restricted</code> no modo interativo, lido no início da sessão como o spike do chat mediu.</li>
+    <li>Que nenhuma ferramenta do app dependa do cartão do chat para executar.</li>
+    <li>As teclas: Esc, Ctrl+C, Cmd+K, colar e arrastar arquivo; o foco entre a barra do app e o terminal.</li>
+    <li>No Windows: o ConPTY com UTF-8 e o caminho do <code>claude</code> achado como o app já acha (o PATH do launcher).</li>
+  </ol>
+</section>
+
+<section>
+  <div class="cab"><p class="eyebrow">As fases</p><h2>Do spike no Mac ao Windows</h2></div>
+  <div class="provas" id="fases"></div>
+</section>
+
+<section>
+  <div class="cab"><p class="eyebrow">Decidido</p><h2>As cinco respostas do autor</h2></div>
+  <div class="grade">
+    <div class="card acao"><span class="selo">1</span><h3>O completo</h3><p>Todas as ferramentas nativas do Claude Code, além das do app.</p></div>
+    <div class="card acao"><span class="selo">2</span><h3>Em Ajustes › Geral</h3><p>Ligado, o terminal toma o lugar do chat na aba Assistir. Não há chave na aba.</p></div>
+    <div class="card acao"><span class="selo">3</span><h3>Nova sessão</h3><p>Quando o Claude sai, a janela mostra só o botão que o abre de novo.</p></div>
+    <div class="card acao"><span class="selo">4</span><h3>Todas as cópias, pelo administrador</h3><p>A opção existe em todo app; só o administrador liga. Para conta comum ou convidado, vale até sair da sessão ou reiniciar.</p></div>
+    <div class="card acao"><span class="selo">5</span><h3>A pasta de dados do app</h3><p>O terminal trabalha numa pasta própria dentro da pasta de dados do Ciclo Assist.</p></div>
+  </div>
+</section>
+
+<p class="rodape">Plano no repositório: <code>docs/plano/2026-11-26-modo-avancado-terminal.md</code> · Claude Code 2.1.332 (as opções conferidas) · Ciclo Assist · 26/11/2026</p>
+</main>
+
+<script>{
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const S='<span class="sim">sim</span>',N='<span class="nao">não</span>';
+const T=[
+ ['Comandos /, plano, Esc, retomar, skills, subagentes',N,S],
+ ['Ver cada passo, o contexto e o custo','em parte',S],
+ ['Ferramentas nativas do Claude Code','nenhuma (ADR 0005)','pelo nível escolhido'],
+ ['Cartão de aprovação sem prazo, com o plano legível',S,'a pergunta do Claude Code, em texto'],
+ ['Miniaturas, andamento e arrastar clipe do MC',S,'arrastar vira referência colada (fase 3)'],
+ ['A conversa zera a cada visita',S,'não: o /clear é de quem usa']];
+document.getElementById('troca').innerHTML=T.map(r=>`<tr><td><strong>${esc(r[0])}</strong></td><td>${r[1].startsWith('<')?r[1]:esc(r[1])}</td><td>${r[2].startsWith('<')?r[2]:esc(r[2])}</td></tr>`).join('');
+const D=[
+ ['O chat não muda','Ligado o modo, o terminal toma o lugar dele; só um existe por vez, e duas conversas mexendo no MC quebrariam a regra "um turno por vez".'],
+ ['Página local','O xterm.js vai empacotado no app, e só essa página ganha o canal com o Rust; os painéis remotos continuam sem ele.'],
+ ['Pseudo-terminal no Rust','Sem dependência nova no serviço Python, e o processo morre com a janela (grupo de processos no Mac, Job Object no Windows).'],
+ ['O claude direto, sem shell','O terminal é do Claude. Quando ele sai, a tela mostra só o botão "Nova sessão": nenhum shell solto.'],
+ ['As ferramentas pelo mesmo MCP','A persona do Assist, o ofício pelo consultar_o_metodo e a leitura que passa sem perguntar, como no chat.'],
+ ['Ferramentas: o completo','Todas as nativas do Claude Code, além das do app. Quem liga é o administrador, sabendo disso.'],
+ ['O tema do app','As cores do design system, IBM Plex Mono e o mesmo fundo do painel.'],
+ ['A pasta de dados do app','O terminal trabalha em CicloAssist/terminal, dentro da pasta de dados do app, nas duas plataformas.']];
+document.getElementById('desenho').innerHTML=D.map((d,i)=>`<div class="card"><span class="selo">${i+1}</span><h3>${esc(d[0])}</h3><p>${esc(d[1])}</p></div>`).join('');
+const P=[
+ ['Onde','%ProgramData%\\CicloAssist\\politica.json','/Library/Application Support/CicloAssist/politica.json'],
+ ['Quem escreve','Administradores e SYSTEM (permissão explícita); usuários só leem','dono root, 644; a pasta root, 755'],
+ ['Como o app pede','UAC: o próprio executável elevado','o diálogo do sistema pede a senha de um administrador'],
+ ['O que diz','a conta do administrador que ligou para si; as liberações temporárias com a conta, o logon e a hora do boot','igual, com o número da sessão de login']];
+document.getElementById('politica').innerHTML=P.map(r=>`<tr><td><strong>${esc(r[0])}</strong></td><td>${esc(r[1])}</td><td>${esc(r[2])}</td></tr>`).join('');
+const F=[
+ ['Spike no Mac','Pseudo-terminal e xterm.js numa janela local, com o claude ligado ao MCP do app.','Pronto quando as ferramentas do app aparecem, uma leitura e uma escrita no MC passam e a aprovação espera mais de 5 minutos.'],
+ ['O modo na aba Assistir','A opção em Ajustes › Geral, o terminal no lugar do chat, o tema, abrir e fechar, morrer com o app.','Pilotado no Mac, com o MC aberto.'],
+ ['A política do administrador','O arquivo protegido, a elevação (UAC no Windows, a senha de administrador no Mac), a recusa do arquivo frouxo, a opção cinza para os outros, a liberação que expira ao sair ou reiniciar; a conferência na execução.','Testes e uma conta comum de teste que não liga sozinha e perde a liberação ao sair.'],
+ ['O conforto','Arrastar do MC e do Finder vira referência, retomar a última sessão, o NLE de trabalho no prompt, atalhos.','Pilotado.'],
+ ['Windows e o banco','O ConPTY provado no notebook, a linha nova na matriz de plataforma, um spike de regressão.','A suíte e o spike na outra plataforma.']];
+document.getElementById('fases').innerHTML=F.map((f,i)=>`<div class="prova"><div class="n">${String(i).padStart(2,'0')}</div><div class="corpo"><h3>${esc(f[0])}</h3><p class="pergunta">${esc(f[1])}</p><p class="medido">${esc(f[2])}</p></div></div>`).join('');
+}</script>
+</body></html>

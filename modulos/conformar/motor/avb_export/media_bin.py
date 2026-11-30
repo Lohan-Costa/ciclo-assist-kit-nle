@@ -241,6 +241,63 @@ def _molde_de_som(templates, canais):
     return so[min(cabem)] if cabem else so[max(so)]
 
 
+def nome_para_bin(nome: str) -> str:
+    """O nome que a BIN aceita (o pyavb grava em MacRoman). ⛔ Antes, nome com caractere fora do MacRoman fazia o master
+    offline ser PULADO e o plano virar VAZIO na timeline, calado (PRODA_CORTE pela Carta, 2026-11-28: 4 mídias — o
+    "PATÃ\x83O DRONE" e o "DopplerCarâ\x80¦…", nomes em UTF-8 lidos como Latin-1 antes de chegar aqui). (1) desfaz essa
+    dupla leitura quando a volta é exata; (2) o que ainda não cabe no MacRoman vira "_" — o master sempre entra."""
+    s = str(nome or "")
+    try:
+        conserto = s.encode("latin-1").decode("utf-8")
+        if conserto != s:
+            s = conserto
+    except (UnicodeEncodeError, UnicodeDecodeError):
+        pass
+    return "".join(ch if _cabe_no_macroman(ch) else "_" for ch in s)
+
+
+def _cabe_no_macroman(ch: str) -> bool:
+    try:
+        ch.encode("mac_roman")
+        return True
+    except UnicodeEncodeError:
+        return False
+
+
+#: {bin do offline clonado: a taxa da mídia} — o master offline que nasce na taxa da MÍDIA (`build_offline_masters`); a taxa
+#: se aplica na CÓPIA que vai à bin de mídia (`spec_do_offline`): mexer no objeto do pyavb aberto não pega (leitura
+#: preguiçosa: o objeto editado era uma cópia, e o arquivo regravado saía igual — medido 2026-11-28)
+TAXA_DO_OFFLINE: dict = {}
+
+
+def _taxa_no_spec(spec, fps: float) -> int:
+    """Toda `edit_rate` de QUADRO do mob serializado vira `fps` (o descriptor de som fica na taxa de amostragem). É como
+    o MC grava um som a 24 (MOTO_68 na PRODA: master, arquivo e fita a 24; o PCMA em amostras)."""
+    n = 0
+    if isinstance(spec, dict):
+        props = spec.get("__props__")
+        if isinstance(props, dict) and not str(spec.get("__class__", "")).endswith("Descriptor"):
+            er = props.get("edit_rate")
+            if isinstance(er, (int, float)) and 0 < float(er) < 1000:
+                props["edit_rate"] = float(fps)
+                n += 1
+        for v in spec.values():
+            n += _taxa_no_spec(v, fps)
+    elif isinstance(spec, (list, tuple)):
+        for v in spec:
+            n += _taxa_no_spec(v, fps)
+    return n
+
+
+def spec_do_offline(cbin: str, mob):
+    """O mob do offline clonado em `cbin`, serializado para ir à bin de mídia — na taxa da mídia, quando é o caso."""
+    spec = serialize(mob)
+    fps = TAXA_DO_OFFLINE.get(str(cbin))
+    if fps:
+        _taxa_no_spec(spec, fps)
+    return spec
+
+
 def build_offline_masters(specs, out_dir, templates=None, fps=None):
     """clona um master OFFLINE (mídia ausente) por spec, com um template genérico por media-kind.
     `fps` = edit_rate da timeline (p/ o descriptor de ÁUDIO ficar coerente com master_len — ver
@@ -256,7 +313,12 @@ def build_offline_masters(specs, out_dir, templates=None, fps=None):
             continue
         cbin = os.path.join(out_dir, "offline_%d.avb" % i)
         try:
-            CG.clone_offline(tpl[0], tpl[1], cbin, d["name"], d["master_len"], kind=d["kind"], fps=fps)
+            # ⭐ o som usado só com o CONFORM nasce na taxa da MÍDIA (`do_prproj.specs_offline` → `fps`): o escritor o liga
+            #   pelo adaptador de taxa mista, como o MC; religado à mídia de verdade, cai no mesmo quadro (2026-11-28)
+            CG.clone_offline(tpl[0], tpl[1], cbin, nome_para_bin(d["name"]), d["master_len"], kind=d["kind"],
+                             fps=d.get("fps") or fps)
+            if d.get("fps"):
+                TAXA_DO_OFFLINE[str(cbin)] = float(d["fps"])
         except Exception as e:
             print("  offline SKIP %r: %s" % (str(d["name"])[:30], str(e)[:50])); continue
         name, mid = _master_of(cbin)

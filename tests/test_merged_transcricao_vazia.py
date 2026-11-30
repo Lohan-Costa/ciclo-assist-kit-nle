@@ -152,3 +152,17 @@ def test_o_merged_escrito_e_cerulean():
     assert len(comps) == 2 and all(
         por[c.get("ObjectRef")].findtext("./Clip/Node/Properties/asl.clip.label.name") == "BE.Prefs.LabelColors.4"
         for comp in comps for c in comp.findall("./Clips/Clip") if por[c.get("ObjectRef")].tag in ("VideoClip", "AudioClip"))
+
+
+def test_merged_com_menos_canais_quando_o_inlet_do_molde_nao_tem_fontes():
+    """O CORTE (PRODA_CORTE.00.2) no 23.6, 2026-11-29: o merged do projeto do editor (o molde) tinha um
+    `AudioTrackInlet` sem `Sources`; com um merged de MENOS canais a timeline inteira caía com
+    "'NoneType' object is not iterable" e só as mídias entravam. Sem fontes, não há o que tirar."""
+    R = E._ler_prproj(str(MODELO.with_name("modelo 23.prproj")))
+    por = {(e.get("ObjectID") or e.get("ObjectUID")): e for e in R}
+    m = M.molde(R, por)
+    for e in M._fecho(m["cpi"], por, parar=M._e_componente):
+        if e.tag == "AudioTrackInlet" and e.find("Sources") is not None:
+            e.remove(e.find("Sources"))
+    r = M.escrever(R, por, m, "MENOS CANAIS", m["camera"], m["canais"][:2], 0, 0, 254016000000)
+    assert len(r["canais"]) == 2 and r["cpi"] is not None

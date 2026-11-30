@@ -27,6 +27,26 @@ from . import diario  # noqa: E402
 from .http import PORTA, subir  # noqa: E402
 
 
+def _publicar_mcp_externo() -> None:
+    """`<dados>/mcp_externo.json` (0600, troca atômica): {url, pids, desde} — o formato de `tools/servico_sem_janela.py`."""
+    import json as _json
+    import time as _time
+    from . import config
+    from .http import PORTA, SEGREDO_DO_MCP
+    destino = config.pasta() / "mcp_externo.json"
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    tmp = destino.with_suffix(".tmp")
+    try:
+        tmp.unlink()
+    except FileNotFoundError:
+        pass
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        _json.dump({"url": f"http://127.0.0.1:{PORTA}/mcp/{SEGREDO_DO_MCP}", "pids": {"servico": os.getpid()},
+                    "desde": _time.time()}, f)
+    os.replace(tmp, destino)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m cicloassist.servico")
     ap.add_argument("--app", default=None,
@@ -56,11 +76,32 @@ def main(argv: list[str] | None = None) -> int:
         nucleo.publicar()
     except OSError as e:
         print(f"  ⚠️ não consegui publicar o token do núcleo ({e}): os módulos não alcançam o Premiere")
+    # ⭐ a PORTA para agentes (2026-11-29): o endereço do MCP (com o segredo deste arranque) para a ponte stdio de um
+    #   cliente de fora (`tools/ponte_mcp_stdio.py`: Claude Code, o app do Claude). O serviço SEM janela já escreve o
+    #   dele (com os pids) — aqui só quando é o serviço do app.
+    if not os.environ.get("CICLOASSIST_SEGREDO_MCP"):
+        try:
+            _publicar_mcp_externo()
+        except OSError as e:
+            print(f"  ⚠️ não consegui publicar o endereço do MCP para agentes ({e})")
 
     from .rotas import VERSAO  # importado depois de `subir` registrar as rotas
     from . import aplicativo, vigia
 
     parar_evento = threading.Event()
+    from . import aplicativo as _aplicativo
+    _aplicativo.PARAR = parar_evento            # o "/servico/sair" do app que fecha (solta os cadeados)
+    from ..carta import bins as _bins_
+    _bins_.MANTER_AO_GRAVAR = True              # gravar numa bin só vista e livre a deixa ABERTA (autor, 2026-11-29)
+
+    def _renovar_abertas():                     # as Abertas são do serviço: renovadas mesmo com a janela fechada
+        from ..carta import cadeado as _cad_
+        while not parar_evento.wait(_cad_.CONFERIR_S):
+            try:
+                _bins_.renovar_todas()
+            except Exception:  # noqa: BLE001 — a rede piscou: o próximo pulso tenta de novo
+                pass
+    threading.Thread(target=_renovar_abertas, name="cadeados", daemon=True).start()
     aplicativo.apresentar(args.app)
     aplicativo.lembrar_pai(args.pai)
     if args.pai:
@@ -101,6 +142,11 @@ def main(argv: list[str] | None = None) -> int:
         if not sinais:
             logging.getLogger("cicloassist.servico").info("Ctrl+C — encerrando")
     print("\n  parando…")
+    try:                       # ⭐ os cadeados das bins que a janela tinha abertas: liberados ao sair (a bin fica livre)
+        from ..carta import bins as _bins
+        _bins.fechar_todas()
+    except Exception:  # noqa: BLE001 — sair nunca falha por isso; o cadeado esquecido vira "parado" em 30 min
+        logging.getLogger("cicloassist.servico").warning("não consegui liberar os cadeados das bins", exc_info=True)
     servidor.shutdown()
     return 0
 

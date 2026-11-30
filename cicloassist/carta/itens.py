@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import referencias
-from .projeto import CartaErro, Projeto, arquivos_do_editor, arquivos_ocultos, gravar_json
+from .projeto import CartaErro, Projeto, guardado
 
 FORMATO = "item/1"
 SUFIXO = ".item.json"
@@ -49,7 +49,8 @@ def _conteudo(d: dict) -> dict:
     return {k: v for k, v in d.items() if k not in _ESTADO}
 
 
-def criar(proj: Projeto, pasta: str | Path, nome: str, item: dict, entrou_por: dict) -> tuple[Path, dict, bool]:
+def criar(proj: Projeto, pasta: str | Path, nome: str, item: dict, entrou_por: dict,
+          oculta: bool = False) -> tuple[Path, dict, bool]:
     """(caminho, dados, novo?). ⭐ Idempotente pelo CONTEÚDO (o mesmo grupo mandado duas vezes não duplica); as mídias
     citadas têm de existir no projeto (uma referência por mídia antes do item que as junta)."""
     if item.get("tipo") not in TIPOS:
@@ -64,19 +65,24 @@ def criar(proj: Projeto, pasta: str | Path, nome: str, item: dict, entrou_por: d
         raise CartaErro(f"o item {nome!r} usa {len(faltam)} item(ns) que o projeto não tem")
     for caminho, d in todos(proj):
         if _conteudo(d) == _conteudo(item):
+            _no_fecho(proj, pasta, d, oculta)
             return caminho, d, False
-    destino_dir = (proj.raiz / pasta).resolve()
-    if not destino_dir.is_dir() or (proj.raiz.resolve() not in destino_dir.parents
-                                    and destino_dir != proj.raiz.resolve()):
-        raise CartaErro(f"a pasta {pasta} não existe no projeto")
+    from . import bins
+    b = bins.resolver(proj, pasta)
     base = referencias._nome_de_arquivo(nome)
-    n, destino = 1, destino_dir / (base + SUFIXO)
-    while destino.exists():
-        n += 1
-        destino = destino_dir / f"{base} ({n}){SUFIXO}"
     dados = {"carta_aberta": FORMATO, "id": uuid.uuid4().hex, "nome": nome, **item, "entrou_por": entrou_por}
-    gravar_json(destino, dados)
+    with bins.editar(proj, b) as ed:
+        destino = ed.por(dados["id"] + SUFIXO if oculta else ed.livre(base, SUFIXO), dados, oculta)
+    bins.garantir(proj, b, [i for _k, i in partes(dados)])
     return destino, dados, True
+
+
+def _no_fecho(proj: Projeto, pasta, d: dict, oculta: bool) -> None:
+    """O item que JÁ existe (noutra bin) e entra como camada desta: a bin passa a carregar uma cópia oculta dele e do
+    que ele usa (cada bin é completa sozinha)."""
+    if oculta:
+        from . import bins
+        bins.garantir(proj, pasta, [d["id"]])
 
 
 def _lugares(item: dict) -> list[dict]:
@@ -117,15 +123,10 @@ def ler(caminho: Path) -> dict | None:
 
 
 def todos(proj: Projeto) -> list[tuple[Path, dict]]:
-    """Os itens do projeto, com o ÂNGULO VIGENTE do grupo (o do último "mandar", `angulos`)."""
+    """Os itens do projeto, em todas as bins (um por `id`, o visível primeiro), com o ÂNGULO VIGENTE do grupo."""
+    from . import bins
     vigentes = angulos(proj)
-    out = []
-    for p in [*arquivos_do_editor(proj), *arquivos_ocultos(proj)]:
-        if p.name.endswith(SUFIXO):
-            d = ler(p)
-            if d:
-                out.append((p, {**d, **vigentes.get(d["id"], {})}))
-    return out
+    return [(p, {**d, **vigentes.get(d["id"], {})}) for p, d in guardado(proj, "itens", lambda: bins.unicas(proj, SUFIXO))]
 
 
 # ── o ângulo do grupo: ESTADO, no diário ──────────────────────────────────────
@@ -182,7 +183,7 @@ def registrar(proj: Projeto, pasta: str | Path, nome: str, item: dict, entrou_po
             return None
     try:
         caminho, dados, novo = (criar(proj, pasta, nome, item, entrou_por) if visivel
-                                else _criar_oculto(proj, nome, item, entrou_por))
+                                else _criar_oculto(proj, pasta, nome, item, entrou_por))
     except CartaErro as e:
         conta.recusados[nome] = str(e)
         return None
@@ -191,8 +192,7 @@ def registrar(proj: Projeto, pasta: str | Path, nome: str, item: dict, entrou_po
             conta.novos.append(nome)
         return dados
     if visivel and vitrine.oculta(proj, caminho):            # estava oculto (removido, ou camada) e o editor o mandou
-        from .vista import pasta_do_projeto
-        vitrine.mostrar_em(proj, caminho, dados, SUFIXO, pasta_do_projeto(proj, str(pasta)))
+        vitrine.mostrar_na_bin(proj, dados, SUFIXO, pasta)
         conta.novos.append(nome)
     elif visivel:
         conta.ja_estavam.append(nome)
@@ -221,11 +221,14 @@ def homonima(proj: Projeto, nome: str) -> tuple[Path, dict] | None:
 
 
 def onde_esta(proj: Projeto, caminho: Path) -> str:
+    """"na bin Cenas/CENA 07" (o fecho oculto de uma bin também diz a bin)."""
+    from . import bins
     try:
-        rel = Path(caminho).resolve().parent.relative_to(proj.raiz.resolve())
-    except ValueError:
-        return "na pasta do projeto"
-    return f"na pasta {rel.as_posix()}" if str(rel) not in ("", ".") else "na raiz do projeto"
+        b, _arq, _oc = bins.do_lugar(caminho)
+        rel = b.resolve().relative_to(proj.raiz.resolve()).as_posix()
+    except (CartaErro, ValueError):
+        return "no projeto"
+    return f"na bin {rel[: -len(bins.SUFIXO)]}"
 
 
 _VERSAO = re.compile(r"^(.*?)\s+v(\d+)$", re.IGNORECASE)
@@ -249,13 +252,9 @@ def resumo(item: dict) -> dict:
             "duracao_q": item.get("duracao_q"), "fps": item.get("fps")}
 
 
-def _criar_oculto(proj: Projeto, nome: str, item: dict, entrou_por: dict) -> tuple[Path, dict, bool]:
-    from . import vitrine
-    proj.ocultas.mkdir(parents=True, exist_ok=True)
-    caminho, dados, novo = criar(proj, proj.ocultas, nome, item, entrou_por)
-    if novo:
-        caminho = vitrine.esconder(proj, caminho, dados, SUFIXO)
-    return caminho, dados, novo
+def _criar_oculto(proj: Projeto, pasta, nome: str, item: dict, entrou_por: dict) -> tuple[Path, dict, bool]:
+    """A CAMADA que entra só porque outro item a usa: no fecho (oculto) da bin `pasta`."""
+    return criar(proj, pasta, nome, item, entrou_por, oculta=True)
 
 
 # ── do Avid: a bin ────────────────────────────────────────────────────────────
@@ -342,15 +341,16 @@ def do_avid(proj: Projeto, pasta: str, bin_avb: str | Path, nomes: set[str] | No
         subs: dict[str, tuple[str, dict]] = {}
         if item.get("timeline"):
             # a camada do SUBCLIPE: cada um que a timeline usa vira item OCULTO (o fecho da bin, como no Avid)
-            for mob in sorted({c["subclipe"] for t in item["trilhas"] for c in t["clipes"] if c.get("subclipe")}):
-                try:
-                    subs[mob] = (_nome_do_mob(str(bin_avb), mob), _subclipe(str(bin_avb), mob, chave))
-                except Exception as e:  # noqa: BLE001 — o clipe continua pelo master; o motivo é dito
-                    conta.avisos[mob] = f"o subclipe não foi lido (o clipe vai pelo master): {e}"
+            mobs_usados = sorted({c["subclipe"] for t in item["trilhas"] for c in t["clipes"] if c.get("subclipe")})
+            for mob, lido in _subclipes_da_bin(str(bin_avb), mobs_usados, chave).items():
+                if isinstance(lido, Exception):  # o clipe continua pelo master; o motivo é dito
+                    conta.avisos[mob] = f"o subclipe não foi lido (o clipe vai pelo master): {lido}"
+                else:
+                    subs[mob] = lido
         faltam = [m for m in midias_de(item) + [x for _n, si in subs.values() for x in midias_de(si)] if m not in refs]
         faltam = list(dict.fromkeys(faltam))
         if faltam and offline and item.get("timeline"):
-            feitos = _timeline.referencias_offline(proj, faltam, masters_das_timelines)
+            feitos = _timeline.referencias_offline(proj, faltam, masters_das_timelines, pasta)
             for k, n in feitos.items():
                 conta.avisos[n] = f"entrou OFFLINE (sem mídia achada nesta máquina; usada pela timeline {nome})"
             refs = _ref_dos_masters(proj)
@@ -377,6 +377,54 @@ def do_avid(proj: Projeto, pasta: str, bin_avb: str | Path, nomes: set[str] | No
     return conta
 
 
+#: a leitura dos subclipes de uma bin, por (bin, tamanho, data, mob): o `do_avid` passa DUAS vezes pela mesma timeline
+#: quando os masters faltavam (antes e depois de mandá-los) — e a bin não muda no meio
+_SUBCLIPES_LIDOS: dict[tuple, tuple[str, dict]] = {}
+
+
+def _subclipes_da_bin(bin_avb: str, mob_ids: list[str], chave) -> dict[str, tuple[str, dict] | Exception]:
+    """{mob: (nome, o item do subclipe)} — ou a exceção que impediu a leitura — com a bin aberta UMA vez.
+
+    ⭐ MEDIDO em 2026-11-29 (a demora para mandar uma timeline à Carta): cada subclipe reabria a bin inteira três vezes
+    (`_nome_do_mob`, `take.resolver`, `_canais_do_subclipe`), e o `do_avid` roda duas vezes — a PRODA_CORTE (88
+    subclipes, bin de 1.121 itens) gastava 39 s nisso."""
+    import copy
+
+    import avb
+    try:
+        st = Path(bin_avb).stat()
+        marca = (str(bin_avb), st.st_size, st.st_mtime_ns)
+    except OSError:
+        marca = None
+    out: dict[str, tuple[str, dict] | Exception] = {}
+    faltam = []
+    for mob in mob_ids:
+        guardado = _SUBCLIPES_LIDOS.get((*marca, mob)) if marca else None
+        if guardado is not None:
+            out[mob] = copy.deepcopy(guardado)
+        else:
+            faltam.append(mob)
+    if not faltam:
+        return out
+    with avb.open(str(bin_avb)) as f:
+        mobs = list(f.content.mobs)
+        por_id = {str(m.mob_id): m for m in mobs}
+        for mob in faltam:
+            try:
+                m = por_id.get(mob)
+                nome = (m.name or mob) if m is not None else mob
+                lido = (nome, _subclipe(str(bin_avb), mob, chave, aberta=(mobs, por_id)))
+            except Exception as e:  # noqa: BLE001 — um subclipe ilegível é 1 de N
+                out[mob] = e
+                continue
+            out[mob] = lido
+            if marca:
+                if len(_SUBCLIPES_LIDOS) > 5000:
+                    _SUBCLIPES_LIDOS.clear()
+                _SUBCLIPES_LIDOS[(*marca, mob)] = copy.deepcopy(lido)
+    return out
+
+
 def _nome_do_mob(bin_avb: str, mob_id: str) -> str:
     import avb
     with avb.open(bin_avb) as f:
@@ -386,13 +434,13 @@ def _nome_do_mob(bin_avb: str, mob_id: str) -> str:
     return mob_id
 
 
-def _subclipe(bin_avb: str, nome: str, chave) -> dict:
+def _subclipe(bin_avb: str, nome: str, chave, aberta: tuple | None = None) -> dict:
     from ..avid import take as _take
-    t = _take.resolver(bin_avb, nome, procurar_arquivos=False)
+    t = _take.resolver(bin_avb, nome, procurar_arquivos=False, aberta=aberta)
     img, som = t.imagem, t.som
     if img and som and chave(img.mob_id) != chave(som.mob_id):
         lado_som = {"midia": chave(som.mob_id), "inicio_q": som.inicio_frames}
-        canais = _canais_do_subclipe(bin_avb, nome)
+        canais = _canais_do_subclipe(bin_avb, nome, mobs=aberta[0] if aberta else None)
         if canais:
             lado_som["canais"] = canais
         return {"tipo": "sincronizado", "duracao_q": t.duracao_frames,
@@ -404,14 +452,15 @@ def _subclipe(bin_avb: str, nome: str, chave) -> dict:
             "saida_q": f.inicio_frames + t.duracao_frames}
 
 
-def _canais_do_subclipe(bin_avb: str, nome_ou_id: str) -> list[int]:
+def _canais_do_subclipe(bin_avb: str, nome_ou_id: str, mobs: list | None = None) -> list[int]:
     """As trilhas do master de SOM que o subclipe usa, em ordem (o canal do OP-Atom: `_A01` = 1). O merged do Premiere
     leva estes, e só estes (medido n'PRODUCAO-A: gravador de 10 canais com subclipe de 5; de 4 com subclipe de 3)."""
     import avb
 
     from ..avid.take import _source_clip
-    with avb.open(bin_avb) as f:
-        for m in f.content.mobs:
+
+    def nos(lista) -> list[int] | None:
+        for m in lista:
             if str(m.mob_id) != nome_ou_id and m.name != nome_ou_id:
                 continue
             if _take_especie(m) != "subclipe":
@@ -424,7 +473,12 @@ def _canais_do_subclipe(bin_avb: str, nome_ou_id: str) -> list[int]:
                 if sc is not None and getattr(sc, "track_id", None):
                     out.append(int(sc.track_id))
             return out
-    return []
+        return None
+
+    if mobs is not None:                 # a bin já aberta por quem chama (`_subclipes_da_bin`)
+        return nos(mobs) or []
+    with avb.open(bin_avb) as f:
+        return nos(f.content.mobs) or []
 
 
 def _take_especie(mob) -> str:

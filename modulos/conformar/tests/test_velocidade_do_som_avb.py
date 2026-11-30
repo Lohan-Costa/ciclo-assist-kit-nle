@@ -78,7 +78,12 @@ def montar(segs):
             if t.media_kind != "sound":
                 continue
             for c in t.component.components:
-                if type(c).__name__ == "AudioSuitePluginEffect" and c.attributes["_EFFECT_PLUGIN_NAME"] == "Reverse":
+                if type(c).__name__ == "PanVolumeEffect":
+                    dentro = c.tracks[0].component
+                    out[t.index] = ("gain", c.length, c.level, type(dentro).__name__,
+                                    dentro.attributes["_EFFECT_PLUGIN_NAME"] if type(dentro).__name__ ==
+                                    "AudioSuitePluginEffect" else None)
+                elif type(c).__name__ == "AudioSuitePluginEffect" and c.attributes["_EFFECT_PLUGIN_NAME"] == "Reverse":
                     dentro = c.tracks[0].component
                     dentro = next(x for x in getattr(dentro, "components", [dentro]) if x.length)
                     out[t.index] = ("Reverse", c.length, c.precomputed, dentro.length, dentro.start_time)
@@ -108,6 +113,12 @@ def main() -> int:
     r = montar([seg(1, 0, 72, is_audio=False), seg(1000, 0, 72, reverso_som=True)])
     ok("o som em REVERSO: o AudioSuite Reverse sem render sobre o trecho para a frente (72 do 48)", r.get(1),
        ("Reverse", 72, None, 72, 48))
+    ganho = [{"name": "Audio Gain", "category": "gain", "reproducible": True, "params": {"level_num": 2 ** 30}}]
+    r = montar([seg(1, 0, 72, is_audio=False), seg(1000, 0, 72, has_motion_effect=True, speed_ratio=2.0, effects=ganho)])
+    ok("50 % COM ganho: o ganho POR CIMA do Time Shift (antes o ganho sumia calado: 40 de 152 na PRODA, 2026-11-27)",
+       r.get(1), ("gain", 72, 2 ** 30, "AudioSuitePluginEffect", "Time Shift"))
+    r = montar([seg(1, 0, 72, is_audio=False), seg(1000, 0, 72, reverso_som=True, effects=ganho)])
+    ok("REVERSO com ganho: o ganho por cima do Reverse", r.get(1), ("gain", 72, 2 ** 30, "AudioSuitePluginEffect", "Reverse"))
     r = montar([seg(1, 0, 72, is_audio=False), seg(1000, 0, 72)])
     ok("a 100 %: clipe simples, como antes", r.get(1), ("clip", 72, 48))
     print(f"{casos - len(falhas)}/{casos} casos")

@@ -242,7 +242,7 @@ def test_o_javascript_do_painel_e_valido():
     if not node:
         pytest.skip("node não está instalado; o painel não é conferido nesta máquina")
 
-    for nome in ("painel.js", "fluxo.js"):
+    for nome in ("painel.js", "fluxo.js", "carta.js"):
         r = subprocess.run([node, "--check", str(PAINEL / nome)],
                            capture_output=True, text=True, timeout=30)
         assert r.returncode == 0, f"o {nome} não compila:\n{r.stderr}"

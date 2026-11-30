@@ -1,0 +1,591 @@
+<title>Navegador da Carta</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@400..700&display=swap">
+<link rel="stylesheet" href="tema.css">
+<style>
+/* Layout: a página do DS em volta de UMA janela-modelo do app (moldura escura, conteúdo claro, como a janela de hoje).
+   A janela é um "print vivo": cores fixas do app nos dois temas da página. */
+.j {
+  --j-moldura: #2b2b2b; --j-moldura-2: #353535; --j-moldura-tinta: #e8e8e8; --j-moldura-tinta-2: #9a9a9a;
+  --j-bg-1: #ffffff; --j-bg-2: #f5f5f5; --j-bg-3: #ececec; --j-sel: #ddf0ed; --j-hover: #f0f0f0;
+  --j-borda: #e6e6e6; --j-borda-2: #d2d2d2; --j-tinta: #1f1f1f; --j-tinta-2: #565656; --j-tinta-3: #8a8a8a;
+  --j-realce: #2a7f77; --j-realce-claro: #e3f1ef; --j-ok: #1d9e75; --j-warn: #ba7517; --j-err: #e24b4a;
+  --j-texto: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  --j-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.escolha { display: flex; flex-wrap: wrap; gap: 10px; }
+.escolha button { display: grid; gap: 2px; text-align: left; padding: 12px 16px; border-radius: 10px; cursor: pointer;
+  border: 1px solid var(--line); background: var(--surface-card); color: var(--ink); font: 500 15px/1.3 var(--text); min-width: 0; flex: 1 1 220px; }
+.escolha button b { font: 600 17px/1.2 var(--display); }
+.escolha button span { color: var(--ink-muted); font-size: 14px; }
+.escolha button[aria-pressed="true"] { border-color: var(--teal-line); background: var(--teal-tint); box-shadow: inset 0 0 0 1px var(--teal-line); }
+.palco { overflow-x: auto; border-radius: 12px; }
+
+/* ── a janela ── */
+.j { position: relative; width: 1000px; height: 760px; display: flex; flex-direction: column; background: var(--j-moldura); border-radius: 10px;
+  overflow: hidden; font: 13px/1.4 var(--j-texto); color: var(--j-tinta); box-shadow: 0 18px 50px rgba(0,0,0,.22); }
+.j button { font: inherit; color: inherit; }
+.j-topo { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--j-moldura); color: var(--j-moldura-tinta); border-bottom: 1px solid #1d1d1d; }
+.j-semaforo { display: flex; gap: 6px; margin-right: 6px; }
+.j-semaforo i { width: 11px; height: 11px; border-radius: 50%; background: #5a5a5a; }
+.j-bt { padding: 3px 10px; border: 1px solid #4a4a4a; border-radius: 6px; background: var(--j-moldura-2); cursor: pointer; }
+.j-bt.principal { border-color: #3d8f87; color: #7fd6cc; }
+.j-bt.decidir { border-color: #7a5a24; color: #e6b25c; }
+.j-espaco { flex: 1; }
+.j-corpo { flex: 1; min-height: 0; display: flex; }
+.j-locais { flex: none; width: 168px; background: var(--j-moldura); color: var(--j-moldura-tinta); padding: 10px 8px; overflow: auto; border-right: 1px solid #1d1d1d; }
+.j-locais h5 { margin: 10px 6px 4px; font: 600 10px/1 var(--j-texto); letter-spacing: 1px; text-transform: uppercase; color: var(--j-moldura-tinta-2); }
+.j-locais button { display: flex; align-items: center; gap: 7px; width: 100%; padding: 4px 6px; border: 0; border-radius: 5px; background: none; cursor: pointer; text-align: left; }
+.j-locais button:hover { background: #3a3a3a; }
+.j-locais button.ativo { background: #3f4f4d; }
+.j-locais button.desligado { color: #777; }
+.j-locais small { margin-left: auto; color: #777; font-size: 10px; }
+.j-main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--j-bg-1); }
+
+.j-colunas { flex: none; height: 158px; display: flex; overflow-x: auto; border-bottom: 1px solid var(--j-borda); background: var(--j-bg-1); }
+.j-col { flex: none; width: 196px; border-right: 1px solid var(--j-borda); overflow-y: auto; padding: 4px 0; }
+.j-col button { display: flex; align-items: center; gap: 7px; width: 100%; padding: 3px 10px; border: 0; background: none; cursor: pointer; text-align: left; white-space: nowrap; overflow: hidden; }
+.j-col button span.n { overflow: hidden; text-overflow: ellipsis; }
+.j-col button:hover { background: var(--j-hover); }
+.j-col button.no-caminho { background: var(--j-bg-3); }
+.j-col button.atual { background: var(--j-realce); color: #fff; }
+.j-col button .seta { margin-left: auto; color: var(--j-tinta-3); }
+.j-col button.atual .seta { color: #fff; }
+.j-carta { font: 600 9px/1 var(--j-texto); letter-spacing: .5px; padding: 2px 4px; border-radius: 3px; background: var(--j-realce-claro); color: var(--j-realce); }
+.j-col button.atual .j-carta { background: rgba(255,255,255,.2); color: #fff; }
+.j-caminho { flex: none; display: flex; align-items: center; gap: 4px; padding: 4px 12px; background: var(--j-bg-2); border-bottom: 1px solid var(--j-borda); font: 11px var(--j-mono); color: var(--j-tinta-2); overflow: hidden; white-space: nowrap; }
+.j-caminho button { border: 0; background: none; padding: 1px 3px; border-radius: 3px; cursor: pointer; font: inherit; color: inherit; }
+.j-caminho button:hover { background: var(--j-bg-3); color: var(--j-tinta); }
+.j-caminho button:last-child { color: var(--j-tinta); font-weight: 600; }
+
+.j-ferr { flex: none; display: flex; align-items: center; gap: 12px; padding: 6px 12px; border-bottom: 1px solid var(--j-borda); }
+.j-ferr h4 { margin: 0; font: 600 13px var(--j-texto); }
+.j-ferr h4 small { font-weight: 400; color: var(--j-tinta-3); margin-left: 6px; }
+.j-int { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; color: var(--j-tinta-2); }
+.j-int input { position: absolute; opacity: 0; pointer-events: none; }
+.j-trilho { width: 28px; height: 16px; border-radius: 8px; background: #cfcfcf; position: relative; flex: none; transition: background .12s; }
+.j-trilho::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: #fff; transition: left .12s; }
+.j-int input:checked + .j-trilho { background: var(--j-realce); }
+.j-int input:checked + .j-trilho::after { left: 14px; }
+.j-int input:focus-visible + .j-trilho { outline: 2px solid var(--j-realce); outline-offset: 2px; }
+.j-gira { display: none; width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--j-borda-2); border-top-color: var(--j-realce); animation: gira .7s linear infinite; }
+.j-int.carregando .j-gira { display: inline-block; }
+@keyframes gira { to { transform: rotate(360deg); } }
+.j-colsel { position: relative; }
+.j-pop { position: absolute; right: 0; top: 26px; z-index: 5; width: 190px; padding: 6px; background: var(--j-bg-1); border: 1px solid var(--j-borda-2); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.15); }
+.j-pop label { display: flex; gap: 8px; align-items: center; padding: 3px 6px; border-radius: 4px; cursor: pointer; }
+.j-pop label:hover { background: var(--j-hover); }
+.j-pop p { margin: 6px 6px 2px; font-size: 11px; color: var(--j-tinta-3); }
+
+.j-lista { flex: 1; min-height: 0; overflow: auto; }
+.j-lista table { border-collapse: collapse; width: 100%; table-layout: fixed; }
+.j-lista th { position: sticky; top: 0; z-index: 1; background: var(--j-bg-2); border-bottom: 1px solid var(--j-borda-2); text-align: left; font-weight: 500; color: var(--j-tinta-2); padding: 4px 8px; font-size: 12px; white-space: nowrap; overflow: hidden; }
+.j-lista td { padding: 3px 8px; border-bottom: 1px solid var(--j-borda); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; height: 43px; }
+.j-lista tr.l { cursor: default; }
+.j-lista tr.l:hover td { background: var(--j-hover); }
+.j-lista tr.l.sel td { background: var(--j-sel); }
+.j-lista tr.l.filho td { color: var(--j-tinta-2); }
+.j-lista td.tc { font: 12px var(--j-mono); font-variant-numeric: tabular-nums; }
+.j-mini { display: block; width: 62px; height: 35px; border-radius: 3px; border: 1px solid var(--j-borda-2); object-fit: cover; background: var(--j-bg-2); }
+.j-ponto { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--j-tinta-3); }
+.j-ponto.ok { background: var(--j-ok); } .j-ponto.err { background: var(--j-err); } .j-ponto.item { background: #9ab7b3; }
+.j-nome { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.j-nome .rotulo { overflow: hidden; text-overflow: ellipsis; }
+.j-seta { flex: none; width: 16px; height: 16px; border: 0; padding: 0; background: none; cursor: pointer; color: var(--j-tinta-2); border-radius: 3px; display: grid; place-items: center; }
+.j-seta:hover { background: var(--j-bg-3); }
+.j-seta svg { transition: transform .12s; }
+.j-seta[aria-expanded="true"] svg { transform: rotate(90deg); }
+.j-vazio-seta { flex: none; width: 16px; }
+.j-conta { flex: none; font-size: 11px; color: var(--j-tinta-3); }
+.j-ic { flex: none; width: 18px; height: 13px; color: var(--j-tinta-2); }
+.j-guia { position: relative; }
+/* o recuo: 20 px por nível, com a guia vertical do grupo */
+.j-recuo { display: flex; flex: none; align-self: stretch; }
+.j-recuo i { width: 20px; flex: none; position: relative; }
+.j-recuo i::before { content: ""; position: absolute; left: 7px; top: -4px; bottom: -4px; border-left: 1px solid var(--j-borda-2); }
+
+/* lista compacta do esboço B */
+.j-lista.compacta td { height: 36px; }
+.j-lista.compacta .j-mini { width: 48px; height: 27px; }
+.j-sub { color: var(--j-tinta-3); font-size: 11px; margin-left: 8px; }
+
+/* o painel de baixo (B e C) */
+.j-painel { flex: none; height: 290px; border-top: 1px solid var(--j-borda-2); display: flex; flex-direction: column; background: var(--j-bg-1); }
+.j-abas { flex: none; display: flex; gap: 2px; padding: 0 8px; background: var(--j-bg-2); border-bottom: 1px solid var(--j-borda); }
+.j-abas button { border: 0; background: none; padding: 6px 10px; cursor: pointer; color: var(--j-tinta-2); border-bottom: 2px solid transparent; }
+.j-abas button[aria-selected="true"] { color: var(--j-tinta); border-bottom-color: var(--j-realce); font-weight: 600; }
+.j-aba { flex: 1; overflow: auto; padding: 10px 14px; }
+.j-aba dl { display: grid; grid-template-columns: 120px 1fr; gap: 3px 12px; margin: 0; }
+.j-aba dt { color: var(--j-tinta-3); }
+.j-aba dd { margin: 0; overflow-wrap: anywhere; }
+.j-aba code { font: 11px var(--j-mono); background: none; padding: 0; color: var(--j-tinta); }
+.j-aba .falta { color: var(--j-tinta-3); }
+.j-aba ul { margin: 0; padding-left: 18px; }
+.j-aba .ausente { color: var(--j-err); }
+.j-aba.arquivos { padding: 0; display: flex; flex-direction: column; }
+.j-resumo { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--j-borda); }
+.j-resumo b { font-weight: 600; }
+.j-chip { border: 1px solid var(--j-borda-2); border-radius: 12px; padding: 2px 9px; background: var(--j-bg-1); cursor: pointer; font-size: 12px; color: var(--j-tinta-2); }
+.j-chip[aria-pressed="true"] { border-color: var(--j-realce); background: var(--j-realce-claro); color: var(--j-realce); }
+.j-chip .n { font-variant-numeric: tabular-nums; margin-left: 4px; color: inherit; }
+.j-acoes { margin-left: auto; display: flex; gap: 6px; }
+.j-bt2 { padding: 3px 10px; border: 1px solid var(--j-borda-2); border-radius: 6px; background: var(--j-bg-1); cursor: pointer; }
+.j-bt2.principal { border-color: var(--j-realce); color: var(--j-realce); font-weight: 600; }
+.j-bt2.principal:hover { background: var(--j-realce-claro); }
+.j-virt { flex: 1; min-height: 0; overflow: auto; position: relative; }
+.j-virt-cab, .j-vl { display: grid; grid-template-columns: 22px minmax(160px, 1.4fr) 92px 82px 108px 96px 110px minmax(150px, 2fr); align-items: center; gap: 8px; padding: 0 12px; }
+.j-virt-cab { position: sticky; top: 0; z-index: 1; height: 24px; background: var(--j-bg-2); border-bottom: 1px solid var(--j-borda-2); color: var(--j-tinta-2); font-size: 11px; }
+.j-vl { position: absolute; left: 0; right: 0; height: 26px; border-bottom: 1px solid var(--j-borda); font-size: 12px; white-space: nowrap; }
+.j-vl > * { overflow: hidden; text-overflow: ellipsis; }
+.j-vl.midia { background: var(--j-bg-2); font-weight: 600; }
+.j-vl.forma .nm { padding-left: 18px; color: var(--j-tinta-2); }
+.j-vl code { font: 11px var(--j-mono); }
+.j-forma { display: inline-block; font-size: 10px; font-weight: 600; letter-spacing: .3px; padding: 1px 5px; border-radius: 3px; background: var(--j-bg-3); color: var(--j-tinta-2); }
+.j-forma.avid { background: #e8eef8; color: #2f5d9e; } .j-forma.trabalho { background: #f1ecf8; color: #6a52b3; } .j-forma.original { background: #faeeda; color: #8a560e; }
+.j-estado { font-size: 11px; } .j-estado.on { color: var(--j-ok); } .j-estado.off { color: var(--j-err); } .j-estado.volta { color: var(--j-warn); } .j-estado.outra { color: var(--j-tinta-3); }
+/* o relink (a folha sobre a janela) */
+.j-folha-fundo { position: absolute; inset: 0; background: rgba(20,20,20,.35); display: grid; place-items: start center; padding-top: 70px; z-index: 10; }
+.j-folha { width: 560px; max-width: calc(100% - 32px); background: var(--j-bg-1); border-radius: 10px; box-shadow: 0 18px 50px rgba(0,0,0,.3); padding: 18px 20px; display: grid; gap: 12px; }
+.j-folha h4 { margin: 0; font: 600 15px var(--j-texto); }
+.j-folha p { margin: 0; color: var(--j-tinta-2); }
+.j-passos { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.j-passos li { display: grid; grid-template-columns: 22px 1fr; gap: 8px; align-items: start; padding: 8px 10px; border: 1px solid var(--j-borda); border-radius: 8px; }
+.j-passos li .ic { width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; color: #fff; background: var(--j-tinta-3); }
+.j-passos li.feito .ic { background: var(--j-ok); } .j-passos li.falta .ic { background: var(--j-warn); }
+.j-passos small { display: block; color: var(--j-tinta-3); }
+.j-folha .rodape { display: flex; justify-content: flex-end; gap: 8px; }
+
+.notas { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+.notas .card { min-width: 0; }
+.legenda { font-size: 14px; color: var(--ink-muted); }
+@media (prefers-reduced-motion: reduce) { .j-gira { animation-duration: 2s; } .j-seta svg { transition: none; } }
+</style>
+
+<header class="capa">
+  <div class="wrap">
+    <div class="eyebrow">Ciclo Assist · Carta · etapa 5</div>
+    <h1>Navegador da Carta</h1>
+    <div class="barra"></div>
+    <p class="lead">Três esboços da janela nova, no molde do <strong>Job Manager do Baselight</strong> e do Finder em colunas, com os dados reais da PRODUCAO-A: a bin <strong>Montagem</strong>, a timeline <strong>PRODA_CORTE.00.2</strong> e tudo o que ela usa.</p>
+    <div class="numeros">
+      <div class="numero"><b>3</b><span>jeitos de mostrar os metadados</span></div>
+      <div class="numero"><b>155</b><span>linhas reais da Carta</span></div>
+      <div class="numero"><b>3</b><span>níveis de referência: timeline › subclipe › mídia</span></div>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <section>
+    <div class="cab"><div class="eyebrow">Compare</div><h2>Onde moram os metadados</h2></div>
+    <p class="muted">A moldura é a mesma nos três: <strong>Locais</strong> na lateral, <strong>colunas</strong> que andam para a direita, a <strong>barra de caminho</strong> embaixo delas. Muda só a parte de baixo.</p>
+    <div class="escolha" role="group" aria-label="Esboço">
+      <button type="button" data-modo="A" aria-pressed="false"><b>A · A bin vira tabela</b><span>colunas escolhidas e salvas por bin, como a bin do MC</span></button>
+      <button type="button" data-modo="B" aria-pressed="false"><b>B · Painel com abas</b><span>lista enxuta; o detalhe embaixo, em abas</span></button>
+      <button type="button" data-modo="C" aria-pressed="false"><b>C · Os dois</b><span>tabela em cima, abas embaixo</span></button>
+    </div>
+    <div class="palco">
+      <div class="j" id="janela">
+        <div class="j-topo">
+          <div class="j-semaforo" aria-hidden="true"><i></i><i></i><i></i></div>
+          <button type="button" class="j-bt">PRODUCAO-A ▾</button>
+          <button type="button" class="j-bt decidir">A decidir <b>0</b></button>
+          <span class="j-espaco"></span>
+          <button type="button" class="j-bt principal">Importar para o Media Composer</button>
+        </div>
+        <div class="j-corpo">
+          <nav class="j-locais" aria-label="Locais">
+            <h5>Volumes</h5>
+            <button type="button" class="ativo"><svg width="14" height="12" viewBox="0 0 14 12" aria-hidden="true"><rect x="1" y="3" width="12" height="7" rx="1.5" fill="none" stroke="currentColor"/><circle cx="10.5" cy="6.5" r=".9" fill="currentColor"/></svg>SSD</button>
+            <button type="button"><svg width="14" height="12" viewBox="0 0 14 12" aria-hidden="true"><rect x="1" y="3" width="12" height="7" rx="1.5" fill="none" stroke="currentColor"/><circle cx="10.5" cy="6.5" r=".9" fill="currentColor"/></svg>V-001</button>
+            <button type="button" class="desligado" title="volume onde 22 mídias estavam em 14/11; não está ligado"><svg width="14" height="12" viewBox="0 0 14 12" aria-hidden="true"><rect x="1" y="3" width="12" height="7" rx="1.5" fill="none" stroke="currentColor"/></svg>nas<small>desligado</small></button>
+            <h5>Favoritos</h5>
+            <button type="button"><svg width="14" height="12" viewBox="0 0 14 12" aria-hidden="true"><path d="M1 3h4l1 1h7v7H1z" fill="none" stroke="currentColor"/></svg>PRODUCAO-A</button>
+            <button type="button"><svg width="14" height="12" viewBox="0 0 14 12" aria-hidden="true"><path d="M1 3h4l1 1h7v7H1z" fill="none" stroke="currentColor"/></svg>PRODUCAO-C</button>
+          </nav>
+          <div class="j-main">
+            <div class="j-colunas" id="colunas"></div>
+            <div class="j-caminho" id="caminho" aria-label="Caminho"></div>
+            <div class="j-ferr">
+              <h4 id="titulo">Montagem <small>2 itens</small></h4>
+              <span class="j-espaco"></span>
+              <label class="j-int" id="intRef"><input type="checkbox" id="mostrarRef" checked><span class="j-trilho"></span>Mostrar clipes referenciados<span class="j-gira" role="status" aria-label="carregando"></span></label>
+              <div class="j-colsel" id="colsel"><button type="button" class="j-bt" id="btColunas" style="background:#fff;border-color:#d2d2d2;color:#1f1f1f" aria-expanded="false">Colunas ▾</button><div class="j-pop" id="popColunas" hidden></div></div>
+            </div>
+            <div class="j-lista" id="lista"></div>
+            <div class="j-painel" id="painel" hidden>
+              <div class="j-abas" role="tablist" id="abas"></div>
+              <div class="j-aba" id="aba" role="tabpanel"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="legenda">Clique nas setas para abrir e fechar os grupos; ligue e desligue <strong>Mostrar clipes referenciados</strong>. As miniaturas são quadros reais da Carta.</p>
+  </section>
+
+  <section>
+    <div class="cab"><div class="eyebrow">Os referenciados</div><h2>Cada um embaixo de quem o usa</h2></div>
+    <div class="notas">
+      <div class="card"><h3>O grupo</h3><p>Com <strong>Mostrar clipes referenciados</strong> ligado, a timeline, o subclipe, o multicam e o nest viram um grupo que abre e fecha. O que eles usam aparece logo abaixo, nunca misturado com o resto da bin.</p></div>
+      <div class="card"><h3>O recuo</h3><p>Cada nível desce <strong>20 px</strong> para a direita, com uma guia vertical. A timeline fica no nível 0, o subclipe no 1 e a mídia no 2. A mesma mídia aparece debaixo de cada subclipe que a usa.</p></div>
+      <div class="card"><h3>O carregamento</h3><p>Enquanto a Carta monta a vista, um <strong>indicador</strong> gira ao lado do interruptor. Selecionar só marca a linha: a lista não pisca.</p></div>
+    </div>
+  </section>
+
+  <section>
+    <div class="cab"><div class="eyebrow">A aba Arquivos</div><h2>Relinkar mídia, sem o editor indicar nada</h2></div>
+    <p>O editor vê um botão só: <strong>Relinkar mídia</strong>. O programa decide sozinho <strong>o que</strong> procurar e <strong>onde</strong>, com o que a Carta já guarda de cada mídia: as formas (original, convertido, gerenciada do Media Composer) e, para cada uma, a máquina, o volume e o caminho dentro do volume.</p>
+    <ol class="passos">
+      <li><strong>Só o que está offline aqui.</strong> Nunca procura o que já está online nesta máquina.</li>
+      <li><strong>Só a forma que esta máquina usa.</strong> Primeiro, a forma que esta máquina já teve dessa mídia (o diário dela registra). Se nunca teve, a forma que as outras mídias da mesma seleção usam aqui. Se nada disso responder, quem vai usar: o NLE do editor pede o convertido; a sessão do colorista pede o original. Só se tudo empatar o programa pergunta, uma vez, em palavras de editor: <em>os originais da câmera</em> ou <em>os convertidos para editar</em>.</li>
+      <li><strong>O mesmo caminho em outro volume, antes de qualquer busca.</strong> Um HD com outro nome, ou montado em outra letra, resolve só conferindo se o arquivo existe: sem varrer nada.</li>
+      <li><strong>Só o que sobrar vai para a busca numa pasta</strong>, que abre apenas os arquivos que podem ser essas mídias (as mesmas extensões e tamanhos da forma procurada) e casa pela identidade, como o Conformar. Empate é do editor.</li>
+    </ol>
+    <div class="numeros" style="margin-top:4px">
+      <div class="card"><h3>Medido nesta Carta</h3><p>Das <strong>22</strong> mídias offline neste Mac, <strong>20</strong> voltam pelo passo 3: estavam no volume <code>nas</code> e o mesmo caminho existe no <code>SSD</code>. Sobram <strong>2</strong> para a busca na pasta.</p></div>
+      <div class="card"><h3>Os dois casos</h3><p>O <strong>colorista</strong> que trocou de HD só tem originais registrados na máquina dele: o relink nem olha os convertidos. O <strong>editor</strong> que recebe o projeto num HD de outro nome tem só os convertidos: o passo 3 resolve quase tudo, sem tocar nos originais.</p></div>
+      <div class="card"><h3>Adicionar referência</h3><p>A mesma busca em lote, para uma cópia nova (outro HD, outra pasta): registra a forma ao lado da que já existe, sem trocar nada.</p></div>
+    </div>
+  </section>
+
+  <section>
+    <div class="cab"><div class="eyebrow">A escala</div><h2>Um subclipe ou uma timeline inteira</h2></div>
+    <p class="muted">Um subclipe traz uma mídia de vídeo e uma de som. A PRODA_CORTE.00.2 traz 110 mídias e 115 formas; uma produção inteira traz milhares.</p>
+    <ul class="limpa">
+      <li><strong>O resumo vem antes da lista</strong>: quantas mídias, quantas online e offline aqui, quantas de cada forma. Cada número filtra a lista.</li>
+      <li><strong>Uma linha por mídia</strong>, que abre para mostrar as formas dela (original, convertido, gerenciada), cada uma com codec, resolução, TC inicial, estado e caminho.</li>
+      <li><strong>O estado é por máquina</strong>: online e offline são medidos <em>aqui</em>, na hora; das outras máquinas, o que o diário delas diz ("Windows · 18/11"), porque daqui não dá para ver o HD do outro.</li>
+      <li><strong>A lista só desenha as linhas à vista</strong> e o serviço manda os dados em páginas: com 50 ou com 5.000 mídias ela abre igual.</li>
+    </ul>
+  </section>
+
+  <section>
+    <div class="cab"><div class="eyebrow">Para decidir</div><h2>Decisões pendentes</h2></div>
+    <ol class="passos">
+      <li><strong>A, B ou C</strong>, ou uma mistura (por exemplo, a tabela do A com só as abas Arquivos e Markers embaixo).</li>
+      <li><strong>As colunas de partida</strong> da tabela, antes de o editor escolher as dele.</li>
+      <li><strong>Os grupos ao abrir a bin</strong>: a timeline aberta e os subclipes fechados (como no esboço), ou tudo fechado.</li>
+      <li><strong>O relink</strong>: religar direto o que voltou pelo outro volume (sem perguntar), deixando a pergunta só para a pasta.</li>
+      <li><strong>As abas</strong> Metadados e Markers ficam vazias até as etapas 6 e 7: mostrar já, com o aviso, ou só quando houver dado. E o nome da aba de markers: Markers ou Notas, se comentários e continuidade não virarem marker.</li>
+    </ol>
+  </section>
+  <p class="rodape muted">Esboço de 2026-11-28 · dados da Carta "PRODUCAO-A timeline original" (bin Montagem) · plano: docs/plano/2026-11-26-carta-registro-da-producao.md</p>
+</main>
+
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+
+  var COLUNAS = [
+    { id: "st", t: "", w: 28 }, { id: "mini", t: "", w: 82 }, { id: "nome", t: "Nome", w: 300, fixa: true },
+    { id: "tipo", t: "Tipo", w: 112 }, { id: "tc", t: "TC de início", w: 104 }, { id: "dur", t: "Duração", w: 96 },
+    { id: "fps", t: "Taxa", w: 64 }, { id: "codec", t: "Codec", w: 90 }, { id: "quem", t: "Entrou por", w: 150 },
+    { id: "arquivo", t: "Arquivo", w: 260 }, { id: "como", t: "Recorte", w: 220 }
+  ];
+  var padrao = { st: 1, mini: 1, nome: 1, tipo: 1, tc: 1, dur: 1, fps: 1, codec: 0, quem: 0, arquivo: 0, como: 0 };
+  var visiveis = Object.assign({}, padrao);
+  try { var salvas = JSON.parse(localStorage.getItem("esboco.colunas.Montagem") || "null"); if (salvas) { visiveis = Object.assign(visiveis, salvas); } } catch (e) {}
+
+  var modo = "C", dados = [], por = {}, topo = [], abertos = { "": true }, sel = null, abaAtiva = "Identidade", refsLigado = true;
+  try { modo = localStorage.getItem("esboco.modo") || "C"; } catch (e) {}
+
+  var ICONE = {
+    "vídeo": '<rect x="1" y="2" width="18" height="10" rx="1" fill="none" stroke="currentColor"/><path d="M4 2v10M16 2v10" stroke="currentColor"/>',
+    "som": '<path d="M2 7h2M5 4v6M8 2v10M11 5v4M14 3v8M17 6v2" stroke="currentColor" stroke-width="1.4"/>',
+    "subclipe (V)": '<rect x="1" y="2" width="18" height="10" rx="1" fill="none" stroke="currentColor" stroke-dasharray="2 1.5"/><path d="M7 4v6M13 4v6" stroke="currentColor"/>',
+    "subclipe (A\\V)": '<rect x="1" y="1" width="18" height="5" rx="1" fill="none" stroke="currentColor"/><path d="M2 10h2M5 8v4M8 9v2M11 8v4M14 9v2M17 10h1" stroke="currentColor"/>',
+    "timeline": '<rect x="1" y="2" width="18" height="10" rx="1" fill="none" stroke="currentColor"/><path d="M3 5h7M7 9h9" stroke="currentColor" stroke-width="2"/>'
+  };
+  function icone(t) { return '<svg class="j-ic" viewBox="0 0 20 14" role="img" aria-label="' + esc(t) + '"><title>' + esc(t) + "</title>" + (ICONE[t] || "") + "</svg>"; }
+  var SETA = '<svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true"><path d="M2 1l4 3-4 3z" fill="currentColor"/></svg>';
+
+  /* ── as colunas do navegador (pastas reais do SSD; só a Montagem tem conteúdo no esboço) ── */
+  var ARVORE = [
+    { nome: "SSD", itens: ["_ZELADORIA", "Avid MediaFiles", "MIDIAS DE TESTES", "PROGRAMAS COM CLAUDE", "MASTERS FINAIS"], no: "MIDIAS DE TESTES" },
+    { nome: "MIDIAS DE TESTES", itens: ["1 PRODUCOES", "2 FORMATOS E CAMERAS", "3 CONJUNTOS DOS APPS", "4 TESTES DE NLE", "9 SAIDAS DOS APPS"], no: "1 PRODUCOES" },
+    { nome: "1 PRODUCOES", itens: ["EDDIE", "PRODUCAO-F_24FPS", "PRODUCAO-A", "PRODUCAO-G", "CANAL-K COPA", "PRODUCAO-C TRAILER"], no: "PRODUCAO-A", cartas: ["PRODUCAO-A", "PRODUCAO-C TRAILER"] },
+    { nome: "PRODUCAO-A", itens: ["Montagem", "Cor (sub-projeto)", "MIDIAS", "PROJETO", "ROTEIRO", "SAIDAS"], no: "Montagem", bins: ["Montagem"], subs: ["Cor (sub-projeto)"] }
+  ];
+  var atual = "Montagem";
+  function desenharColunas() {
+    $("colunas").innerHTML = ARVORE.map(function (c, k) {
+      return '<div class="j-col" role="listbox" aria-label="' + esc(c.nome) + '">' + c.itens.map(function (n) {
+        var cls = n === atual ? "atual" : n === c.no ? "no-caminho" : "";
+        var carta = (c.cartas || []).indexOf(n) >= 0 ? '<span class="j-carta">CARTA</span>' : "";
+        var bin = (c.bins || []).indexOf(n) >= 0, sub = (c.subs || []).indexOf(n) >= 0;
+        var ic = bin ? '<svg width="14" height="12" viewBox="0 0 14 12" aria-hidden="true"><rect x="1.5" y="2" width="11" height="8" rx="1" fill="none" stroke="currentColor"/><path d="M1.5 4.5h11" stroke="currentColor"/></svg>'
+          : '<svg width="14" height="12" viewBox="0 0 14 12" aria-hidden="true"><path d="M1 3h4l1 1h7v7H1z" fill="none" stroke="currentColor"/></svg>';
+        return '<button type="button" class="' + cls + '" data-col="' + k + '" data-n="' + esc(n) + '">' + ic + '<span class="n">' + esc(n) + "</span>" + carta +
+          (sub ? '<span class="j-carta" title="exemplo">SUB</span>' : "") + (bin ? "" : '<span class="seta">›</span>') + "</button>";
+      }).join("") + "</div>";
+    }).join("");
+    var cam = ["SSD", "MIDIAS DE TESTES", "1 PRODUCOES", "PRODUCAO-A", atual];
+    $("caminho").innerHTML = cam.map(function (n) { return '<button type="button">' + esc(n) + "</button>"; }).join("<span>›</span>");
+  }
+  $("colunas").addEventListener("click", function (e) {
+    var b = e.target.closest("button[data-n]"); if (!b) { return; }
+    atual = b.dataset.n; desenharColunas(); desenharLista();
+  });
+
+  /* ── a lista: os referenciados em grupo, com recuo ── */
+  function filhos(x) { return (x.refs || []).map(function (r) { return por[r]; }).filter(Boolean); }
+  function linhas() {
+    var out = [];
+    function andar(x, nivel, chave) {
+      var fs = refsLigado ? filhos(x) : [];
+      out.push({ x: x, nivel: nivel, chave: chave, grupo: fs.length > 0, n: fs.length });
+      if (fs.length && abertos[chave]) {
+        fs.forEach(function (f, i) { andar(f, nivel + 1, chave + "/" + f.id + ":" + i); });
+      }
+    }
+    topo.forEach(function (x) { andar(x, 0, x.id); });
+    return out;
+  }
+  function celula(c, l) {
+    var x = l.x;
+    if (c === "st") { return '<span class="j-ponto ' + esc(x.status) + '" title="' + (x.status === "err" ? "sem arquivo nesta máquina" : x.status === "ok" ? "online" : "item") + '"></span>'; }
+    if (c === "mini") { return x.mini ? '<img class="j-mini" loading="lazy" alt="" src="mini/' + esc(x.id) + '.jpg">' : '<span class="j-mini" aria-hidden="true"></span>'; }
+    if (c === "nome") {
+      var recuo = l.nivel ? '<span class="j-recuo" aria-hidden="true">' + new Array(l.nivel + 1).join("<i></i>") + "</span>" : "";
+      var seta = l.grupo ? '<button type="button" class="j-seta" data-chave="' + esc(l.chave) + '" aria-expanded="' + (abertos[l.chave] ? "true" : "false") + '" aria-label="' + (abertos[l.chave] ? "fechar" : "abrir") + " o grupo de " + esc(x.nome) + '">' + SETA + "</button>" : '<span class="j-vazio-seta"></span>';
+      var sub = modo === "B" ? '<span class="j-sub">' + esc(x.tipo) + " · " + esc(x.dur) + "</span>" : "";
+      return '<span class="j-nome">' + recuo + seta + icone(x.tipo) + '<span class="rotulo">' + esc(x.nome) + "</span>" + (l.grupo ? '<span class="j-conta">' + l.n + "</span>" : "") + sub + "</span>";
+    }
+    if (c === "arquivo") { return x.arquivo ? '<span title="' + esc(x.arquivo) + '" style="font:11px var(--j-mono)">' + esc(x.arquivo.split("/").pop()) + "</span>" : '<span style="color:var(--j-tinta-3)">—</span>'; }
+    return esc(x[c] || (c === "fps" || c === "codec" ? "—" : ""));
+  }
+  function colunasDoModo() {
+    if (modo === "B") { return COLUNAS.filter(function (c) { return c.id === "st" || c.id === "mini" || c.id === "nome"; }); }
+    return COLUNAS.filter(function (c) { return visiveis[c.id] || c.fixa; });
+  }
+  function desenharLista() {
+    var cols = colunasDoModo();
+    if (atual !== "Montagem") {
+      $("titulo").innerHTML = esc(atual) + " <small>esboço: só a Montagem tem conteúdo</small>";
+      $("lista").innerHTML = '<p style="padding:40px;text-align:center;color:var(--j-tinta-3)">Esta pasta está fora do esboço. Volte para <b>Montagem</b>.</p>';
+      return;
+    }
+    var ls = linhas();
+    $("titulo").innerHTML = "Montagem <small>" + topo.length + " itens" + (refsLigado ? " · " + (ls.length - topo.length) + " referenciados à vista" : "") + "</small>";
+    $("lista").className = "j-lista" + (modo === "B" ? " compacta" : "");
+    $("lista").innerHTML = "<table><colgroup>" + cols.map(function (c) { return '<col style="width:' + (modo === "B" && c.id === "nome" ? "auto" : c.w + "px") + '">'; }).join("") + "</colgroup>" +
+      "<thead><tr>" + cols.map(function (c) { return "<th>" + esc(c.t) + "</th>"; }).join("") + "</tr></thead><tbody>" +
+      ls.map(function (l, i) {
+        return '<tr class="l' + (l.nivel ? " filho" : "") + (sel === l.chave ? " sel" : "") + '" data-i="' + i + '" data-chave="' + esc(l.chave) + '">' +
+          cols.map(function (c) { return '<td class="' + (c.id === "tc" || c.id === "dur" || c.id === "fps" ? "tc" : "") + '">' + celula(c.id, l) + "</td>"; }).join("") + "</tr>";
+      }).join("") + "</tbody></table>";
+    linhasNaTela = ls;
+  }
+  var linhasNaTela = [];
+
+  $("lista").addEventListener("click", function (e) {
+    var seta = e.target.closest(".j-seta");
+    if (seta) { var k = seta.dataset.chave; abertos[k] = !abertos[k]; desenharLista(); return; }
+    var tr = e.target.closest("tr.l"); if (!tr) { return; }
+    sel = tr.dataset.chave;
+    // selecionar só marca a linha (sem redesenhar a lista)
+    $("lista").querySelectorAll("tr.l").forEach(function (t) { t.classList.toggle("sel", t.dataset.chave === sel); });
+    desenharPainel();
+  });
+
+  /* ── o painel com abas (B e C) ── */
+  var ABAS = ["Identidade", "Arquivos", "Metadados", "Markers", "Histórico"];
+  var FORMA = { avid: "Media Composer", trabalho: "convertido", original: "original" };
+  var filtroArq = "todas", abertasArq = {};
+  /* as mídias por trás da seleção: a própria, ou tudo o que o item usa, descendo os níveis */
+  function midiasDe(x, acc, vistos) {
+    acc = acc || []; vistos = vistos || {};
+    if (vistos[x.id]) { return acc; }
+    vistos[x.id] = true;
+    if (!x.item) { acc.push(x); return acc; }
+    filhos(x).forEach(function (f) { midiasDe(f, acc, vistos); });
+    return acc;
+  }
+  function estadoDe(f) {
+    if (f.estado === "online") { return { cls: "on", t: "online aqui", k: "online" }; }
+    if (f.estado === "offline" && f.volta_por) { return { cls: "volta", t: "offline · em " + f.volta_por, k: "offline" }; }
+    if (f.estado === "offline") { return { cls: "off", t: "offline aqui", k: "offline" }; }
+    return { cls: "outra", t: f.maquina + " · " + f.visto.split("-").reverse().slice(0, 2).join("/"), k: "outra" };
+  }
+  function contas(ms) {
+    var c = { midias: ms.length, online: 0, offline: 0, volta: 0, outra: 0, sem: 0, formas: {} };
+    ms.forEach(function (m) {
+      var fs = formas[m.id] || [];
+      if (!fs.length) { c.sem++; }
+      var aqui = fs.filter(function (f) { return f.estado !== "outra"; });
+      if (aqui.some(function (f) { return f.estado === "online"; })) { c.online++; }
+      else if (aqui.length) { c.offline++; if (aqui.some(function (f) { return f.volta_por; })) { c.volta++; } }
+      fs.forEach(function (f) { c.formas[f.forma] = (c.formas[f.forma] || 0) + 1; if (f.estado === "outra") { c.outra++; } });
+    });
+    return c;
+  }
+  function desenharPainel() {
+    var visivel = modo !== "A";
+    $("painel").hidden = !visivel;
+    if (!visivel) { return; }
+    $("abas").innerHTML = ABAS.map(function (a) { return '<button type="button" role="tab" aria-selected="' + (a === abaAtiva) + '" data-aba="' + a + '">' + a + "</button>"; }).join("");
+    var l = linhasNaTela.filter(function (l) { return l.chave === sel; })[0];
+    $("aba").className = "j-aba" + (abaAtiva === "Arquivos" ? " arquivos" : "");
+    if (!l) { $("aba").innerHTML = '<p class="falta">Selecione uma linha.</p>'; return; }
+    var x = l.x, h = "", ms = midiasDe(x), c = contas(ms);
+    if (abaAtiva === "Identidade") {
+      // ⭐ o RESUMO do que está selecionado (autor, 28/11): o principal, e quantas mídias estão aqui
+      var est = c.online + " de " + c.midias + " online aqui" + (c.offline ? " · <b style=\"color:var(--j-err)\">" + c.offline + " offline</b>" : "") + (c.sem ? " · " + c.sem + " sem caminho conhecido" : "");
+      h = "<dl><dt>Nome</dt><dd>" + esc(x.nome) + "</dd><dt>Tipo</dt><dd>" + esc(x.tipo) + "</dd>" +
+        (x.tc ? "<dt>TC de início</dt><dd><code>" + esc(x.tc) + "</code></dd>" : "") + "<dt>Duração</dt><dd><code>" + esc(x.dur) + "</code></dd>" +
+        "<dt>Taxa</dt><dd>" + esc(x.fps || "—") + "</dd>" +
+        (x.como && x.tipo.indexOf("subclipe") === 0 ? "<dt>Recorte</dt><dd>" + esc(x.como) + "</dd>" : "") +
+        "<dt>" + (x.item ? "Mídias que usa" : "Nesta máquina") + "</dt><dd>" + est + "</dd>" +
+        "<dt>Entrou por</dt><dd>" + esc(x.quem || "—") + "</dd></dl>";
+      $("aba").innerHTML = h; return;
+    }
+    if (abaAtiva === "Arquivos") { desenharArquivos(ms, c); return; }
+    if (abaAtiva === "Metadados") {
+      h = '<p class="falta">O metadado cru do arquivo, completo (de câmera, de som ou de imagem: lente, ISO, gravador, canais…), entra na etapa 6, no ingest. O resumo (TC, taxa, duração) fica na Identidade; codec e resolução de cada arquivo, na aba Arquivos.</p>';
+    } else if (abaAtiva === "Markers") {
+      h = '<p class="falta">Markers, comentários e continuidade entram na etapa 7.</p>';
+    } else {
+      h = "<dl><dt>Entrou por</dt><dd>" + esc(x.quem || "—") + "</dd><dt>Referência</dt><dd><code>" + esc(x.id) + "…</code></dd></dl>";
+    }
+    $("aba").innerHTML = h;
+  }
+
+  /* ── a aba Arquivos: o resumo em cima, e a lista que só desenha as linhas à vista (uma timeline traz centenas) ── */
+  var ALTURA = 26, linhasArq = [];
+  function desenharArquivos(ms, c) {
+    var chips = [["todas", "Todas", c.midias], ["offline", "Offline aqui", c.offline], ["online", "Online aqui", c.online]];
+    Object.keys(c.formas).forEach(function (k) { chips.push(["forma:" + k, FORMA[k] || k, c.formas[k]]); });
+    $("aba").innerHTML = '<div class="j-resumo"><span><b>' + c.midias + "</b> mídia" + (c.midias === 1 ? "" : "s") + "</span>" +
+      chips.map(function (ch) { return '<button type="button" class="j-chip" data-f="' + ch[0] + '" aria-pressed="' + (filtroArq === ch[0]) + '">' + esc(ch[1]) + '<span class="n">' + ch[2] + "</span></button>"; }).join("") +
+      '<span class="j-acoes"><button type="button" class="j-bt2" id="btReferencia" title="registrar outra cópia (outro HD, outra pasta) das mídias da seleção">Adicionar referência</button>' +
+      '<button type="button" class="j-bt2 principal" id="btRelink"' + (c.offline ? "" : " disabled") + ">Relinkar mídia</button></span></div>" +
+      '<div class="j-virt" id="virt"><div class="j-virt-cab"><span></span><span>Mídia · arquivo</span><span>Forma</span><span>Codec</span><span>Resolução</span><span>TC inicial</span><span>Estado</span><span>Caminho</span></div><div id="virtCorpo" style="position:relative"></div></div>';
+    linhasArq = [];
+    ms.forEach(function (m) {
+      var fs = (formas[m.id] || []).filter(function (f) {
+        if (filtroArq === "offline") { return f.estado === "offline"; }
+        if (filtroArq === "online") { return f.estado === "online"; }
+        if (filtroArq.indexOf("forma:") === 0) { return f.forma === filtroArq.slice(6); }
+        return true;
+      });
+      if (!fs.length && filtroArq !== "todas") { return; }
+      linhasArq.push({ m: m, n: fs.length });
+      if (abertasArq[m.id] !== false) { fs.forEach(function (f) { linhasArq.push({ m: m, f: f }); }); }
+    });
+    $("virtCorpo").style.height = (linhasArq.length * ALTURA) + "px";
+    pintarVisiveis();
+    $("virt").addEventListener("scroll", pintarVisiveis);
+  }
+  function pintarVisiveis() {
+    var v = $("virt"); if (!v) { return; }
+    var de = Math.max(0, Math.floor((v.scrollTop - 24) / ALTURA) - 5), ate = Math.min(linhasArq.length, de + Math.ceil(v.clientHeight / ALTURA) + 12);
+    var h = "";
+    for (var i = de; i < ate; i++) {
+      var r = linhasArq[i], top = i * ALTURA;
+      if (!r.f) {
+        h += '<div class="j-vl midia" style="top:' + top + 'px"><button type="button" class="j-seta" data-m="' + r.m.id + '" aria-expanded="' + (abertasArq[r.m.id] !== false) + '" aria-label="abrir ou fechar">' + SETA + "</button>" +
+          '<span class="nm">' + esc(r.m.nome) + '</span><span></span><span></span><span></span><span class="j-estado outra">' + esc(r.m.tc || "") + '</span><span class="j-estado outra">' + r.n + " forma" + (r.n === 1 ? "" : "s") + "</span><span></span></div>";
+      } else {
+        var f = r.f, e = estadoDe(f), arq = f.arquivo.split("/").pop();
+        h += '<div class="j-vl forma" style="top:' + top + 'px"><span></span><span class="nm" title="' + esc(f.arquivo) + '">' + esc(arq) + (f.n > 1 ? ' <span class="j-estado outra">+' + (f.n - 1) + "</span>" : "") + "</span>" +
+          '<span><span class="j-forma ' + esc(f.forma) + '">' + esc(FORMA[f.forma] || f.forma) + "</span></span><span>" + esc(f.codec || "—") + "</span><span>" + esc(f.res || "—") + "</span>" +
+          "<span><code>" + esc(f.tc || "—") + '</code></span><span class="j-estado ' + e.cls + '">' + esc(e.t) + '</span><span title="' + esc(f.arquivo) + '"><code>' + esc(f.arquivo) + "</code></span></div>";
+      }
+    }
+    $("virtCorpo").innerHTML = h;
+  }
+  $("aba").addEventListener("click", function (e) {
+    var ch = e.target.closest(".j-chip");
+    if (ch) { filtroArq = ch.dataset.f; desenharPainel(); return; }
+    var s = e.target.closest(".j-seta[data-m]");
+    if (s) { abertasArq[s.dataset.m] = s.getAttribute("aria-expanded") !== "true"; desenharPainel(); return; }
+    if (e.target.closest("#btRelink")) { abrirRelink(); return; }
+    if (e.target.closest("#btReferencia")) { abrirRelink(true); }
+  });
+
+  /* ── "Relinkar mídia": um botão, e o programa decide o que procurar e onde (os números são os desta Carta, medidos) ── */
+  function abrirRelink(referencia) {
+    var l = linhasNaTela.filter(function (l) { return l.chave === sel; })[0]; if (!l) { return; }
+    var ms = midiasDe(l.x), off = [], volta = 0, porVol = {};
+    ms.forEach(function (m) {
+      var fs = (formas[m.id] || []).filter(function (f) { return f.estado === "offline"; });
+      if (!fs.length || (formas[m.id] || []).some(function (f) { return f.estado === "online"; })) { return; }
+      off.push(m);
+      var v = fs.filter(function (f) { return f.volta_por; })[0];
+      if (v) { volta++; porVol[v.volume + " → " + v.volta_por] = (porVol[v.volume + " → " + v.volta_por] || 0) + 1; }
+    });
+    var resto = off.length - volta, forma = "as do Media Composer (gerenciadas)";
+    var fundo = document.createElement("div");
+    fundo.className = "j-folha-fundo";
+    fundo.innerHTML = '<div class="j-folha" role="dialog" aria-modal="true" aria-labelledby="folhaTit">' +
+      (referencia
+        ? '<h4 id="folhaTit">Adicionar referência</h4><p>Escolha a pasta ou o HD com outra cópia. O programa procura todas as ' + ms.length + " mídias da seleção nele e registra a cópia ao lado da que já existe, sem trocar nada.</p>" +
+          '<div class="rodape"><button type="button" class="j-bt2" data-fechar>Cancelar</button><button type="button" class="j-bt2 principal" data-fechar>Escolher pasta…</button></div>'
+        : '<h4 id="folhaTit">Relinkar ' + off.length + " mídia" + (off.length === 1 ? "" : "s") + " offline</h4>" +
+          "<p>Procura " + forma + ": é a forma que esta máquina já usou dessas mídias. Os originais e os convertidos que esta máquina nunca teve ficam de fora.</p>" +
+          '<ol class="j-passos"><li class="' + (volta ? "feito" : "") + '"><span class="ic">' + (volta ? "✓" : "1") + "</span><span><b>" + volta + " achada" + (volta === 1 ? "" : "s") + " no mesmo caminho, em outro volume</b><small>" +
+          (Object.keys(porVol).map(function (k) { return esc(k) + ": " + porVol[k]; }).join(" · ") || "nenhuma") + " · sem varrer nada, um segundo</small></span></li>" +
+          '<li class="' + (resto ? "falta" : "feito") + '"><span class="ic">' + (resto ? "2" : "✓") + "</span><span><b>" + (resto ? resto + " ainda faltando" : "Nada faltando") + "</b><small>" +
+          (resto ? "Escolha uma pasta: o programa abre só os arquivos que podem ser essas mídias (as mesmas extensões e tamanhos) e casa pela identidade, como o Conformar." : "") + "</small></span></li></ol>" +
+          '<div class="rodape"><button type="button" class="j-bt2" data-fechar>Cancelar</button>' + (resto ? '<button type="button" class="j-bt2" data-fechar>Escolher pasta…</button>' : "") +
+          '<button type="button" class="j-bt2 principal" data-fechar>Religar ' + volta + "</button></div>") +
+      "</div>";
+    $("janela").appendChild(fundo);
+    fundo.addEventListener("click", function (e) { if (e.target === fundo || e.target.closest("[data-fechar]")) { fundo.remove(); } });
+  }
+  $("abas").addEventListener("click", function (e) {
+    var b = e.target.closest("button[data-aba]"); if (!b) { return; }
+    abaAtiva = b.dataset.aba; desenharPainel();
+  });
+
+  /* ── as colunas escolhidas (A e C), salvas por bin ── */
+  function desenharPop() {
+    $("popColunas").innerHTML = "<p>Colunas desta bin</p>" + COLUNAS.filter(function (c) { return !c.fixa && c.t; }).map(function (c) {
+      return '<label><input type="checkbox" data-c="' + c.id + '"' + (visiveis[c.id] ? " checked" : "") + ">" + esc(c.t) + "</label>";
+    }).join("") + "<p>Ficam salvas na bin Montagem.</p>";
+  }
+  $("btColunas").addEventListener("click", function () {
+    var p = $("popColunas"); p.hidden = !p.hidden; this.setAttribute("aria-expanded", String(!p.hidden)); if (!p.hidden) { desenharPop(); }
+  });
+  $("popColunas").addEventListener("change", function (e) {
+    var c = e.target.dataset.c; if (!c) { return; }
+    visiveis[c] = e.target.checked ? 1 : 0;
+    try { localStorage.setItem("esboco.colunas.Montagem", JSON.stringify(visiveis)); } catch (er) {}
+    desenharLista();
+  });
+  document.addEventListener("click", function (e) { if (!e.target.closest("#colsel")) { $("popColunas").hidden = true; $("btColunas").setAttribute("aria-expanded", "false"); } });
+
+  /* ── o interruptor, com o indicador de carregamento ── */
+  $("mostrarRef").addEventListener("change", function () {
+    var rot = $("intRef"), ligado = this.checked;
+    rot.classList.add("carregando");
+    setTimeout(function () { refsLigado = ligado; rot.classList.remove("carregando"); desenharLista(); }, 650);
+  });
+
+  /* ── o esboço escolhido ── */
+  function aplicarModo(m) {
+    modo = m;
+    try { localStorage.setItem("esboco.modo", m); } catch (e) {}
+    document.querySelectorAll(".escolha button").forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.modo === m)); });
+    $("colsel").hidden = m === "B";
+    desenharLista(); desenharPainel();
+  }
+  document.querySelector(".escolha").addEventListener("click", function (e) {
+    var b = e.target.closest("button[data-modo]"); if (b) { aplicarModo(b.dataset.modo); }
+  });
+
+  var formas = {};
+  Promise.all([fetch("dados.json").then(function (r) { return r.json(); }), fetch("formas.json").then(function (r) { return r.json(); })]).then(function (rs) {
+    var d = rs[0]; formas = rs[1];
+    dados = d; d.forEach(function (x) { por[x.id] = x; });
+    topo = d.filter(function (x) { return !x.revelada; }).sort(function (a, b) { return a.tipo === "timeline" ? -1 : b.tipo === "timeline" ? 1 : 0; });
+    var tl = topo[0]; if (tl) { abertos[tl.id] = true; sel = tl.id; }
+    desenharColunas(); aplicarModo(modo);
+  }).catch(function () {
+    $("lista").innerHTML = '<p style="padding:40px;text-align:center;color:#8a8a8a">Os dados do esboço não carregaram. Recarregue a página.</p>';
+  });
+})();
+</script>

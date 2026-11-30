@@ -1,0 +1,95 @@
+<!-- página: https://claude.ai/artifact/QwNegSFWCq8vtK4K32J8we (usa tema.css ao lado) -->
+<title>Obra Y do navegador da Carta</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@400..700&display=swap">
+<link rel="stylesheet" href="tema.css">
+<style>
+.niveis { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+.niveis .card { min-width: 0; display: grid; gap: 8px; align-content: start; }
+.niveis .card ul { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+.nivel { font: 600 13px/1 var(--mono); letter-spacing: 1px; text-transform: uppercase; }
+.nivel.recusa { color: var(--alert); } .nivel.confirma { color: var(--amber-strong); } .nivel.aceita { color: var(--teal-strong); }
+.tabela table { border-collapse: collapse; width: 100%; min-width: 760px; font-size: 15px; }
+.tabela th, .tabela td { text-align: left; vertical-align: top; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+.tabela th { font: 500 12px var(--mono); letter-spacing: 1px; text-transform: uppercase; color: var(--ink-muted); background: var(--surface-alt); }
+.tabela tr:last-child td { border-bottom: 0; }
+.tabela td.num { font: 600 15px var(--mono); color: var(--teal-strong); white-space: nowrap; }
+.prova .medido { margin-top: 2px; }
+</style>
+
+<header class="capa">
+  <div class="wrap">
+    <div class="eyebrow">Ciclo Assist · Carta · etapa 5</div>
+    <h1>Obra Y do navegador da Carta</h1>
+    <div class="barra"></div>
+    <p class="lead">A opção <strong>C</strong> escolhida: a tabela da bin em cima e as abas <strong>Identidade · Arquivos · Metadados · Markers · Histórico</strong> embaixo. Com o relink automático, o pontual e a <strong>referência forçada</strong>, conferida pelas mesmas provas do Conformar.</p>
+    <div class="numeros">
+      <div class="numero"><b>7</b><span>etapas, cada uma útil sozinha</span></div>
+      <div class="numero"><b>20 / 22</b><span>offline da PRODA que voltam só trocando o volume</span></div>
+      <div class="numero"><b>3</b><span>níveis de prova: recusa, confirma, aceita</span></div>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <section>
+    <div class="cab"><div class="eyebrow">O que entra</div><h2>A janela, as abas e as ações</h2></div>
+    <div class="grade">
+      <div class="card"><h3>A moldura</h3><p>Locais na lateral (volumes e favoritos), colunas que andam para a direita, barra de caminho embaixo delas. Substitui a árvore de hoje.</p></div>
+      <div class="card"><h3>A tabela</h3><p>Colunas escolhidas e salvas por bin. Seleção de uma ou mais linhas que só acende as linhas, sem redesenhar. Os referenciados em grupo, com recuo, e o indicador de carregamento.</p></div>
+      <div class="card"><h3>Identidade e Arquivos</h3><p>Identidade é o resumo do selecionado. Arquivos lista as formas de cada mídia (original, convertido, gerenciada do MC) com codec, resolução, TC inicial, estado por máquina e caminho.</p></div>
+      <div class="card acao"><h3>As ações</h3><p><strong>Relinkar mídia</strong> e <strong>Adicionar referência</strong> em lote, para o item todo, ou pontuais, para as linhas selecionadas na aba Arquivos. E <strong>Indicar a mídia certa</strong> para uma mídia: a referência forçada.</p></div>
+    </div>
+  </section>
+
+  <section>
+    <div class="cab"><div class="eyebrow">Relinkar mídia</div><h2>O editor só vê o botão</h2></div>
+    <ol class="passos">
+      <li><strong>Só o que está offline aqui</strong> e faz parte da seleção, ou do item inteiro quando nada está selecionado.</li>
+      <li><strong>Só a forma que esta máquina usa</strong>: a que ela já teve dessa mídia; senão a que os vizinhos da seleção usam aqui; senão a do destino (o NLE do editor pede o convertido, a sessão do colorista pede o original). Só no empate há uma pergunta, em palavras de editor.</li>
+      <li><strong>O mesmo caminho em outro volume</strong>, antes de qualquer busca: a Carta guarda o volume e o caminho dentro dele, então um HD com outro nome se resolve só conferindo se o arquivo existe.</li>
+      <li><strong>O resto, numa pasta</strong>: só se abrem os arquivos que podem ser aquela forma (extensão e tamanho) e o casador do Conformar decide pela identidade. Empate é do editor, na janela de conflito que já existe.</li>
+      <li><strong>Um fato novo no diário</strong> desta máquina. O caminho antigo fica no histórico.</li>
+    </ol>
+  </section>
+
+  <section>
+    <div class="cab"><div class="eyebrow">A referência forçada</div><h2>O arquivo certo, sem perder a referência antiga</h2></div>
+    <p>O editor indica, para uma mídia, o arquivo que é ela: por exemplo, os sons da PRODUCAO-A cujo nome perdeu um caractere. A referência antiga, com o nome errado, continua; a indicada entra ao lado, marcada como <strong>indicada pelo editor</strong>, com as provas gravadas. As provas são as mesmas do Conformar (<code>relink_manual.validar</code> e o casador), cruzadas em três níveis:</p>
+    <div class="niveis">
+      <div class="card"><span class="nivel recusa">Recusa</span><p>O que o NLE não consegue usar:</p><ul><li>o arquivo é mais curto que o trecho que as timelines usam (tolerância de 2 quadros);</li><li>tipo trocado: a mídia é imagem e o arquivo não tem vídeo, ou é som e não tem áudio;</li><li>falta um canal de som que a timeline usa.</li></ul></div>
+      <div class="card aviso"><span class="nivel confirma">Confirma</span><p>A divergência forte, mostrada com o número de cada prova lado a lado:</p><ul><li>a duração do arquivo difere da duração da mídia;</li><li>o TC real difere;</li><li>a taxa ou o número de canais difere.</li></ul><p>Gravada, fica marcada <strong>indicada com diferença</strong>.</p></div>
+      <div class="card acao"><span class="nivel aceita">Aceita</span><p>As provas batem. Uma prova que não se consegue medir não aprova nem recusa: aparece como <strong>não medido</strong>.</p></div>
+    </div>
+  </section>
+
+  <section>
+    <div class="cab"><div class="eyebrow">A ordem</div><h2>As etapas da construção</h2></div>
+    <div class="tabela"><table>
+      <thead><tr><th>#</th><th>Etapa</th><th>O que entrega</th><th>A prova</th></tr></thead>
+      <tbody>
+        <tr><td class="num">5.1</td><td><strong>O serviço do navegador</strong>: locais, colunas (a Carta reconhecida pela pasta <code>.carta</code>), a lista da bin em páginas, os filhos de um grupo sob demanda</td><td>as rotas novas, sem mudar a janela</td><td>testes; uma Carta sintética de 5.000 mídias do laboratório, com a página e o abrir de um grupo medidos</td></tr>
+        <tr><td class="num">5.2</td><td><strong>A janela nova</strong>: Locais, colunas, caminho, a tabela com colunas por bin, a seleção, os grupos com recuo, o indicador</td><td>a janela de hoje trocada</td><td>pilotando, com fotos na PRODA: a timeline aberta, um subclipe aberto, os referenciados ligados e desligados</td></tr>
+        <tr><td class="num">5.3</td><td><strong>O painel de abas</strong>: Identidade e Arquivos (resumo que filtra, as formas, a lista virtual, a seleção de linhas)</td><td>as formas e o estado por máquina</td><td>a PRODA: 110 mídias, 115 formas, 22 offline aqui; o Windows pelo diário dele</td></tr>
+        <tr><td class="num">5.4</td><td><strong>O relink automático em lote</strong>: o escopo, a forma pela máquina, o outro volume, a busca filtrada, o casador, o conflito</td><td>"Relinkar mídia" sem indicar nada</td><td>os 20 da PRODA pelo outro volume, sem varrer; um lab com HD renomeado e originais e convertidos misturados na mesma pasta</td></tr>
+        <tr><td class="num">5.5</td><td><strong>O pontual</strong>: relinkar e adicionar referência só nas linhas selecionadas</td><td>a ação numa mídia ou em poucas</td><td>3 mídias escolhidas no lab, as outras intocadas</td></tr>
+        <tr><td class="num">5.6</td><td><strong>A referência forçada</strong>, com as provas em três níveis</td><td>os sons da PRODUCAO-A com o arquivo certo</td><td>o "Flüssigkeiten", o "Car…" e o "PATÃO" indicados; um arquivo mais curto recusado e outro de duração diferente pedindo confirmação</td></tr>
+        <tr><td class="num">5.7</td><td><strong>O Windows</strong></td><td>a mesma janela e o mesmo relink lá</td><td>a suíte e a janela no Windows (volumes por letra e pelo rótulo do disco)</td></tr>
+      </tbody>
+    </table></div>
+    <p class="muted">Ordem proposta: 5.1, 5.2 e 5.3 primeiro (a janela fica trocada e útil), depois 5.4 a 5.7.</p>
+  </section>
+
+  <section>
+    <div class="cab"><div class="eyebrow">Para decidir</div><h2>Decisões pendentes</h2></div>
+    <ol class="passos">
+      <li><strong>Duração divergente na referência forçada</strong>: pedir confirmação (proposta) ou recusar acima de um limite.</li>
+      <li><strong>O nome</strong>: a mídia mantém o nome da origem, que é o que os NLEs conhecem, e a forma indicada mostra o do arquivo (proposta); ou a mídia passa a se chamar pelo arquivo indicado.</li>
+      <li><strong>As colunas de cada bin</strong>: salvas na própria pasta da bin, iguais em todas as máquinas (proposta), ou por máquina.</li>
+      <li><strong>O relink pelo outro volume</strong>: religar direto, sem perguntar (proposta), deixando a pergunta só para a pasta.</li>
+      <li><strong>Os grupos ao abrir a bin</strong>: a timeline aberta e os subclipes fechados (proposta), ou tudo fechado.</li>
+      <li><strong>As abas Metadados e Markers</strong> antes das etapas 6 e 7: mostrar já, com o aviso (proposta), ou só quando houver dado; e Markers ou Notas.</li>
+    </ol>
+  </section>
+  <p class="rodape muted">Plano de 2026-11-28 · esboço: claude.ai/artifact/4QH12WGy3wYjWKs9XftnoQ · repositório: docs/plano/2026-11-28-carta-navegador/construcao.md</p>
+</main>

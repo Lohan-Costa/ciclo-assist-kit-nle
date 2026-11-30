@@ -10,7 +10,6 @@ use tauri::window::Color;
 use tauri::{Manager, WebviewUrl};
 
 use crate::registro::registrar;
-use crate::EstadoApp;
 
 pub(crate) const JANELA: &str = "carta";
 const ENDERECO: &str = "http://127.0.0.1:7824/carta";
@@ -30,7 +29,8 @@ pub(crate) fn abrir(app: &tauri::AppHandle) -> Result<(), String> {
         return Ok(());
     }
     let url: tauri::Url = ENDERECO.parse().map_err(|e| format!("{e}"))?;
-    let fixada = app.state::<EstadoApp>().0.lock().unwrap().fixada;
+    // ⭐ o pino da Carta é DELA (2026-11-29): nasce solta; a página reaplica o que o editor deixou (`carta.pino`)
+    let fixada = false;
     let construtor = tauri::webview::WebviewWindowBuilder::new(app, JANELA, WebviewUrl::External(url))
         .title("Ciclo Assist — Carta Aberta")
         .inner_size(LARGURA, ALTURA)
@@ -45,6 +45,16 @@ pub(crate) fn abrir(app: &tauri::AppHandle) -> Result<(), String> {
     let janela = construtor.build().map_err(|e| format!("não consegui abrir a Carta Aberta: {e}"))?;
     #[cfg(target_os = "macos")]
     crate::arrasto_mac::instalar_na_janela(janela.as_ref(), FUNCAO_DO_ARRASTO);
+    #[cfg(target_os = "macos")]
+    crate::arrasto_saida_mac::instalar(janela.as_ref());
+    // ⛔ a janela fechada leva o WKWebView: o arrasto para fora esquece os ponteiros (senão um evento de outra janela
+    //    poderia chamar uma webview que não existe mais)
+    #[cfg(target_os = "macos")]
+    janela.on_window_event(|e| {
+        if matches!(e, tauri::WindowEvent::Destroyed) {
+            crate::arrasto_saida_mac::esquecer();
+        }
+    });
     #[cfg(windows)]
     crate::arrasto_win::instalar_na_janela(&janela.as_ref().window(), janela.as_ref(), FUNCAO_DO_ARRASTO);
     centralizar(app, &janela);
@@ -73,7 +83,10 @@ fn centralizar(app: &tauri::AppHandle, janela: &tauri::WebviewWindow) {
     let _ = janela.set_position(PhysicalPosition::new(x, y));
 }
 
-pub(crate) fn acompanhar_o_pino(app: &tauri::AppHandle, sim: bool) {
+/// O pino da Carta (o botão dela, `/app/carta/fixar`): na frente das outras janelas — o MC, o Premiere — ou solta.
+/// Numa tela só, é o que deixa arrastar da bin do NLE para a Carta sem ela sumir atrás dele.
+pub(crate) fn fixar(app: &tauri::AppHandle, sim: bool) {
+    registrar(&format!("carta: pino {sim}"));
     if let Some(j) = app.get_webview_window(JANELA) {
         let _ = j.set_always_on_top(sim);
     }

@@ -200,17 +200,31 @@ def bins_dos_mobs(pasta_do_projeto: Path | str, mob_ids) -> dict[str, list[str]]
 
     Devolve por MobID em 64 hex (`take.hex_do_mob`), só os que foram achados.
     """
-    from .take import hex_do_mob   # take não importa bins; a volta criaria o ciclo
+    return {h: onde for h, (onde, _esp) in especies_dos_mobs(pasta_do_projeto, mob_ids).items()}
+
+
+def especies_dos_mobs(pasta_do_projeto: Path | str, mob_ids) -> dict[str, tuple[list[str], str]]:
+    """`bins_dos_mobs` com a ESPÉCIE de cada um (`take.especie`: master, subclipe, sequencia…), na mesma leitura.
+
+    ⭐ O "mandar para a Carta" (2026-11-29) precisa separar o master do item ANTES de procurar a mídia: o MobID de
+    uma timeline nunca está no índice da sondagem, e procurá-lo como master varria as `Avid MediaFiles` inteiras
+    (15 s com a NAS montada) só para descobrir que não era mídia. As bins do projeto inteiro: 0,27 s (43 bins)."""
+    from .take import especie, hex_do_mob   # take não importa bins; a volta criaria o ciclo
 
     alvos = {hex_do_mob(m) for m in mob_ids} - {""}
     raiz = Path(pasta_do_projeto)
-    achados: dict[str, list[str]] = {}
+    achados: dict[str, tuple[list[str], str]] = {}
     if not alvos:
         return achados
     for caminho in bins_do_projeto(raiz):
         try:
             with avb.open(str(caminho)) as f:
-                aqui = {hex_do_mob(i.mob.mob_id) for i in f.content.items if i.user_placed}
+                aqui = {}
+                for i in f.content.items:
+                    if i.user_placed:
+                        h = hex_do_mob(i.mob.mob_id)
+                        if h in alvos:
+                            aqui[h] = especie(i.mob)
         except Exception as e:                # noqa: BLE001 — uma bin ilegível é 1 de N
             log.warning("não consegui ler %s (%s: %s)", caminho.name, type(e).__name__, e)
             continue
@@ -218,8 +232,8 @@ def bins_dos_mobs(pasta_do_projeto: Path | str, mob_ids) -> dict[str, list[str]]
             onde = str(caminho.relative_to(raiz))
         except ValueError:
             onde = caminho.name
-        for h in alvos & aqui:
-            achados.setdefault(h, []).append(onde)
+        for h, esp in aqui.items():
+            achados.setdefault(h, ([], esp))[0].append(onde)
     return achados
 
 

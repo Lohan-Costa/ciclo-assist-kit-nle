@@ -77,6 +77,10 @@ def _forma_aqui(proj: Projeto, midia: str, ordem: tuple[str, ...]) -> tuple[str,
     """(forma, [arquivos NESTA máquina]) da primeira forma de `ordem` que existe aqui."""
     from .vista import _arquivos_traduzidos, traduzir
     fs = diario.formas(proj).get(midia, [])
+    # ⭐ a cópia de ORIGEM primeiro (o disco que o NLE de origem usava, a mais recente se o editor mandou de novo); as
+    #   outras de reserva, na ordem em que entraram — para quem não tem o disco de origem (autor, 2026-11-29)
+    de_origem = sorted((f for f in fs if f.get("origem")), key=lambda f: str(f.get("ts") or ""), reverse=True)
+    fs = de_origem + [f for f in fs if not f.get("origem")]
     for forma in ordem:
         for f in fs:
             if f.get("forma") != forma:

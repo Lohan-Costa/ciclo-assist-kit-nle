@@ -22,7 +22,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from . import anexar, projeto, referencias, timeline, vitrine
+from . import anexar, bins, projeto, referencias, timeline
 from .projeto import CartaErro, Projeto
 
 
@@ -44,9 +44,8 @@ def carta_oculta(raiz: Path, id_envio: str, fps: float) -> Projeto:
 def _ref_do_arquivo(proj: Projeto, arquivo: str) -> str:
     from ..midia import identidade as _id
     ident = referencias.identidade_da_sonda(_id.sondar(arquivo))
-    caminho, ref = referencias.criar(proj, proj.ocultas, Path(arquivo).stem, ident,
-                                     {"nle": "conformar", "forma": "original", "arquivo": arquivo}, distinta=False)
-    vitrine.esconder(proj, caminho, ref, referencias.SUFIXO)
+    _caminho, ref = referencias.criar(proj, bins.padrao(proj), Path(arquivo).stem, ident,
+                                      {"nle": "conformar", "forma": "original", "arquivo": arquivo}, oculta=True)
     anexar._vincular(proj, ref["id"], "original", Path(arquivo), "o relink do Conformar", anexar.Conta())
     return ref["id"]
 
@@ -59,9 +58,8 @@ def _ref_offline(proj: Projeto, meta: dict, audio: bool) -> str:
     if meta.get("audio_canais"):
         ident["canais_de_som"] = [1] * int(meta["audio_canais"])
     ident = {k: v for k, v in ident.items() if v not in (None, "", [])}
-    caminho, ref = referencias.criar(proj, proj.ocultas, os.path.basename(rotulo), ident,
-                                     {"nle": "conformar", "offline": True, "rotulo": rotulo})
-    vitrine.esconder(proj, caminho, ref, referencias.SUFIXO)
+    _caminho, ref = referencias.criar(proj, bins.padrao(proj), os.path.basename(rotulo), ident,
+                                      {"nle": "conformar", "offline": True, "rotulo": rotulo}, oculta=True)
     return ref["id"]
 
 
@@ -71,7 +69,6 @@ def item_do_conformar(proj: Projeto, pedido: dict) -> dict:
     segs = list(pedido.get("segmentos") or [])
     if not segs:
         raise CartaErro("a timeline não tem segmentos")
-    proj.ocultas.mkdir(parents=True, exist_ok=True)
     por_arquivo: dict[str, str] = {}
     por_offline: dict[str, str] = {}
 

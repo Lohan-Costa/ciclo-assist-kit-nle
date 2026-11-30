@@ -17,7 +17,7 @@ import sys
 import uuid
 from pathlib import Path
 
-from .projeto import CartaErro, Projeto, arquivos_do_editor, arquivos_ocultos, gravar_json
+from .projeto import CartaErro, Projeto, guardado
 
 FORMATO = "ref/1"
 SUFIXO = ".ref.json"
@@ -35,29 +35,25 @@ def _nome_de_arquivo(nome: str) -> str:
 
 
 def criar(proj: Projeto, pasta: str | Path, nome: str, identidade: dict, entrou_por: dict,
-          distinta: bool = False) -> tuple[Path, dict]:
-    """Cria a referência de UMA mídia em `<raiz>/<pasta>` e devolve (caminho, dados).
+          distinta: bool = False, oculta: bool = False) -> tuple[Path, dict]:
+    """Cria a referência de UMA mídia na bin `pasta` e devolve (caminho, dados). `oculta`: no fecho da bin (entrou só
+    porque um item a usa).
 
-    ⭐ Idempotente: se a pasta já tem uma referência com a MESMA identidade, devolve a que existe (mandar a mesma
-    diária duas vezes não duplica). Mesmo nome com identidade diferente ganha sufixo — nunca sobrescreve."""
-    destino_dir = (proj.raiz / pasta).resolve()
-    if proj.raiz.resolve() not in destino_dir.parents and destino_dir != proj.raiz.resolve():
-        raise CartaErro(f"{pasta} fica fora do projeto")
-    if not destino_dir.is_dir():
-        raise CartaErro(f"a pasta {pasta} não existe no projeto — crie-a antes (o programa não cria pastas sozinho)")
+    ⭐ Idempotente: se a bin já tem uma referência com a MESMA identidade e o mesmo nome, devolve a que existe (mandar a
+    mesma diária duas vezes não duplica). Mesmo nome com identidade diferente ganha sufixo — nunca sobrescreve."""
+    from . import bins
+    b = bins.resolver(proj, pasta)
     base = _nome_de_arquivo(nome)
-    n = 1
-    while True:
-        destino = destino_dir / (base + (f" ({n})" if n > 1 else "") + SUFIXO)
-        if not destino.exists():
-            break
-        existente = ler(destino)
-        if existente and existente.get("identidade") == identidade and not distinta:   # `distinta`: o editor disse "é outra" (C2)
-            return destino, existente
-        n += 1
+    for e in (bins.lida(b) or {}).get("entradas", []):
+        d = e.get("dados") or {}
+        if (bool(e.get("oculta")) == oculta and d.get("carta_aberta") == FORMATO and not distinta
+                and d.get("identidade") == identidade and _nome_de_arquivo(d.get("nome") or "") == base):
+            return bins.lugar(b, e["arquivo"], oculta), d
     dados = {"carta_aberta": FORMATO, "id": uuid.uuid4().hex, "nome": nome,
              "tipo": identidade.get("tipo", ""), "identidade": identidade, "entrou_por": entrou_por}
-    gravar_json(destino, dados)
+    with bins.editar(proj, b) as ed:
+        arq = dados["id"] + SUFIXO if oculta else ed.livre(base, SUFIXO)
+        destino = ed.por(arq, dados, oculta)
     return destino, dados
 
 
@@ -70,15 +66,10 @@ def ler(caminho: Path) -> dict | None:
 
 
 def todas(proj: Projeto) -> list[tuple[Path, dict]]:
-    """As referências do projeto, onde estiverem (o editor pode tê-las movido) — as OCULTAS também: elas continuam
-    sendo do projeto (o item que as usa as acha; mandar de novo as traz de volta). Quem quer só a vitrine olha a pasta."""
-    out = []
-    for p in [*arquivos_do_editor(proj), *arquivos_ocultos(proj)]:
-        if p.name.endswith(SUFIXO):
-            d = ler(p)
-            if d:
-                out.append((p, d))
-    return out
+    """As referências do projeto, em todas as bins — as OCULTAS também (continuam sendo do projeto). A mesma `id` em
+    várias bins (o oculto é cópia) vem UMA vez, onde ela é vista (a visível primeiro)."""
+    from . import bins
+    return list(guardado(proj, "referencias", lambda: bins.unicas(proj, SUFIXO)))
 
 
 def _rotulo_do_volume_windows(letra: str) -> str | None:

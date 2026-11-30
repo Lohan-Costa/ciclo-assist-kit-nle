@@ -53,8 +53,9 @@ BIN_DO_MODELO = BIN_DOS_MOLDES + "/modelo"
 #: o molde do TÍTULO (2026-11-20): um gráfico com UMA camada de texto, feito pelo próprio Premiere (Graphics and
 #: Titles › New Layer › Text) num projeto sem mídia — no 26 o `importMGT` do Basic Title põe um gráfico VAZIO (banco
 #: `prproj/titulo-essential-graphics.md`). Importado na CÓPIA quando a timeline tem título e o editor não tem molde.
-#: ⬜ 23 e 25: sem molde ainda (o título fica de fora, dito).
-MOLDES_DE_TITULO = {26: MODELO.with_name("titulo 26.prproj")}
+#: ⭐ o do 23 (2026-11-29, o "PRODUCAO-A" do CORTE no 23.6): o do 26 REBAIXADO pelo
+#: `laboratorio-de-midia/lab/prproj_downgrade.py` para "23.2", como o `modelo 23` — o 23, o 24 e o 25 o abrem.
+MOLDES_DE_TITULO = {23: MODELO.with_name("titulo 23.prproj"), 26: MODELO.with_name("titulo 26.prproj")}
 BIN_DO_TITULO = BIN_DOS_MOLDES + "/titulo"
 
 

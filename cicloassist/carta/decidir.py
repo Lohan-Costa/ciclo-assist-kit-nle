@@ -89,21 +89,31 @@ def _responder_timeline(proj: Projeto, caso: dict, resposta: str) -> dict:
         if achado is None:
             raise CartaErro(f"a timeline {caso['nome']} que existia saiu do projeto: escolha versionar")
         c, _ = achado
-        antes = itens.ler(c) or {}
+        from . import bins
+        antes = bins.entrada(c) or {}
         copia = proj.interna / SUBSTITUIDOS
         copia.mkdir(parents=True, exist_ok=True)
         carimbo = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
         gravar_json(copia / f"{antes.get('id', 'item')}-{carimbo}{itens.SUFIXO}", antes)
-        gravar_json(c, {"carta_aberta": itens.FORMATO, "id": antes["id"], "nome": antes.get("nome") or caso["nome"],
-                        **item, "entrou_por": entrou_por})
+        b, arq_e, oculta = bins.do_lugar(c)
+        with bins.editar(proj, b) as ed:
+            e = ed.achar(arq_e, oculta)
+            if e is None:
+                raise CartaErro(f"a timeline {caso['nome']} saiu da bin enquanto o editor decidia: escolha versionar")
+            e["dados"] = {"carta_aberta": itens.FORMATO, "id": antes["id"], "nome": antes.get("nome") or caso["nome"],
+                          **item, "entrou_por": entrou_por}
+            ed.mudou = True
+        bins.garantir(proj, b, [i for _k, i in itens.partes(item)])
         diario.acrescentar(proj, {"fato": "atualizado", "item": antes["id"], "nle": entrou_por.get("nle", ""),
                                   "antes": caso.get("antes"), "agora": caso.get("agora")})
         msg, item_id = f"{caso['nome']}: atualizada ({caso.get('onde', '')}); a versão anterior foi guardada", antes["id"]
     else:
         nome = itens.proximo_nome(proj, caso["nome"])
-        pasta = caso.get("pasta") or ""
-        if not (proj.raiz / pasta).is_dir():
-            pasta = ""
+        from . import bins
+        try:
+            pasta = bins.resolver(proj, caso.get("pasta") or "")
+        except CartaErro:
+            pasta = bins.padrao(proj)                      # a bin do caso sumiu: a do projeto, e é dito
         _, dados, novo = itens.criar(proj, pasta, nome, item, entrou_por)
         msg = (f"{caso['nome']}: versionada como {dados['nome']}" if novo
                else f"{caso['nome']}: este conteúdo já estava na Carta como {dados['nome']}")
@@ -123,7 +133,7 @@ def pendentes(proj: Projeto) -> list[dict]:
 def responder(proj: Projeto, pendente: str, resposta: str) -> dict:
     """`resposta` = o id de uma referência candidata ("é a mesma que…") ou "outra". Devolve {ref, nome, resposta}."""
     from . import anexar, vitrine
-    from .vista import pasta_do_projeto, traduzir
+    from .vista import traduzir
     caso = next((p for p in pendentes(proj) if p["id"] == pendente), None)
     if caso is None:
         raise CartaErro("este caso já foi respondido (talvez por outro editor) ou não existe mais")
@@ -133,32 +143,28 @@ def responder(proj: Projeto, pendente: str, resposta: str) -> dict:
     if not arquivo or not os.path.exists(arquivo):
         raise CartaErro(f"o arquivo {Path(str(caso.get('arquivo'))).name} não está acessível nesta máquina "
                         f"(foi visto em {caso.get('maquina')}): responda de lá, ou monte o disco")
+    from . import bins
     conta = anexar.Conta()
     pasta = caso.get("pasta") or ""
     try:
-        destino = pasta_do_projeto(proj, pasta)
-        if not destino.is_dir():
-            raise CartaErro("")
+        destino = bins.resolver(proj, pasta)
     except CartaErro:
-        pasta, destino = "", proj.raiz.resolve()               # a pasta do caso sumiu: a raiz, e é dito na resposta
+        destino = bins.padrao(proj)                             # a bin do caso sumiu: a do projeto, e é dito na resposta
+        pasta = destino.relative_to(proj.raiz.resolve()).as_posix() if destino.is_absolute() else str(destino)
     todas = {d["id"]: (c, d) for c, d in referencias.todas(proj)}
     arquivos = caso.get("arquivos") or None
     if resposta == "outra":
-        if caso.get("visivel", True):
-            _, ref = referencias.criar(proj, pasta, caso["nome"], caso.get("identidade") or {}, caso.get("entrou_por") or {},
-                                       distinta=True)
-        else:
-            proj.ocultas.mkdir(parents=True, exist_ok=True)
-            c, ref = referencias.criar(proj, proj.ocultas, caso["nome"], caso.get("identidade") or {},
-                                       caso.get("entrou_por") or {}, distinta=True)
-            vitrine.esconder(proj, c, ref, referencias.SUFIXO)
+        _, ref = referencias.criar(proj, destino, caso["nome"], caso.get("identidade") or {},
+                                   caso.get("entrou_por") or {}, distinta=True, oculta=not caso.get("visivel", True))
         por = "o editor disse: é outra mídia"
     else:
         if resposta not in {c.get("id") for c in caso.get("candidatos", [])} or resposta not in todas:
             raise CartaErro("essa referência não é um dos candidatos deste caso")
         c, ref = todas[resposta]
         if caso.get("visivel", True) and vitrine.oculta(proj, c):
-            vitrine.mostrar_em(proj, c, ref, referencias.SUFIXO, destino)
+            vitrine.mostrar_na_bin(proj, ref, referencias.SUFIXO, destino)
+        elif not caso.get("visivel", True):
+            bins.garantir(proj, destino, [ref["id"]])
         por = "o editor disse: é a mesma mídia"
     anexar._vincular(proj, ref["id"], caso.get("forma") or "trabalho", Path(arquivo), por, conta, arquivos=arquivos)
     diario.acrescentar(proj, {"fato": "resolvido", "pendente": pendente, "resposta": "outra" if resposta == "outra" else "mesma",

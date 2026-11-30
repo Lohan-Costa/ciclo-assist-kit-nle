@@ -56,6 +56,17 @@ from .percurso import e_composicao, e_master, e_subclipe, tipo, track_de
 
 log = logging.getLogger("delapraca.avb_bin.segmentos")
 
+
+def _com_bruto(efeito: dict, te) -> dict:
+    """O efeito + o nó dele como o MC o gravou (`bruto`): a volta ao MC devolve o efeito IGUAL (a cópia fiel, autor
+    2026-11-28; `avb_export.merge.efeito_bruto`). Se não serializa, o efeito segue sem ele (e a volta o diz fora)."""
+    try:
+        from avb_export.merge import efeito_bruto
+        efeito["bruto"] = efeito_bruto(te)
+    except Exception as e:  # noqa: BLE001 — o bruto é extra; a leitura do efeito não depende dele
+        log.debug("o efeito %s não foi guardado inteiro: %s", getattr(te, "effect_id", "?"), e)
+    return efeito
+
 PROFUNDIDADE_MAX = 16
 
 #: Componentes que embrulham OUTRO componente em `tracks` e ocupam o próprio `length`
@@ -628,16 +639,16 @@ class _Leitor:
                 for a in avisos:
                     self.avisar(a)
                 if efeito is not None:
-                    efeitos.append(efeito)
+                    efeitos.append(_com_bruto(efeito, c))
                 elif not modo:
                     categoria, _ = _categorize_effect(eid)
                     info = informativo(c)
                     if ts:                 # o Time Shift: a velocidade e o tom (a carta os leva ao Premiere)
                         info = {**info, "time_shift": ts}
-                    efeitos.append({"name": eid, "category": categoria,
+                    efeitos.append(_com_bruto({"name": eid, "category": categoria,
                                     # o CC que se traduz inteiro vai aos 2 nós do Resolve (`drp/cor_mc.py`)
                                     "reproducible": "cor_mc" in info, "params": info,
-                                    "label": nome_do_plugin(c)})
+                                    "label": nome_do_plugin(c)}, c))
             for filho in _tracks(c):
                 achado, sub = self.desembrulhar(filho, efeitos, movimento, prof + 1, extra)
                 if achado is not None:

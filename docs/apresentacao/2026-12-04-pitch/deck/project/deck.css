@@ -1,0 +1,178 @@
+/* Lohan Costa · Apresentações (base do design system) + as peças deste pitch */
+body { font-family: 'IBM Plex Sans', Arial, sans-serif; color: #1D2422; }
+
+section { counter-increment: page; background: #F7F9F8; color: #59645F; padding: 128px 128px 160px; box-sizing: border-box; display: flex; flex-direction: column; }
+section.alt { background: #EEF3F1; }
+section.dark { background: #142220; color: #A9B8B3; }
+section.teal { background: #2BC4B4; color: #10302D; }
+
+h1, h2, h3 { font-family: 'Space Grotesk', Arial, sans-serif; color: #1D2422; }
+h1 { font-size: 120px; font-weight: 700; line-height: 1.02; letter-spacing: -3px; }
+h2 { font-size: 64px; font-weight: 600; line-height: 1.1; letter-spacing: -1px; }
+h3 { font-size: 32px; font-weight: 600; line-height: 1.2; }
+p { font-size: 28px; line-height: 1.45; }
+.dark h1, .dark h2, .dark h3 { color: #F3F7F5; }
+.teal h1, .teal h2 { color: #0C2624; }
+
+.eyebrow { font-family: 'IBM Plex Mono', 'Courier New', monospace; font-size: 24px; line-height: 1.2; letter-spacing: 2px; text-transform: uppercase; font-weight: 500; color: #1F766E; }
+.dark .eyebrow { color: #5EE0CF; }
+.teal .eyebrow { color: #0C2624; }
+.lead { font-size: 32px; line-height: 1.4; }
+.small { font-size: 24px; line-height: 1.45; }
+.lead b, .small b { color: #1D2422; }
+
+.head { display: flex; flex-direction: column; gap: 16px; margin-bottom: 56px; }
+.col { display: flex; flex-direction: column; gap: 24px; }
+.g3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 24px; }
+.g4 { display: grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 24px; }
+
+/* rodapé */
+.foot { position: absolute; left: 128px; bottom: 64px; width: 1664px; display: flex; justify-content: space-between; align-items: center; }
+.foot .ft { font-family: 'IBM Plex Mono', 'Courier New', monospace; font-size: 24px; letter-spacing: 1px; color: #59645F; }
+.dark .foot .ft { color: #8FA19B; }
+.teal .foot .ft { color: #10302D; }
+.pnum::after { content: counter(page); }
+
+/* cards */
+.card { background: #FFFFFF; border: 2px solid #D3DBD7; border-radius: 12px; padding: 32px; display: flex; flex-direction: column; gap: 12px; box-sizing: border-box; }
+.card.hot { background: #DCEFEC; border: 2px solid #1F766E; }
+.card.con { background: #FAECD9; border: 2px solid #A4560A; }
+.card.con .eyebrow { color: #A4560A; }
+.card .ctext { font-size: 24px; line-height: 1.45; }
+.def { border-top: 2px solid #D3DBD7; padding-top: 20px; display: flex; flex-direction: column; gap: 8px; }
+.def .dt { font-size: 28px; line-height: 1.35; color: #1D2422; font-weight: 600; }
+.def .dd { font-size: 24px; line-height: 1.45; color: #59645F; }
+
+/* movimento */
+@keyframes rise { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: translateY(0px); } }
+.rise { animation: rise 500ms cubic-bezier(0.2, 0.7, 0.2, 1) both; animation-delay: calc(var(--i) * 90ms); }
+
+/* capa, statement, encerramento */
+.cover { justify-content: space-between; padding: 128px; }
+.cover .byline { font-size: 32px; color: #F3F7F5; }
+.dv { display: flex; flex-direction: column; gap: 32px; }
+.bar { width: 120px; height: 8px; background: #F5A524; border-radius: 4px; }
+.statement { justify-content: center; gap: 32px; }
+.sub { font-family: 'Space Grotesk', Arial, sans-serif; font-size: 44px; font-weight: 500; line-height: 1.2; color: #A9B8B3; }
+.teal .sub { color: #10302D; }
+
+/* número grande */
+.big { font-family: 'Space Grotesk', Arial, sans-serif; font-size: 120px; line-height: 1; font-weight: 700; color: #1F766E; letter-spacing: -3px; }
+.mid { font-family: 'Space Grotesk', Arial, sans-serif; font-size: 64px; line-height: 1.05; font-weight: 700; color: #1F766E; letter-spacing: -1px; }
+
+/* pipeline */
+.pipe { display: flex; align-items: stretch; gap: 8px; }
+.step { flex: 1; background: #FFFFFF; border: 2px solid #1D2422; border-radius: 10px; padding: 18px 16px; display: flex; flex-direction: column; gap: 6px; box-sizing: border-box; }
+.step .sn { font-family: 'IBM Plex Mono', 'Courier New', monospace; font-size: 24px; line-height: 1.2; color: #59645F; }
+.step .st { font-size: 28px; line-height: 1.25; font-weight: 600; color: #1D2422; }
+.step.opt { background: #FAECD9; border: 2px dashed #A4560A; }
+.step.opt .sn { color: #A4560A; }
+.gaps { display: flex; gap: 8px; margin-top: 16px; margin-bottom: 56px; }
+.gap { flex: 1; height: 0px; border-top: 3px dashed #E8961A; }
+.gapl { font-family: 'IBM Plex Mono', 'Courier New', monospace; font-size: 24px; line-height: 1.3; color: #A4560A; letter-spacing: 1px; }
+
+/* pílulas */
+.pills { display: flex; flex-wrap: wrap; gap: 12px; }
+.pill { font-size: 24px; line-height: 1.2; background: #FFFFFF; color: #1F766E; border: 2px solid #1F766E; padding: 10px 18px; border-radius: 40px; font-weight: 500; }
+.pill.w { color: #A4560A; border: 2px solid #A4560A; }
+
+/* diagrama do orquestrador */
+.dg { display: flex; flex-direction: column; align-items: center; gap: 0px; }
+.dgrow { display: flex; gap: 24px; align-items: stretch; justify-content: center; width: 1664px; }
+.nb { background: #FFFFFF; border: 2px solid #1D2422; border-radius: 10px; padding: 16px 24px; display: flex; flex-direction: column; gap: 4px; box-sizing: border-box; }
+.nb .nn { font-size: 28px; line-height: 1.25; font-weight: 600; color: #1D2422; }
+.nb .sb { font-size: 24px; line-height: 1.3; color: #59645F; }
+.nb.ai { background: #EFEBFA; border: 2px solid #6A52B3; width: 560px; }
+.nb.tool { background: #EAEFF1; border: 2px solid #7C8B93; width: 520px; }
+.nb.tooli { background: #E3F5F2; border: 2px solid #1F9C90; width: 520px; }
+.nb.hub { background: #1F8A80; border: 2px solid #1F766E; width: 528px; justify-content: center; align-items: center; text-align: center; }
+.nb.hub .nn { color: #FFFFFF; font-family: 'Space Grotesk', Arial, sans-serif; font-size: 44px; }
+.nb.hub .sb { color: #E3F7F4; }
+.nb.nle { width: 398px; align-items: center; text-align: center; }
+.ghl { font-family: 'IBM Plex Mono', 'Courier New', monospace; font-size: 24px; line-height: 1.2; letter-spacing: 2px; text-transform: uppercase; font-weight: 500; color: #59645F; }
+.nb.ai .ghl { color: #5B43A3; }
+.nb.tooli .ghl { color: #1F766E; }
+.link { display: flex; align-items: center; gap: 16px; height: 64px; }
+.vl { width: 0px; height: 64px; border-left: 3px dashed #E8961A; }
+.lk { font-family: 'IBM Plex Mono', 'Courier New', monospace; font-size: 24px; line-height: 1.2; color: #A4560A; letter-spacing: 1px; }
+
+/* NLEs */
+.nlec { border-top: 4px solid #1D2422; padding-top: 24px; display: flex; flex-direction: column; gap: 12px; }
+.nlec .nlt { font-family: 'Space Grotesk', Arial, sans-serif; font-size: 44px; font-weight: 600; line-height: 1.1; color: #1D2422; }
+.ver { font-family: 'IBM Plex Mono', 'Courier New', monospace; font-size: 24px; line-height: 1.2; color: #1F766E; margin-top: 8px; }
+.ans { display: flex; align-items: center; gap: 56px; margin-top: auto; border-top: 2px solid #D3DBD7; padding-top: 32px; }
+.ansh { font-family: 'Space Grotesk', Arial, sans-serif; font-size: 64px; font-weight: 700; line-height: 1.05; color: #1F766E; flex: none; width: 460px; }
+.anst { font-size: 28px; line-height: 1.45; color: #1D2422; flex: 1; }
+
+/* prints */
+.split { display: flex; gap: 64px; flex: 1; align-items: center; }
+.txt { display: flex; flex-direction: column; gap: 24px; flex: 1; }
+.shot { background: #142220; border-radius: 12px; padding: 12px; box-sizing: border-box; display: flex; flex: none; }
+.shot img { border-radius: 6px; object-fit: contain; }
+.cap { font-family: 'IBM Plex Mono', 'Courier New', monospace; font-size: 24px; line-height: 1.3; color: #59645F; letter-spacing: 1px; }
+.tag { font-family: 'IBM Plex Mono', 'Courier New', monospace; font-size: 24px; line-height: 1.2; letter-spacing: 2px; text-transform: uppercase; font-weight: 500; color: #A4560A; background: #FAECD9; border: 2px solid #A4560A; padding: 4px 12px; border-radius: 6px; align-self: flex-start; }
+
+/* comprovação */
+.cmp { display: flex; flex-direction: column; gap: 16px; }
+.cmpl { display: flex; justify-content: space-between; }
+.cmpl .eyebrow { width: 820px; }
+
+/* carta: o diagrama */
+.ct { display: flex; flex-direction: column; align-items: center; gap: 0px; width: 760px; flex: none; }
+.ctrow { display: flex; gap: 24px; justify-content: center; }
+.nb.ed { width: 368px; align-items: center; text-align: center; }
+.nb.carta { width: 760px; background: #DCEFEC; border: 2px solid #1F766E; align-items: center; text-align: center; }
+.nb.carta .nn { font-family: 'Space Grotesk', Arial, sans-serif; font-size: 44px; }
+
+/* números */
+.nums { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 48px 64px; }
+.nm { display: flex; flex-direction: column; gap: 8px; border-top: 2px solid #D3DBD7; padding-top: 24px; }
+.nm .nl { font-size: 28px; line-height: 1.35; color: #1D2422; font-weight: 600; }
+.nm .nd { font-size: 24px; line-height: 1.4; color: #59645F; }
+
+/* micro e macro */
+.g2 { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+.card.ink { background: #142220; border: 2px solid #142220; color: #A9B8B3; }
+.card.ink .eyebrow { color: #5EE0CF; }
+.mm { padding: 40px; gap: 20px; }
+.mmt { font-family: 'Space Grotesk', Arial, sans-serif; font-size: 44px; font-weight: 600; line-height: 1.15; color: #1D2422; }
+.card.ink .mmt { color: #F3F7F5; }
+.mmx { font-size: 28px; line-height: 1.45; color: #1D2422; }
+.card.ink .mmx { color: #A9B8B3; }
+.card.ink .pill { background: #142220; color: #5EE0CF; border: 2px solid #5EE0CF; }
+
+/* opera por fora: um print por programa */
+.nlec img { width: 398px; height: 224px; object-fit: cover; border-radius: 8px; }
+.nlec .small { color: #59645F; }
+
+/* ilhas e o fluxo (micro e macro) */
+.ilhas { display: flex; gap: 52px; width: 1664px; }
+.ilha { width: 520px; flex: none; background: #FFFFFF; border: 2px solid #7C8B93; border-radius: 10px; padding: 18px 24px; display: flex; flex-direction: column; gap: 4px; box-sizing: border-box; }
+.ilha .nn { font-size: 28px; line-height: 1.25; font-weight: 600; color: #1D2422; }
+.ilha .sb { font-size: 24px; line-height: 1.3; color: #59645F; }
+.ilha.prox { background: #FAECD9; border: 2px dashed #A4560A; }
+.ilha.prox .ghl { color: #A4560A; }
+.ligas { display: flex; gap: 52px; width: 1664px; height: 48px; }
+.liga { width: 520px; flex: none; display: flex; justify-content: center; }
+.liga .vl { height: 48px; }
+.faixa { width: 1664px; box-sizing: border-box; background: #1F8A80; border: 2px solid #1F766E; border-radius: 12px; padding: 22px 32px; display: flex; align-items: center; gap: 40px; }
+.faixa .ft1 { font-family: 'Space Grotesk', Arial, sans-serif; font-size: 44px; font-weight: 700; line-height: 1.1; color: #FFFFFF; flex: none; width: 420px; }
+.faixa .ft2 { font-size: 28px; line-height: 1.4; color: #E3F7F4; flex: 1; }
+.faixa .ghl { color: #E3F7F4; }
+.escala { font-family: 'IBM Plex Mono', 'Courier New', monospace; font-size: 24px; letter-spacing: 2px; text-transform: uppercase; font-weight: 500; color: #1F766E; }
+
+/* quem apresenta (o slide do instrutor do design system, sem as "horas") */
+.ins { display: flex; gap: 96px; align-items: flex-end; flex: 1; }
+.insn { display: flex; flex-direction: column; gap: 24px; width: 760px; flex: none; }
+.insn h1 { font-size: 120px; }
+.roles { display: flex; flex-direction: column; gap: 40px; flex: 1; }
+.role { border-top: 2px solid #C7D1CD; padding-top: 20px; display: flex; flex-direction: column; gap: 6px; }
+.role .rt { font-family: 'Space Grotesk', Arial, sans-serif; font-size: 44px; font-weight: 600; line-height: 1.2; color: #1D2422; }
+.role .rs { font-size: 28px; line-height: 1.4; color: #59645F; }
+
+/* comprovação: duas timelines */
+.tl2 { display: flex; align-items: center; gap: 24px; }
+.tlc { display: flex; flex-direction: column; gap: 12px; width: 672px; flex: none; }
+.tlm { display: flex; flex-direction: column; align-items: center; gap: 12px; flex: 1; }
+.harr2 { width: 120px; height: 0px; border-top: 3px dashed #E8961A; }
+.sal2 { font-family: 'IBM Plex Mono', 'Courier New', monospace; font-size: 24px; line-height: 1.3; color: #A4560A; text-align: center; }

@@ -1,0 +1,177 @@
+<!-- página: https://claude.ai/artifact/Xb4bTB99PRTdGzqw4Ab7QC · usa tema.css ao lado · repositório: docs/plano/2026-11-29-origem-barra-porta/proposta.md -->
+<title>Origem, andamento e porta</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@400..700&display=swap">
+<link rel="stylesheet" href="tema.css">
+<style>
+/* Layout: capa escura do DS, seções em coluna; os desenhos da faixa usam as cores da própria janela da Carta */
+:root { --app-ok: #1d9e75; --app-err: #e24b4a; --app-bar: #d9e9e6; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --app-ok: #3cc497; --app-err: #f07474; --app-bar: #1d3532; } }
+:root[data-theme="dark"] { --app-ok: #3cc497; --app-err: #f07474; --app-bar: #1d3532; }
+
+.decidido { display: flex; flex-wrap: wrap; gap: 10px; }
+.decidido span { font: 500 12px var(--mono); letter-spacing: 1px; text-transform: uppercase; padding: 6px 10px; border-radius: 6px; border: 1.5px solid var(--teal-strong); color: var(--teal-strong); }
+.tabela table { min-width: 560px; }
+.tabela td.bom { color: var(--teal-strong); font-weight: 600; }
+.tabela td.alerta { color: var(--amber-strong); font-weight: 600; }
+.opcoes { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px; }
+.opcoes .card { min-width: 0; }
+.opcoes .card .n { font: 600 13px/1 var(--mono); letter-spacing: 1px; color: var(--ink-muted); }
+.opcoes .card.acao .n { color: var(--teal-strong); }
+
+/* a faixa da Carta com a barra */
+.faixas { display: grid; gap: 12px; }
+.faixa { border: 2px solid var(--line); border-radius: 10px; background: var(--surface-card); padding: 12px 14px; display: grid; gap: 8px; min-width: 0; }
+.faixa .lin { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 14px; }
+.faixa .orig { font: 500 12px var(--mono); padding: 2px 8px; border-radius: 4px; background: var(--teal-tint); color: var(--teal-strong); }
+.faixa .bt { margin-left: auto; font: 500 13px var(--text); padding: 4px 10px; border-radius: 6px; border: 1.5px solid var(--line); color: var(--ink); background: var(--surface-card); white-space: nowrap; }
+.faixa .bt.panico { border-color: var(--app-err); color: var(--app-err); }
+.trilho { height: 8px; border-radius: 4px; background: var(--app-bar); overflow: hidden; }
+.trilho i { display: block; height: 100%; background: var(--app-ok); border-radius: 4px; }
+.faixa.parada .trilho i { background: var(--amber-strong); }
+.faixa.parada { border-color: var(--amber-strong); }
+.faixa .num { font: 500 12px var(--mono); color: var(--ink-muted); font-variant-numeric: tabular-nums; }
+
+.chamada { font: 13px/1.5 var(--mono); background: var(--surface-dark); color: var(--on-dark); border-radius: 10px; padding: 14px 16px; overflow-x: auto; white-space: pre; }
+.antes-depois { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px; }
+.antes-depois > * { min-width: 0; }
+.decisao .rec { font: 500 12px var(--mono); letter-spacing: 1.5px; text-transform: uppercase; color: var(--teal-strong); }
+</style>
+
+<header class="capa">
+  <div class="wrap">
+    <div class="eyebrow">Ciclo Assist · Carta · proposta para aprovar</div>
+    <h1>Origem, andamento e porta</h1>
+    <div class="barra"></div>
+    <p class="lead">Três pedidos do autor depois do teste de 29/11. A Carta guarda <strong>o disco que o NLE usou</strong>, e só quem não tem esse disco vai para outra cópia. Toda operação mostra <strong>uma barra que anda</strong>, com um botão para <strong>cancelar</strong>. E o app inteiro passa a ter <strong>uma porta para agentes</strong>, para ser controlado sem olhar a tela.</p>
+    <div class="numeros">
+      <div class="numero"><b>2 discos</b><span>com o mesmo master hoje (SSD e V-001), e a Carta escolhia pela ordem da lista</span></div>
+      <div class="numero"><b>61 rotas</b><span>na Carta, sem porta para agente de fora nem ferramenta MCP</span></div>
+      <div class="numero"><b>0,4 s</b><span>um envio hoje: rápido demais para uma barra mudar algo, e ela ainda diz quando travou</span></div>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+<section>
+  <div class="cab">
+    <div class="eyebrow">Já decidido pelo autor</div>
+    <h2>O que esta proposta já assume</h2>
+  </div>
+  <div class="decidido"><span>o disco de origem fica</span><span>outro disco só sem o de origem</span><span>barra em toda operação</span><span>botão de pânico</span><span>tudo controlável sem a tela</span></div>
+</section>
+
+<section>
+  <div class="cab">
+    <div class="eyebrow">1 · O disco de origem</div>
+    <h2>A cópia que o editor usou, e as outras de reserva</h2>
+    <p class="muted">Desde a tarde de 29/11, o master que está em dois discos fica com o <strong>primeiro volume da lista</strong>. Antes ficava com o último. Nenhum dos dois é o que o editor usou no NLE.</p>
+  </div>
+  <div class="card acao">
+    <span class="eyebrow">Proposta</span>
+    <ul class="limpa">
+      <li><strong>Ao mandar,</strong> a Carta grava todas as cópias que o NLE enxerga e marca a que o NLE de origem estava usando.</li>
+      <li><strong>Ao puxar ou religar,</strong> em cada máquina: primeiro a cópia de origem, se o volume dela estiver montado; depois outra cópia registrada; por fim, o relink de sempre.</li>
+    </ul>
+  </div>
+  <div class="tabela">
+    <table>
+      <thead><tr><th>Quem puxa a timeline</th><th>Discos montados</th><th>A Carta aponta</th></tr></thead>
+      <tbody>
+        <tr><td>O editor que mandou</td><td>X e A</td><td class="bom">X, o de origem</td></tr>
+        <tr><td>Outra pessoa, outra sala</td><td>só A</td><td class="bom">A, cópia registrada</td></tr>
+        <tr><td>Alguém sem nenhum dos dois</td><td>nenhum</td><td class="alerta">offline, e o relink procura</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="card aviso">
+    <span class="eyebrow">O que precisa ser medido</span>
+    <p>Premiere, Resolve e a mídia <strong>linkada</strong> do MC dizem o caminho do arquivo: a origem é certa. A mídia <strong>gerenciada</strong> do MC não diz. A primeira medida é a coluna <code>Drive</code> pela API (<code>GetMobInfo</code> com as colunas ocultas; no teste de hoje, a listagem pela API voltou vazia com a bin aberta). Depois, os bancos <code>.mdb</code>/<code>.pmr</code> de cada pasta. Por último, o REA.</p>
+  </div>
+  <div class="card">
+    <span class="eyebrow">Conserto que já vale, sem decisão</span>
+    <p>O Media Composer só enxerga <code>Avid MediaFiles/MXF</code> e <code>/UME</code>. A pasta <code>MXF-&lt;algo&gt;</code> é mídia que o editor tirou do ar de propósito (banco, <code>msm/pmr-fmid.md</code>). O acervo do Ciclo Assist ainda varre a base inteira: a <code>MXF-producaoa-tbm</code> do V-001 entra e dobra as trilhas do mesmo master.</p>
+  </div>
+</section>
+
+<section>
+  <div class="cab">
+    <div class="eyebrow">2 · A barra e o pânico</div>
+    <h2>Toda operação anda numa barra, e toda barra tem um Cancelar</h2>
+    <p class="muted">Mandar para a Carta, importar para o Premiere, o MC ou o Baselight, relinkar e adicionar referência viram <strong>tarefas</strong> com andamento. A janela pergunta como a tarefa vai, do jeito que o "Importar para o Media Composer" já faz.</p>
+  </div>
+  <div class="faixas" aria-label="Desenhos da faixa da Carta">
+    <div class="faixa">
+      <div class="lin"><span class="orig">Media Composer</span>Mandando PRODA_CORTE.00.2 para Montagem <span class="num">masters 61 de 89</span><span class="bt panico">Cancelar</span></div>
+      <div class="trilho"><i style="width:68%"></i></div>
+    </div>
+    <div class="faixa parada">
+      <div class="lin"><span class="orig">Premiere</span>Importando C04: esperando o Premiere há 14 s <span class="num">passo 5 de 6</span><span class="bt panico">Cancelar</span></div>
+      <div class="trilho"><i style="width:80%"></i></div>
+    </div>
+    <div class="faixa">
+      <div class="lin"><span class="orig">Media Composer</span>Cancelado: 12 de 30 entraram na Montagem; os outros 18 ficaram de fora</div>
+    </div>
+  </div>
+  <div class="antes-depois">
+    <div class="card">
+      <span class="eyebrow">A fração</span>
+      <p>A porcentagem vem de <strong>passos reais</strong>: masters feitos de um total, itens, os passos do import. O envio de 0,4 s também mostra a barra, e ela enche na hora. Sem fração, nada de 0 % parado (regra do app): o relógio anda.</p>
+    </div>
+    <div class="card">
+      <span class="eyebrow">Três estados</span>
+      <p><strong>Andando</strong>, em verde. <strong>Parada há N s</strong>, em âmbar, quando passa 10 s sem avançar. <strong>Erro</strong>, com o motivo e o gesto para resolver.</p>
+    </div>
+    <div class="card">
+      <span class="eyebrow">O pânico</span>
+      <p>O Cancelar para num <strong>ponto seguro</strong> (entre um master e outro, antes de gravar a Carta). O que já entrou fica, e a faixa diz quanto. O passo que roda <strong>dentro do NLE</strong> não se interrompe: o cancelamento vale no passo seguinte, e a barra avisa que está esperando.</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="cab">
+    <div class="eyebrow">3 · A porta para agentes</div>
+    <h2>O que a janela faz, um agente faz por uma chamada</h2>
+    <p class="muted">Hoje a Carta tem 61 rotas, mas o porteiro aceita só a própria janela (o cabeçalho de mesma origem, que protege do navegador). Um agente de fora precisa imitar a janela. O MCP do app é só do chat interno e não tem a Carta. Nesta sessão, a Carta de teste foi criada com 4 cliques e 3 fotos, e a rota <code>/carta/bin</code> já existia.</p>
+  </div>
+  <div class="opcoes">
+    <div class="card acao"><span class="n">A · PORTA COM CHAVE</span><p>As mesmas rotas aceitam uma <strong>chave local</strong>, num arquivo da pasta de dados do app, só em 127.0.0.1. Ninguém precisa imitar a janela.</p></div>
+    <div class="card acao"><span class="n">B · MCP DA CARTA</span><p>Ferramentas para agentes de fora (o Claude Code e outros) que espelham os botões: projetos, Cartas, abrir e fechar, mandar, importar para o NLE, relinkar, tarefas e cancelar. As que escrevem seguem a regra <code>escreve=</code>.</p></div>
+    <div class="card acao"><span class="n">C · CATÁLOGO</span><p><code>/api</code> lista tudo, gerado das próprias rotas: o que existe nunca fica fora da lista.</p></div>
+    <div class="card acao"><span class="n">D · A REGRA</span><p><strong>Botão novo = rota + ferramenta</strong>, conferido por um teste. A sessão de desenvolvimento opera o app pela porta. O piloto fica para provar a tela: o arrasto, o que o editor vê.</p></div>
+  </div>
+  <div class="chamada" aria-label="Exemplo de chamada">criar_carta(projeto="2026-11-28 PONTUAL 5.5", nome="PROVA SOLTURA")
+mandar(carta="PROVA SOLTURA", mob_ids=["060a2b34…2a80"])        → tarefa 7f3c
+andamento(tarefa="7f3c")   → {"feito": 1, "de": 1, "estado": "pronta"}</div>
+  <p class="muted">Referência: a FLAPI do Baselight, em que quase toda operação dos testes rodou sem tocar na tela, com mais precisão.</p>
+</section>
+
+<section>
+  <div class="cab">
+    <div class="eyebrow">Ordem proposta</div>
+    <h2>A porta vem cedo, porque o resto se testa por ela</h2>
+  </div>
+  <ol class="passos">
+    <li><strong>Varrer só MXF e UME</strong> e medir de que disco o MC toca a mídia gerenciada.</li>
+    <li><strong>A porta com chave</strong>, o MCP da Carta e o catálogo.</li>
+    <li><strong>Tarefas, barra e pânico</strong>: o mandar primeiro, depois os importar.</li>
+    <li><strong>O disco de origem</strong>, que depende da medida do passo 1.</li>
+  </ol>
+</section>
+
+<section>
+  <div class="cab">
+    <div class="eyebrow">Decisões pendentes</div>
+    <h2>Quatro escolhas antes de construir</h2>
+  </div>
+  <div class="opcoes">
+    <div class="card decisao"><span class="n">D1 · SEM O DISCO DITO PELO MC</span><p class="rec">Recomendado: a vizinhança</p><p>O disco onde estão as outras mídias da mesma bin ou timeline. Alternativas: perguntar ao editor, ou o primeiro volume da lista.</p></div>
+    <div class="card decisao"><span class="n">D2 · ALCANCE DO CANCELAR</span><p class="rec">Recomendado: a tarefa da barra</p><p>Alternativa: também um "Parar tudo" no menu, para mais de uma tarefa ao mesmo tempo.</p></div>
+    <div class="card decisao"><span class="n">D3 · ESCOPO DA PORTA</span><p class="rec">Recomendado: a Carta primeiro</p><p>Depois Assistir, Conformar e Sincronizar, pela mesma regra.</p></div>
+    <div class="card decisao"><span class="n">D4 · A ORDEM</span><p class="rec">Recomendado: a de cima</p><p>Ou outra ordem, se uma das três dores pesar mais no dia a dia.</p></div>
+  </div>
+</section>
+
+<footer class="rodape">Ciclo Assist · Carta Aberta · 29/11/2026 · repositório <code>docs/plano/2026-11-29-origem-barra-porta/</code></footer>
+</main>

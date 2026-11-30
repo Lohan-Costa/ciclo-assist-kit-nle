@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tarjas entre os NLEs</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@400..700&display=swap">
+<link rel="stylesheet" href="tema.css">
+</head><body>
+
+<header class="capa"><div class="wrap">
+  <p class="eyebrow">Ciclo Assist · Carta e Conformar · plano de 27/11/2026</p>
+  <h1>O mesmo original, com tarja num NLE e sem tarja no outro</h1>
+  <div class="barra"></div>
+  <p class="lead">Muitas produções editam em 16:9 com tarja e, no online, conectam no original, sem tarja e em outra
+    proporção. O teste: originais 4K que pedem <strong>pillarbox (4:3)</strong> e <strong>letterbox (2,35:1)</strong>,
+    cada um convertido de dois jeitos, e as duas mídias trafegando entre o Media Composer e o Premiere.</p>
+  <div class="numeros">
+    <div class="numero"><b>3</b><span>originais 4K: 2880×2160, 3840×1634 e 3840×2160</span></div>
+    <div class="numero"><b>2</b><span>conversões de cada: com e sem tarja</span></div>
+    <div class="numero"><b>4</b><span>destinos do online</span></div>
+    <div class="numero"><b>8</b><span>etapas, cada uma útil sozinha</span></div>
+  </div>
+</div></header>
+
+<main class="wrap">
+
+<section>
+  <div class="cab"><p class="eyebrow">O cenário</p><h2>Duas conversões do mesmo arquivo de câmera</h2>
+    <p class="muted">A tarja da OP-Atom é parte da imagem; o convertido do Premiere não tem tarja. O enquadramento tem
+      de chegar igual ao outro NLE e ao original.</p></div>
+  <div class="diagrama">
+  <svg viewBox="0 0 820 300" role="img" aria-label="Original 4K com duas conversões: OP-Atom 16:9 com tarja no Media Composer e FullHD sem tarja no Premiere, ligadas entre si e ao online">
+    <g class="grupo g-slate"><rect x="20" y="105" width="170" height="90" rx="10"/></g>
+    <text class="nome" x="105" y="140" text-anchor="middle">Original 4K</text>
+    <text class="rotulo" x="105" y="162" text-anchor="middle">4:3 ou 2,35:1</text>
+    <g class="grupo g-teal"><rect x="300" y="20" width="220" height="90" rx="10"/></g>
+    <rect x="345" y="38" width="130" height="54" fill="none" stroke="currentColor" opacity=".5"/>
+    <rect x="345" y="47" width="130" height="36" class="destaque" opacity=".35"/>
+    <text class="nome" x="410" y="128" text-anchor="middle">C1 · OP-Atom 16:9 com tarja</text>
+    <g class="grupo g-violet"><rect x="300" y="190" width="220" height="90" rx="10"/></g>
+    <rect x="345" y="217" width="130" height="36" class="destaque" opacity=".35"/>
+    <text class="nome" x="410" y="298" text-anchor="middle">C2 · FullHD na proporção, sem tarja</text>
+    <path class="con" d="M190 135 C240 135 250 65 300 65"/>
+    <path class="con" d="M190 165 C240 165 250 235 300 235"/>
+    <path class="con" d="M520 65 C580 65 580 235 520 235"/>
+    <text class="legenda" x="600" y="150">MC ⇄ Premiere</text>
+    <text class="legenda" x="600" y="170">Carta e Conformar</text>
+    <path class="con" d="M680 120 L760 120"/>
+    <text class="legenda" x="690" y="105">online no original</text>
+  </svg></div>
+</section>
+
+<section>
+  <div class="cab"><p class="eyebrow">A pergunta de hoje</p><h2>Edição que começa no Premiere e vai ao MC sem OP-Atom</h2></div>
+  <div class="grade">
+    <div class="card"><span class="selo">Carta</span><h3>Pela Carta: ainda não existe</h3>
+      <p>A Carta leva Avid → Premiere e → Baselight. Levar timeline ao Media Composer é a etapa C4, nunca feita: a
+        rota recusa com essa frase.</p></div>
+    <div class="card acao"><span class="selo">Conformar</span><h3>Pelo Conformar: entra LINKADA</h3>
+      <p>Cada arquivo do <code>.prproj</code> vira um master que o MC linka: “linka o primeiro, injeta os irmãos”.
+        ProRes, MOV e MP4 H.264 saem iguais ao link do próprio MC (24.6 Windows), e ProRes nos testes B30–B33 (25.12 Mac).
+        O que não é achado entra como master <strong>offline</strong>, à vista na bin de mídias. Nenhuma OP-Atom é
+        gerada: transcodificar fica com o editor.</p></div>
+  </div>
+</section>
+
+<section>
+  <div class="cab"><p class="eyebrow">Decidido hoje</p><h2>A escala de outra mídia, com a relação, aplica direto</h2></div>
+  <div class="card acao"><p>O caso R04: o projeto do Premiere relinkado a cópias de outro tamanho sem corrigir a escala.
+    Hoje o Conformar adivinha o fator pelo menor zoom e só oferece. Quando a Carta tem a relação proxy → original, o
+    fator é o que quem converteu gravou: <strong>aplica direto, com marcador</strong> (decisão do autor). Sem relação,
+    continua a oferta.</p></div>
+</section>
+
+<section>
+  <div class="cab"><p class="eyebrow">As mídias</p><h2>Receita nova do laboratório: B35_TARJAS</h2>
+    <p class="muted">O quadro sintético (grade, cantos, cruz, círculo e o quadro em código de barras) mede escala,
+      recorte e deslocamento pela imagem. Cada conversão grava o manifesto com a área da imagem dentro do quadro.</p></div>
+  <div class="tabela"><table><thead><tr><th>Original (4K, ProRes)</th><th>C1 · FullHD 16:9 com tarja</th><th>C2 · FullHD na proporção, sem tarja</th></tr></thead>
+  <tbody>
+    <tr><td><strong>4:3</strong> · 2880×2160</td><td>1920×1080, pillarbox (1440 de imagem)</td><td>1440×1080</td></tr>
+    <tr><td><strong>2,35:1</strong> · 3840×1634</td><td>1920×1080, letterbox (817 de imagem)</td><td>1920×818</td></tr>
+    <tr><td><strong>16:9</strong> (controle) · 3840×2160</td><td>1920×1080</td><td>1920×1080</td></tr>
+  </tbody></table></div>
+</section>
+
+<section>
+  <div class="cab"><p class="eyebrow">O que o banco já sabe</p><h2>De onde o plano parte</h2></div>
+  <div class="grade">
+    <div class="card"><h3>O fator é do conteúdo</h3><p>Não é a razão das larguras: o menor no fit (tarja), o maior no
+      fill, os dois no stretch. Medido no Premiere 23.2 Windows (B11/B12), com scope 2,39 e 4:3 com tarja.</p></div>
+    <div class="card"><h3>O Crop do Premiere é da fonte</h3><p>Precisa ser recalculado quando o convertido perdeu parte
+      do original (B13).</p></div>
+    <div class="card"><h3>No MC o efeito vem depois do encaixe</h3><p>Medido hoje: proxy 960×540 → original
+      1920×1080 pelo mapa dá o mesmo quadro. Com <strong>outra proporção</strong> o encaixe é o Reformat do segmento,
+      e isso não foi medido.</p></div>
+    <div class="card aviso"><p class="eyebrow">Os conversores do app hoje</p><p>O de OP-Atom só aceita os rasters do
+      MC (não faz 16:9 com tarja de um 2,35). O de proxy fixa a <strong>altura</strong> 1080: o 2,35 sairia
+      2538×1080, não 1920×818.</p></div>
+  </div>
+</section>
+
+<section>
+  <div class="cab"><p class="eyebrow">A ordem</p><h2>Cada etapa fecha antes da próxima</h2></div>
+  <div class="provas">
+    <div class="prova"><span class="n">0</span><div class="corpo"><p class="pergunta">O R04 pela relação</p><p>O fator da escala de outra mídia vem da Carta quando houver; aplica direto, com marcador amarelo. Sem relação, a oferta de hoje.</p></div></div>
+    <div class="prova"><span class="n">1</span><div class="corpo"><p class="pergunta">A relação com a área</p><p>Hoje ela marca letterbox/pillarbox pela proporção e deixa a área vazia. Com a tarja queimada, a área ativa é o que diz onde a imagem está.</p></div></div>
+    <div class="prova"><span class="n">2</span><div class="corpo"><p class="pergunta">A receita B35_TARJAS</p><p>Os três originais, a C1 e a C2 de cada, com o manifesto. A verdade de cada par.</p></div></div>
+    <div class="prova"><span class="n">3</span><div class="corpo"><p class="pergunta">Os conversores do app</p><p>OP-Atom 16:9 com tarja pelo Resolve e proxy FullHD na proporção original, comparados com o laboratório pela imagem.</p></div></div>
+    <div class="prova"><span class="n">4</span><div class="corpo"><p class="pergunta">As montagens</p><p>MC sobre a C1 com Resize e Reposition; Premiere sobre a C2 com Scale e Position. Um plano de cada original, mais um com zoom e deslocamento.</p></div></div>
+    <div class="prova"><span class="n">5</span><div class="corpo"><p class="pergunta">O tráfego</p><p>MC (C1) → Premiere (C2) pela Carta e pelo Conformar; Premiere (C2) → MC (C1) pelo Conformar. O quadro do outro lado tem de ser o mesmo.</p></div></div>
+    <div class="prova"><span class="n">6</span><div class="corpo"><p class="pergunta">O online nos originais 4K</p><p>MC (conform pelo mapa e o Reformat), Premiere (cópia relinkada), Resolve e Baselight. Mede-se o Reformat do MC com 2,35 e 4:3 num projeto 1080.</p></div></div>
+    <div class="prova"><span class="n">7</span><div class="corpo"><p class="pergunta">O registro</p><p>Banco e a matriz de cobertura do quadro: cada sentido × tarja.</p></div></div>
+  </div>
+</section>
+
+<section>
+  <div class="cab"><p class="eyebrow">Decisões do autor</p><h2>As três respostas</h2></div>
+  <div class="grade">
+    <div class="card"><span class="selo">1</span><h3>Os rasters</h3><p>4:3 em 2880×2160 e 2,35 em 3840×1634.</p></div>
+    <div class="card acao"><span class="selo">2</span><h3>A Carta nos dois sentidos</h3><p>MC, Premiere e Resolve mandam e recebem
+      livremente; o Baselight só recebe. Plano próprio, e o tráfego deste teste passa a ser pela Carta.</p></div>
+    <div class="card"><span class="selo">3</span><h3>O proxy na proporção</h3><p>No primeiro teste, FullHD pela largura (1920×818).
+      Para outro momento: o proxy do Premiere em proporção distorcida, um teste de defesa. Anexado ao original ele não
+      deforma; perdido o anexo, deforma, e o fluxo nunca oferece distorcer a imagem.</p></div>
+  </div>
+</section>
+
+<footer class="rodape"><span>Ciclo Assist · tarjas entre os NLEs</span><span>Plano de 27/11/2026</span></footer>
+</main>
+</body></html>

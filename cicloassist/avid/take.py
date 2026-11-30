@@ -458,129 +458,137 @@ def por_que_falta(fonte, tipo: str = "mídia") -> str:
     return f"não achei a mídia de {fonte.master!r} no acervo local"
 
 
-def resolver(bin_absoluta: str, item: str, procurar_arquivos: bool = True) -> Take:
+def resolver(bin_absoluta: str, item: str, procurar_arquivos: bool = True, aberta: tuple | None = None) -> Take:
     """Traduz um clipe da bin — subclipe ou master, gerenciado ou AMA — num take com
     endereço físico.
 
     `item` aceita o NOME ou o MobID — os dois, porque é o que `listar_itens_da_bin`
     mostra ao modelo, e a lição da fase 1 é que **o modelo devolve o que a ferramenta
     anterior lhe mostrou**.
+    `aberta` = (mobs, por_id) da bin JÁ aberta por quem chama (com o arquivo ainda aberto): ler os N subclipes de uma
+    timeline reabria a bin inteira N vezes — 45 s na PRODA_CORTE de 88 subclipes (2026-11-29, `carta/itens.do_avid`).
     """
     caminho = Path(com_extensao_de_bin(bin_absoluta))
+    if aberta is not None:
+        return _resolver_em(caminho, aberta[0], aberta[1], item, procurar_arquivos)
     if not caminho.is_file():
         raise TakeErro(f"não achei a bin {caminho}")
 
     with avb.open(str(caminho)) as f:
         mobs = list(f.content.mobs)
         por_id = {str(m.mob_id): m for m in mobs}
+        return _resolver_em(caminho, mobs, por_id, item, procurar_arquivos)
 
-        alvo = _achar(mobs, item)
-        if alvo is None:
-            raise TakeErro(
-                f"não achei {item!r} em {caminho.name}. "
-                f"Use o nome ou o MobID que listar_itens_da_bin mostrou."
-            )
 
-        e_de_que = especie(alvo)
-        if e_de_que not in ESPECIES_ACEITAS:
-            motivo = RECUSAS.get(e_de_que, f"é um item do tipo {e_de_que!r}, que ainda não "
-                                           f"é aceito como mídia.")
-            raise TakeErro(f"{alvo.name!r} {motivo}")
-
-        taxa = fracao_da_taxa(alvo.edit_rate)
-        avisos: list[str] = []
-
-        if e_de_que == "master":
-            grupos = _grupos_do_master(alvo)
-        elif e_de_que == "matte":
-            # A imagem do matte key é o PREENCHIMENTO: o primeiro SourceClip dentro do
-            # efeito (a trilha 2; a 1 é o fundo vazio). O alpha, na trilha seguinte, é do
-            # mesmo master `precompute` — não é outra mídia a analisar.
-            chave_ = efeito_de_chave(alvo)
-            preenchimento = next(t.component for t in chave_.tracks
-                                 if type(t.component).__name__ == "SourceClip")
-            grupos = {("picture", str(preenchimento.mob_id)): {
-                "inicio": preenchimento.start_time, "tracks": 1,
-                "mob": str(preenchimento.mob_id)}}
-            avisos.append(
-                "é um clipe de matte key (arte com alpha): dá para olhar os quadros, mas "
-                "montá-lo numa timeline como cobertura ainda não é feito.")
-        else:
-            grupos = _grupos_do_subclipe(alvo, avisos)
-
-        imagem = _montar(grupos, "picture", por_id, taxa, procurar_arquivos, avisos)
-        som = _montar(grupos, "sound", por_id, taxa, procurar_arquivos, avisos)
-
-        mesma_origem = bool(imagem and som and imagem.master and imagem.master == som.master)
-        if mesma_origem and e_de_que == "subclipe":
-            # ⭐ Take SEM som direto: as tracks de som vêm do mesmo master da imagem, ou
-            # seja, é o SCRATCH DA CÂMERA. Medido no `C07_P02-T001.1` — 2 canais, offset
-            # 0, e nenhuma claquete para ler.
-            #
-            # ⚠️ Isto precisa ser dito, não deduzido: transcrever scratch de câmera dá
-            # texto ruim, e uma consumidora que não saiba a diferença apresentaria o
-            # resultado com a mesma confiança do som do gravador.
-            avisos.append(
-                "este take não tem som direto sincronizado: o áudio vem do scratch da "
-                "câmera. Transcrição terá qualidade menor."
-            )
-        elif mesma_origem:
-            # ⚠️ No MASTER de câmera o som é o do próprio arquivo — e em documentário ele
-            #   É o som direto. Chamar de "scratch" diria ao editor que o material é pior
-            #   do que é; o que se sabe é só que não há gravador sincronizado nele.
-            avisos.append(
-                "é um master de câmera: o som é o gravado no próprio arquivo, sem som de "
-                "gravador sincronizado."
-            )
-
-        if imagem:
-            # ⛔ MEDIDO em 2026-09-13: o ffprobe abre o contêiner do BRAW e lê o áudio PCM,
-            #   mas o vídeo sai `codec_name=unknown`. Sem decodificador, quadros e vetores
-            #   falhariam com "não consegui extrair o quadro", que manda procurar o defeito
-            #   no lugar errado.
-            # ⭐ 2026-09-21: com o decodificador do fabricante instalado, ver quadros de
-            #   BRAW passou a funcionar (`midia/decodificadores.py`) — então o aviso só faz
-            #   sentido quando ele FALTA. Aviso que sobrevive ao conserto vira ruído, e
-            #   ruído é lido como "este produto não sabe o que está dizendo".
-            tipos = {_sdk.tipo_de(a) for a in imagem.arquivos} - {""}
-            faltando = sorted(t for t in tipos if not _sdk.temos(t))
-            for t in faltando:
-                avisos.append(
-                    f"a imagem é {_sdk.NOMES[t]}, que o ffmpeg não decodifica e cujo "
-                    f"decodificador não está instalado: dá para transcrever o som, mas "
-                    f"não para ver quadros deste clipe."
-                )
-
-        # ⭐ A claquete é do SOM: só ele tem cena/plano/take anotados no set. O nome do
-        # master de câmera é rolo/data/clipe e não sabe de cena nenhuma. Caindo para o
-        # nome do subclipe quando o som não resolve.
-        nome_da_claquete = som.master if som else None
-        campos = ler_claquete(nome_da_claquete or "")
-        fonte = "claquete"
-        if campos["cena"] is None:
-            campos = ler_claquete(alvo.name)
-            fonte = f"nome-do-{e_de_que}" if campos["cena"] else "nome-nao-reconhecido"
-            nome_da_claquete = alvo.name if campos["cena"] else nome_da_claquete
-
-        return Take(
-            nome=alvo.name,
-            bin=str(caminho),
-            mob_id=str(alvo.mob_id),
-            cena=campos["cena"],
-            plano=campos["plano"],
-            take=campos["take"],
-            fonte_da_claquete=nome_da_claquete,
-            fps={"num": taxa.numerator, "den": taxa.denominator},
-            fps_aprox=round(float(taxa), 3),
-            duracao_frames=alvo.length,
-            duracao_s=para_segundos(alvo.length, taxa),
-            imagem=imagem,
-            som=som,
-            confianca="confirmado" if fonte == "claquete" else "inferido",
-            fonte=fonte,
-            avisos=avisos,
-            especie=e_de_que,
+def _resolver_em(caminho: Path, mobs: list, por_id: dict, item: str, procurar_arquivos: bool) -> Take:
+    """O corpo de `resolver`, com a bin já aberta."""
+    alvo = _achar(mobs, item)
+    if alvo is None:
+        raise TakeErro(
+            f"não achei {item!r} em {caminho.name}. "
+            f"Use o nome ou o MobID que listar_itens_da_bin mostrou."
         )
+
+    e_de_que = especie(alvo)
+    if e_de_que not in ESPECIES_ACEITAS:
+        motivo = RECUSAS.get(e_de_que, f"é um item do tipo {e_de_que!r}, que ainda não "
+                                       f"é aceito como mídia.")
+        raise TakeErro(f"{alvo.name!r} {motivo}")
+
+    taxa = fracao_da_taxa(alvo.edit_rate)
+    avisos: list[str] = []
+
+    if e_de_que == "master":
+        grupos = _grupos_do_master(alvo)
+    elif e_de_que == "matte":
+        # A imagem do matte key é o PREENCHIMENTO: o primeiro SourceClip dentro do
+        # efeito (a trilha 2; a 1 é o fundo vazio). O alpha, na trilha seguinte, é do
+        # mesmo master `precompute` — não é outra mídia a analisar.
+        chave_ = efeito_de_chave(alvo)
+        preenchimento = next(t.component for t in chave_.tracks
+                             if type(t.component).__name__ == "SourceClip")
+        grupos = {("picture", str(preenchimento.mob_id)): {
+            "inicio": preenchimento.start_time, "tracks": 1,
+            "mob": str(preenchimento.mob_id)}}
+        avisos.append(
+            "é um clipe de matte key (arte com alpha): dá para olhar os quadros, mas "
+            "montá-lo numa timeline como cobertura ainda não é feito.")
+    else:
+        grupos = _grupos_do_subclipe(alvo, avisos)
+
+    imagem = _montar(grupos, "picture", por_id, taxa, procurar_arquivos, avisos)
+    som = _montar(grupos, "sound", por_id, taxa, procurar_arquivos, avisos)
+
+    mesma_origem = bool(imagem and som and imagem.master and imagem.master == som.master)
+    if mesma_origem and e_de_que == "subclipe":
+        # ⭐ Take SEM som direto: as tracks de som vêm do mesmo master da imagem, ou
+        # seja, é o SCRATCH DA CÂMERA. Medido no `C07_P02-T001.1` — 2 canais, offset
+        # 0, e nenhuma claquete para ler.
+        #
+        # ⚠️ Isto precisa ser dito, não deduzido: transcrever scratch de câmera dá
+        # texto ruim, e uma consumidora que não saiba a diferença apresentaria o
+        # resultado com a mesma confiança do som do gravador.
+        avisos.append(
+            "este take não tem som direto sincronizado: o áudio vem do scratch da "
+            "câmera. Transcrição terá qualidade menor."
+        )
+    elif mesma_origem:
+        # ⚠️ No MASTER de câmera o som é o do próprio arquivo — e em documentário ele
+        #   É o som direto. Chamar de "scratch" diria ao editor que o material é pior
+        #   do que é; o que se sabe é só que não há gravador sincronizado nele.
+        avisos.append(
+            "é um master de câmera: o som é o gravado no próprio arquivo, sem som de "
+            "gravador sincronizado."
+        )
+
+    if imagem:
+        # ⛔ MEDIDO em 2026-09-13: o ffprobe abre o contêiner do BRAW e lê o áudio PCM,
+        #   mas o vídeo sai `codec_name=unknown`. Sem decodificador, quadros e vetores
+        #   falhariam com "não consegui extrair o quadro", que manda procurar o defeito
+        #   no lugar errado.
+        # ⭐ 2026-09-21: com o decodificador do fabricante instalado, ver quadros de
+        #   BRAW passou a funcionar (`midia/decodificadores.py`) — então o aviso só faz
+        #   sentido quando ele FALTA. Aviso que sobrevive ao conserto vira ruído, e
+        #   ruído é lido como "este produto não sabe o que está dizendo".
+        tipos = {_sdk.tipo_de(a) for a in imagem.arquivos} - {""}
+        faltando = sorted(t for t in tipos if not _sdk.temos(t))
+        for t in faltando:
+            avisos.append(
+                f"a imagem é {_sdk.NOMES[t]}, que o ffmpeg não decodifica e cujo "
+                f"decodificador não está instalado: dá para transcrever o som, mas "
+                f"não para ver quadros deste clipe."
+            )
+
+    # ⭐ A claquete é do SOM: só ele tem cena/plano/take anotados no set. O nome do
+    # master de câmera é rolo/data/clipe e não sabe de cena nenhuma. Caindo para o
+    # nome do subclipe quando o som não resolve.
+    nome_da_claquete = som.master if som else None
+    campos = ler_claquete(nome_da_claquete or "")
+    fonte = "claquete"
+    if campos["cena"] is None:
+        campos = ler_claquete(alvo.name)
+        fonte = f"nome-do-{e_de_que}" if campos["cena"] else "nome-nao-reconhecido"
+        nome_da_claquete = alvo.name if campos["cena"] else nome_da_claquete
+
+    return Take(
+        nome=alvo.name,
+        bin=str(caminho),
+        mob_id=str(alvo.mob_id),
+        cena=campos["cena"],
+        plano=campos["plano"],
+        take=campos["take"],
+        fonte_da_claquete=nome_da_claquete,
+        fps={"num": taxa.numerator, "den": taxa.denominator},
+        fps_aprox=round(float(taxa), 3),
+        duracao_frames=alvo.length,
+        duracao_s=para_segundos(alvo.length, taxa),
+        imagem=imagem,
+        som=som,
+        confianca="confirmado" if fonte == "claquete" else "inferido",
+        fonte=fonte,
+        avisos=avisos,
+        especie=e_de_que,
+    )
 
 
 def hex_do_mob(mob_id) -> str:

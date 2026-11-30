@@ -13,6 +13,7 @@ import datetime
 import getpass
 import json
 import os
+import threading
 import re
 import shutil
 import socket
@@ -26,7 +27,7 @@ QUARENTENA = "Quarentena"
 OCULTAS = "ocultas"
 FORMATO = "projeto/1"
 #: os arquivos NOSSOS que podem morar nas pastas do editor
-SUFIXOS_NOSSOS = (".ref.json", ".item.json", ".carta.json")
+SUFIXOS_NOSSOS = (".ref.json", ".item.json", ".carta.json", ".cartabin", ".cartalck")
 #: o sistema recria sozinho a cada gravação: ignorar, nunca pôr na quarentena
 DO_SISTEMA = {".DS_Store", "Thumbs.db", "desktop.ini", "Icon\r"}
 PARCIAL = ".parcial"
@@ -127,17 +128,68 @@ def arquivos_ocultos(proj: Projeto):
         return
 
 
+def _podar(atual: Path, subpastas: list[str]) -> None:
+    """O que o `os.walk` da Carta não desce: a `.carta/` e a quarentena de QUALQUER Carta (a desta raiz e as de um
+    sub-projeto, a Carta dentro de outra) e as sombras. ⛔ Antes só a da raiz ficava de fora: a quarentena da Carta de
+    fora levava o `projeto.json` do sub-projeto (achado na 5.2, 2026-11-28)."""
+    e_raiz = (atual / PASTA_INTERNA / "projeto.json").is_file()
+    subpastas[:] = [s for s in subpastas if not s.startswith("._") and s != PASTA_INTERNA
+                    and not (e_raiz and s == QUARENTENA)]
+
+
 def arquivos_do_editor(proj: Projeto):
     """Os arquivos nas pastas do editor (fora da `.carta/` e da quarentena), sem sombras do sistema."""
     for pasta, subpastas, arquivos in os.walk(proj.raiz):
+        _podar(Path(pasta), subpastas)
         atual = Path(pasta)
-        if atual == proj.raiz:
-            subpastas[:] = [s for s in subpastas if s not in (PASTA_INTERNA, QUARENTENA)]
-        subpastas[:] = [s for s in subpastas if not s.startswith("._")]
         for a in arquivos:
             p = atual / a
             if not _ignorado(p):
                 yield p
+
+
+# ⭐ A leitura da Carta fica GUARDADA enquanto as pastas dela não mudam (etapa 5.1, 2026-11-28): numa Carta de 5.000
+#   mídias cada pedido da janela abria os 12.500 arquivos (~0,9 s) — e a Carta não muda entre um clique e outro.
+#   Criar, apagar, mover ou regravar (`gravar_json` troca o arquivo) muda a DATA DA PASTA; é ela a assinatura.
+_MEMO: dict[tuple[str, str], tuple[tuple, object]] = {}
+_TRAVA_MEMO = threading.Lock()
+
+
+def assinatura(proj: Projeto) -> tuple:
+    """A data de cada pasta do editor e da área escondida: mudou uma, muda a assinatura."""
+    marcas = []
+    for pasta, subpastas, arquivos in os.walk(proj.raiz):
+        _podar(Path(pasta), subpastas)
+        try:
+            marcas.append((pasta, os.stat(pasta).st_mtime_ns))
+        except OSError:
+            continue
+        for a in arquivos:          # as bins: regravar troca o arquivo (a pasta muda), mas a data e o tamanho dizem certo
+            if a.endswith(".cartabin") and not a.startswith("._"):
+                try:
+                    st = os.stat(os.path.join(pasta, a))
+                    marcas.append((a, st.st_mtime_ns, st.st_size))
+                except OSError:
+                    pass
+    try:
+        marcas.append((str(proj.ocultas), os.stat(proj.ocultas).st_mtime_ns))
+    except OSError:
+        pass
+    return tuple(marcas)
+
+
+def guardado(proj: Projeto, nome: str, fazer):
+    """`fazer()` uma vez por assinatura da Carta (`nome` separa o que se guarda: referências, itens…)."""
+    chave = (str(proj.raiz), nome)
+    sig = assinatura(proj)
+    with _TRAVA_MEMO:
+        memo = _MEMO.get(chave)
+        if memo and memo[0] == sig:
+            return memo[1]
+    valor = fazer()
+    with _TRAVA_MEMO:
+        _MEMO[chave] = (sig, valor)
+    return valor
 
 
 def quarentena(proj: Projeto, agora: float | None = None) -> list[tuple[Path, Path]]:

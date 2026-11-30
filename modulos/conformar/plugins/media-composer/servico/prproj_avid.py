@@ -91,6 +91,106 @@ def _marcar(mc, seq: str, marcas: list[dict]) -> int:
     return n
 
 
+def _api_de(mob_ids) -> set[str]:
+    """Os MobIDs do pyavb (`str(mob.mob_id)`) na forma da API do MC; o que não converte fica de fora."""
+    from sessao_export import mob_id_da_api
+
+    saida = set()
+    for x in mob_ids or ():
+        try:
+            saida.add(mob_id_da_api(str(x)))
+        except Exception:  # noqa: BLE001 — sem a forma da API, o `completar` pergunta ao MC como antes
+            pass
+    return saida
+
+
+def _hex_da_urn(urn: str) -> str:
+    return str(urn or "").lower().replace("urn:smpte:umid:", "").replace(".", "").replace("-", "")
+
+
+def gerenciados(plano: dict) -> dict:
+    """{arquivo: URN do master} dos planos de MÍDIA GERENCIADA: o segmento traz `master_gerenciado` (a URN que a Carta
+    guardou da bin do Avid) E o índice da pasta (`msmFMID.pmr`) lista o arquivo sob ESSE master. Esses não se linkam:
+    `trazer_gerenciados` pede ao MC o master de verdade (o MESMO MobID) a partir da pasta de mídia. ⛔ Por quê: o
+    `LinkFile` RECUSA a OP-Atom que o próprio MC criou ("cannot be linked", `ErrorType` 66 — 8 arquivos da PRODA_CORTE
+    pela Carta, 2026-11-27), e linkar 85 OP-Atom custava minutos. O que o índice não confirma segue pelo link."""
+    from avb_export import do_prproj
+    from media import pmr
+
+    indices: dict[str, dict[str, str]] = {}
+    achados: dict[str, str] = {}
+    for s in plano["segmentos"]:
+        urn, arq = s.get("master_gerenciado"), s.get("mob_id")
+        if not urn or not arq or arq in achados or str(arq).startswith(do_prproj.OFFLINE):
+            continue
+        pasta = os.path.dirname(str(arq))
+        if pasta not in indices:
+            indices[pasta] = {n: _hex_da_urn(m) for n, _e, m in pmr.ler_registros(os.path.join(pasta, "msmFMID.pmr"))}
+        if indices[pasta].get(os.path.basename(str(arq))) == _hex_da_urn(urn):
+            achados[str(arq)] = urn
+    return achados
+
+
+def trazer_gerenciados(mc, achados: dict, destino: str, p) -> tuple[dict, list, set]:
+    """Os masters da mídia gerenciada na `_MIDIAS` (`destino`, relativa, ABERTA) pelo `CreateClipsFromAvidMediaFilesFolder`
+    — uma chamada por pasta, com a pasta em caminho ABSOLUTO e os arquivos só pelo NOME (medido no MC 25.12 Mac,
+    2026-11-27: a pasta relativa ao volume dá "Media file folder doesn't exist"; os 5 canais do C11 P1-T002 viraram UM
+    master com o MobID da bin de origem, em 1 s). ⛔ Ele traz TODO master do banco de mídia que usa os arquivos pedidos,
+    não só o da Carta: um arquivo deu 2 masters, e a PRODA_CORTE deu 931 (17 versões do mesmo clipe sobre os mesmos
+    arquivos) — o terceiro valor são os que SOBRAM, que `_so_os_pedidos` tira da `_MIDIAS`. Devolve ({arquivo: MobID},
+    [arquivos que não vieram: vão pelo link], {hex dos masters que sobram})."""
+    from avb.mobid import MobID
+
+    por_pasta: dict[str, list[str]] = {}
+    for arq in achados:
+        por_pasta.setdefault(os.path.dirname(arq), []).append(arq)
+    for k, (pasta, arqs) in enumerate(sorted(por_pasta.items())):
+        p("trazendo a mídia do Avid", k, len(por_pasta), os.path.basename(pasta))
+        try:
+            mc._chamar("CreateClipsFromAvidMediaFilesFolder", _timeout=120, bin_path=destino, media_folder_path=pasta,
+                       media_file_path=[os.path.basename(a) for a in arqs])
+        except Exception as e:  # noqa: BLE001 — a pasta que falha vai pelo link
+            log.warning("o MC não trouxe os clipes de %s (%s): vão pelo link", pasta, e)
+    na_bin = set()
+    for _ in range(10):                                    # o MC cria os masters logo depois de responder
+        na_bin = {_hex_da_urn(i.mob_id) for i in mc.itens_da_bin(destino, ("masterClips",))}
+        if all(_hex_da_urn(u) in na_bin for u in achados.values()):
+            break
+        time.sleep(0.5)
+    mapa, voltam = {}, []
+    pedidos = {_hex_da_urn(u) for u in achados.values()}
+    for arq, urn in achados.items():
+        h = _hex_da_urn(urn)
+        if h in na_bin:
+            mapa[arq] = MobID("urn:smpte:umid:" + ".".join(h[i:i + 8] for i in range(0, 64, 8)))
+        else:
+            voltam.append(arq)
+    return mapa, voltam, na_bin - pedidos
+
+
+def _so_os_pedidos(fm, sobram: set) -> int:
+    """Tira da `_MIDIAS` aberta (`fm`) os masters que o `CreateClips` trouxe sem ser pedidos (`sobram`, hex) e o que só
+    eles usam. Devolve quantos masters saíram."""
+    from relink_avb import _alcancaveis
+
+    if not sobram:
+        return 0
+    itens = fm.content.property_data.get("items") or []
+    fora = [it.mob for it in itens if getattr(it, "mob", None) is not None
+            and getattr(it.mob, "mob_type", "") == "MasterMob" and _hex_da_urn(str(it.mob.mob_id)) in sobram]
+    if not fora:
+        return 0
+    lixo = set().union(*(_alcancaveis(fm, m) for m in fora))
+    ficam = [it.mob for it in itens if getattr(it, "mob", None) is not None and it.mob not in fora]
+    usados = set().union(*(_alcancaveis(fm, m) for m in ficam)) if ficam else set()
+    lixo -= usados
+    fm.content.property_data["items"] = [it for it in itens
+                                         if str(getattr(getattr(it, "mob", None), "mob_id", "")) not in lixo]
+    if getattr(fm.content, "_mob_dict", None):
+        fm.content._mob_dict = {k: x for k, x in fm.content._mob_dict.items() if str(k) not in lixo}
+    return len(fora)
+
+
 def montar(mc, analise: dict, pasta_projeto: str, pasta_trabalho: str, nome_bin: str, nome_seq: str,
            progresso: Progresso | None = None, decididos: dict | None = None, ids: dict | None = None,
            reescalar: dict | None = None) -> dict:
@@ -118,13 +218,17 @@ def montar(mc, analise: dict, pasta_projeto: str, pasta_trabalho: str, nome_bin:
     plano = do_prproj.planejar(analise)
     if ids is not None:
         do_prproj.redirecionar(plano, {ids[mid]: (decididos or {}).get(mid) for mid in ids})
+    # a mídia GERENCIADA indexada pelo MC não se linka: o MC traz o master dela (`gerenciados`, `trazer_gerenciados`)
+    externos = gerenciados(plano)
+    devolver = {arq: (plano["video"].pop(arq, None), plano["audio"].pop(arq, None)) for arq in externos}
     marcas = do_prproj.ajustar_escalas(plano, analise, reescalar)
     marcas += do_prproj.marcas_de_duvida(plano, analise)
     fps = plano["fps"]
     pedidos = {"video": len(plano["video"]), "audio": len(plano["audio"]), "ausentes": len(plano["ausentes"]),
                # o mesmo arquivo como imagem e som é UM master (a lista de mídias conta assim)
-               "arquivos": len(set(plano["video"]) | set(plano["audio"]) | set(plano["ausentes"]))}
-    if not (plano["video"] or plano["audio"] or plano["ausentes"]):
+               "arquivos": len(set(plano["video"]) | set(plano["audio"]) | set(plano["ausentes"])),
+               "gerenciados": len(set(externos.values()))}
+    if not (plano["video"] or plano["audio"] or plano["ausentes"] or externos):
         raise ValueError("a sequência não tem plano com mídia — nada a montar")
 
     raiz = Path(pasta_projeto)
@@ -143,6 +247,13 @@ def montar(mc, analise: dict, pasta_projeto: str, pasta_trabalho: str, nome_bin:
     p("preparando a bin", 0, 1, nome_midias)
     acoes.criar_bin(nome_midias, sub)
     destino = f"{sub}/{midias.name}" if sub else midias.name    # ⛔ relativo ao projeto (relink_avb.aplicar)
+    mapa_gerenciado, voltam, sobram = trazer_gerenciados(mc, externos, destino, p) if externos else ({}, [], set())
+    for arq in voltam:                                         # o que o MC não trouxe: pelo link, como sempre
+        v0, a0 = devolver[arq]
+        if v0 is not None:
+            plano["video"][arq] = v0
+        if a0 is not None:
+            plano["audio"][arq] = a0
     v = trazer_video(mc, acoes, {a: a for a in plano["video"]}, destino, midias, projeto, (str(midias),),
                      pasta_trabalho, nome_bin, fps, p)
     falhas = list(v["falhas"])
@@ -157,7 +268,7 @@ def montar(mc, analise: dict, pasta_projeto: str, pasta_trabalho: str, nome_bin:
             falhas.append({"arquivo": nome, "erro": erro})
 
     # ── 3) o que não virou master fica OFFLINE no lugar (nunca vazio) ─────────────────────────────────────────
-    mapa = {**v["mapa"], **{a: m for a, m in r_audio["mapa"].items() if m}}
+    mapa = {**v["mapa"], **{a: m for a, m in r_audio["mapa"].items() if m}, **mapa_gerenciado}
     sem = [a for a in list(plano["video"]) + list(plano["audio"]) if a not in mapa]
     do_prproj.sem_master(plano, sem)
     specs, _handle = do_prproj.specs_offline(plano)
@@ -176,8 +287,10 @@ def montar(mc, analise: dict, pasta_projeto: str, pasta_trabalho: str, nome_bin:
             with topen(cbin) as fo:
                 for m in fo.content.mobs:
                     if str(m.mob_id) not in tem:
-                        fm.content.add_mob(materialize(fm, serialize(m)))
+                        # o som só com o conform: o offline na taxa da MÍDIA (`media_bin.spec_do_offline`)
+                        fm.content.add_mob(materialize(fm, media_bin.spec_do_offline(cbin, m)))
                         tem.add(str(m.mob_id))
+        sobraram = _so_os_pedidos(fm, sobram)
         from relink_avb import _bin_ref
 
         for m in fm.content.mastermobs():
@@ -256,6 +369,11 @@ def montar(mc, analise: dict, pasta_projeto: str, pasta_trabalho: str, nome_bin:
         # os números que o cartão do relink já mostra
         "masters_pedidos": pedidos["arquivos"],
         "masters_online": len(mapa),
+        # os masters ONLINE da _MIDIAS, no MobID da API: quem copia para a bin do editor (a Carta, `completar`) esconde
+        # estes sem perguntar ao MC master por master (`GetMobInfo`: ~0,7 s cada, ~75 s na PRODA, 2026-11-28)
+        "online_api": sorted(_api_de(online)),
+        # a mídia GERENCIADA trazida pelo MC (o master com o MobID da origem, sem LinkFile)
+        "pelo_mobid": len({str(m) for m in mapa_gerenciado.values()}), "sobraram": sobraram,
         # os planos da timeline que apontam para um master online (o "N clipes na timeline" do cartão)
         "segmentos_cobertos": sum(1 for x in plano["segmentos"] if x.get("mob_id") in mob_hex
                                   and not (x.get("is_gap") or x.get("is_transition") or x.get("is_effect"))),

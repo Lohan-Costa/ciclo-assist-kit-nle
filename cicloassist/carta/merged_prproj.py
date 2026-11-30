@@ -383,15 +383,18 @@ def escrever(R: ET.Element, por: dict, m: dict, nome: str, camera_mc: ET.Element
                         tirar_itens |= {ti.get("ObjectRef") for ti in tr.findall("./ClipTrack/ClipItems/TrackItems/TrackItem")}
                     lista.remove(x)
         for e in novos:
+            # ⚠️ um inlet sem `Sources` (ou um Link sem itens) não tem o que tirar — o CORTE (PRODA_CORTE.00.2, 23.6,
+            #   2026-11-29) tinha um e a timeline inteira caía com "'NoneType' object is not iterable"
             if e.tag == "AudioTrackInlet":         # a master do mix lista as trilhas: as que saíram saem daqui também
                 fontes = e.find("Sources")
-                for x in list(fontes):
+                for x in list(fontes) if fontes is not None else []:
                     if int(x.get("Index", "0")) >= n:
                         fontes.remove(x)
             if e.tag == "Link":
-                for x in list(e.find("./TrackItemGroup/TrackItems")):
+                itens = e.find("./TrackItemGroup/TrackItems")
+                for x in list(itens) if itens is not None else []:
                     if x.get("ObjectRef") in tirar_itens:
-                        e.find("./TrackItemGroup/TrackItems").remove(x)
+                        itens.remove(x)
     # 4b. ⛔⛔ a sequência interna NÃO herda do molde a posição das trilhas nem o quadro (autor, 2026-11-15, na
     #     reimportação da PRODA_CORTE.00.2 pelo modelo da calibragem): o merged sintético tem o vídeo em 3,587 s e o som
     #     até 0,959 s (o "Mesclar clipes" por TC alinhou assim) e quadro 320×180 — o merged saía com sobra preta no

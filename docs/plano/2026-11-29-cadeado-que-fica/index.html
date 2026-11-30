@@ -1,0 +1,262 @@
+<!-- página: https://claude.ai/artifact/6dWwnJu7UEPGz1jXjb7MjC (usa tema.css ao lado) · repositório: docs/plano/2026-11-29-cadeado-que-fica/proposta.md -->
+<title>O cadeado da Carta</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@400..700&display=swap">
+<link rel="stylesheet" href="tema.css">
+<style>
+/* Layout: capa escura do DS e seções em coluna; os desenhos da janela usam o DS, e os cadeados usam as DUAS cores da
+   própria janela da Carta (--ok e --err do carta.css), que é onde eles vão morar */
+:root { --app-ok: #1d9e75; --app-err: #e24b4a; --app-sel: #ddf0ed; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --app-ok: #3cc497; --app-err: #f07474; --app-sel: #15302D; } }
+:root[data-theme="dark"] { --app-ok: #3cc497; --app-err: #f07474; --app-sel: #15302D; }
+
+.tabela table { min-width: 640px; }
+.tabela td.bom { color: var(--teal-strong); font-weight: 600; }
+.tabela td.alerta { color: var(--amber-strong); font-weight: 600; }
+.tabela td.neutro { color: var(--ink-muted); }
+
+.cad { display: inline-block; width: 12px; height: 14px; flex: none; vertical-align: -2px; }
+.cad.meu { color: var(--app-ok); } .cad.outro, .cad.parado { color: var(--app-err); }
+
+/* miniatura da janela */
+.janela { border: 2px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--surface-card); min-width: 0; }
+.janela .topo { display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: var(--surface-dark); color: var(--on-dark-muted);
+  font: 500 12px var(--mono); letter-spacing: .5px; white-space: nowrap; overflow: hidden; }
+.janela .topo b { color: var(--on-dark); font-weight: 500; }
+.bolas { display: flex; gap: 5px; flex: none; } .bolas i { width: 9px; height: 9px; border-radius: 50%; background: var(--slate); opacity: .6; }
+.janela .titulo { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.janela .titulo b { font: 600 15px var(--display); } .janela .titulo span.m { font-size: 13px; color: var(--ink-muted); }
+.faixa { display: flex; align-items: center; gap: 10px; padding: 9px 14px; font-size: 14px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.faixa.verm { background: var(--amber-soft); } .faixa.verde { background: var(--teal-tint); }
+.faixa .bt { margin-left: auto; font: 500 13px var(--text); padding: 4px 10px; border-radius: 6px; border: 1.5px solid var(--teal-strong); background: var(--surface-card); color: var(--teal-strong); white-space: nowrap; }
+.faixa .bt.cinza { border-color: var(--line); color: var(--ink-muted); }
+.corpo-j { display: grid; grid-template-columns: 180px 1fr 1fr; min-height: 190px; }
+@media (max-width: 640px) { .corpo-j { grid-template-columns: 1fr; } .corpo-j .lat { display: none; } }
+.lat { background: var(--surface-dark); color: var(--on-dark-muted); padding: 10px; display: grid; gap: 4px; align-content: start; font-size: 13px; }
+.lat .rot { font: 500 10.5px var(--mono); letter-spacing: 1.5px; color: var(--on-dark-muted); margin-top: 8px; }
+.lat .it { display: flex; align-items: center; gap: 7px; padding: 4px 6px; border-radius: 6px; color: var(--on-dark); }
+.lat .it.novo { outline: 1.5px dashed var(--connector); outline-offset: 1px; }
+.lat .it .x { margin-left: auto; color: var(--on-dark-muted); }
+.col { border-right: 1px solid var(--line); padding: 6px 0; display: grid; align-content: start; }
+.col .p { display: flex; align-items: center; gap: 7px; padding: 5px 12px; font-size: 14px; }
+.col .p.sel { background: var(--app-sel); font-weight: 600; }
+.col .p .env { width: 14px; height: 12px; flex: none; color: var(--teal-strong); }
+.col .p .q { margin-left: auto; font: 12px var(--mono); color: var(--ink-muted); }
+.linhas { display: grid; } .linhas div { display: grid; grid-template-columns: 1fr 110px; gap: 10px; padding: 8px 14px; font-size: 14px; border-bottom: 1px solid var(--line); }
+.linhas code { font: 13px var(--mono); color: var(--ink-muted); } .linhas.cinza { opacity: .55; }
+
+.legenda-cad { display: grid; gap: 10px; }
+.legenda-cad .l { display: grid; grid-template-columns: 44px 1fr; gap: 14px; align-items: center; padding: 12px 16px; border: 2px solid var(--line); border-radius: 10px; background: var(--surface-card); }
+.legenda-cad .l .cad { width: 18px; height: 21px; justify-self: center; }
+.legenda-cad b { font: 600 15px var(--display); }
+
+.opcoes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+.opcoes .card .n { font: 600 13px/1 var(--mono); letter-spacing: 1px; color: var(--ink-muted); }
+.opcoes .card.acao .n { color: var(--teal-strong); }
+.dialogo-m { max-width: 440px; border: 2px solid var(--line); border-radius: 12px; background: var(--surface-card); padding: 18px; display: grid; gap: 10px; box-shadow: 0 10px 28px rgba(0,0,0,.12); }
+.dialogo-m h4 { margin: 0; font: 600 16px var(--display); }
+.dialogo-m .acoes { display: flex; gap: 8px; justify-content: flex-end; }
+.dialogo-m .acoes span { font-size: 14px; padding: 5px 12px; border-radius: 6px; border: 1.5px solid var(--line); }
+.dialogo-m .acoes span.pri { border-color: var(--teal-strong); color: var(--teal-strong); font-weight: 600; }
+.linha-tempo { display: grid; gap: 10px; }
+.passo { display: grid; grid-template-columns: 120px 1fr; gap: 14px; align-items: baseline; padding: 12px 16px; border: 2px solid var(--line); border-radius: 10px; background: var(--surface-card); }
+.passo .q { font: 500 13px var(--mono); color: var(--teal-strong); }
+@media (max-width: 560px) { .passo { grid-template-columns: 1fr; gap: 4px; } }
+.decidido { display: flex; flex-wrap: wrap; gap: 10px; }
+.decidido span { font: 500 12px var(--mono); letter-spacing: 1px; text-transform: uppercase; padding: 6px 10px; border-radius: 6px; border: 1.5px solid var(--teal-strong); color: var(--teal-strong); }
+.decisao .rec { font: 500 12px var(--mono); letter-spacing: 1.5px; text-transform: uppercase; color: var(--teal-strong); }
+</style>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="c-aberto" viewBox="0 0 12 14"><path d="M3.3 6.3V3.6a2.6 2.6 0 0 1 5.2 0v.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><rect x="1" y="6.3" width="10" height="7" rx="1.4" fill="currentColor"/></symbol>
+  <symbol id="c-fechado" viewBox="0 0 12 14"><path d="M3.4 6.3V4.3a2.6 2.6 0 0 1 5.2 0v2" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="1" y="6.3" width="10" height="7" rx="1.4" fill="currentColor"/></symbol>
+  <symbol id="c-parado" viewBox="0 0 12 14"><path d="M3.4 6.3V4.3a2.6 2.6 0 0 1 5.2 0v2" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="1.75" y="7.05" width="8.5" height="5.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
+  <symbol id="env" viewBox="0 0 14 12"><rect x="1.5" y="2" width="11" height="8.5" rx="1" fill="none" stroke="currentColor"/><path d="M1.8 2.6 7 7l5.2-4.4" fill="none" stroke="currentColor"/></symbol>
+</svg>
+
+<header class="capa">
+  <div class="wrap">
+    <div class="eyebrow">Ciclo Assist · Carta · proposta v2 para aprovar</div>
+    <h1>O cadeado da Carta</h1>
+    <div class="barra"></div>
+    <p class="lead">O cadeado <strong>à vista</strong>, como no Media Composer: aberto e verde é seu, fechado e vermelho é de outra pessoa. O <strong>clique vê</strong> a Carta sem travar, o <strong>duplo clique abre</strong> para escrever, e a Carta aberta continua sua enquanto se navega por outras. Quem precisa de uma Carta presa pode <strong>pedir ao dono</strong>. E o app que fecha ou cai deixa de prender as Cartas.</p>
+    <div class="numeros">
+      <div class="numero"><b>30 → 2 min</b><span>para assumir a Carta de um app que sumiu sem avisar</span></div>
+      <div class="numero"><b>0 s</b><span>para retomar a própria Carta deixada nesta máquina</span></div>
+      <div class="numero"><b>5 s</b><span>para o dono ver um pedido, e quem pediu ver a resposta</span></div>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+
+<section>
+  <div class="cab">
+    <div class="eyebrow">Já decidido pelo autor</div>
+    <h2>O que esta versão já assume</h2>
+  </div>
+  <div class="decidido"><span>cadeado à vista, verde aberto · vermelho fechado</span><span>ao lado do envelope da Carta</span><span>parado = 2 min</span></div>
+  <p class="muted">O prazo de 2 min só vale para o app que <strong>sumiu sem avisar</strong> (caiu, máquina desligada, rede caiu). Com o app aberto, a Carta nunca fica parada: ele dá sinal a cada 30 s (hoje 60 s), e quem olha de fora confere a cada 5 s.</p>
+</section>
+
+<section>
+  <div class="cab">
+    <div class="eyebrow">1 · O cadeado na tela</div>
+    <h2>Quatro estados, como os do Media Composer</h2>
+  </div>
+  <div class="legenda-cad">
+    <div class="l"><svg class="cad meu"><use href="#c-aberto"/></svg><span><b>Aberto, verde</b> · a Carta é sua: ler e escrever.</span></div>
+    <div class="l"><svg class="cad outro"><use href="#c-fechado"/></svg><span><b>Fechado, vermelho</b> · está com outra pessoa: dá para ver, puxar para o NLE e relinkar; mudar a Carta, não.</span></div>
+    <div class="l"><svg class="cad parado"><use href="#c-parado"/></svg><span><b>Fechado, vermelho vazado</b> · de outra pessoa, mas o app dela está sem sinal há 2 min: dá para assumir.</span></div>
+    <div class="l"><span></span><span><b>Sem cadeado</b> · livre. O nome fica no lugar de sempre; com cadeado, ele anda um pouco para a direita.</span></div>
+  </div>
+  <figure>
+    <div class="janela" aria-label="Desenho das colunas com os cadeados">
+      <div class="topo"><span class="bolas"><i></i><i></i><i></i></span>2026-11-28 PONTUAL 5.5 › <b>Montagem</b></div>
+      <div class="corpo-j">
+        <div class="lat">
+          <div class="rot">VOLUMES</div><div class="it">SSD</div>
+          <div class="rot">ABERTAS</div>
+          <div class="it novo"><svg class="cad meu"><use href="#c-aberto"/></svg>Montagem<span class="x">×</span></div>
+          <div class="it novo"><svg class="cad meu"><use href="#c-aberto"/></svg>CENA 07<span class="x">×</span></div>
+          <div class="rot">FAVORITOS</div><div class="it">PONTUAL 5.5</div>
+        </div>
+        <div class="col">
+          <div class="p"><svg class="env"><use href="#env"/></svg><svg class="cad meu"><use href="#c-aberto"/></svg>CENA 07</div>
+          <div class="p sel"><svg class="env"><use href="#env"/></svg><svg class="cad meu"><use href="#c-aberto"/></svg>Montagem<span class="q">2</span></div>
+          <div class="p"><svg class="env"><use href="#env"/></svg><svg class="cad outro"><use href="#c-fechado"/></svg>Sons<span class="q">40</span></div>
+          <div class="p"><svg class="env"><use href="#env"/></svg><svg class="cad parado"><use href="#c-parado"/></svg>Trilhas<span class="q">12</span></div>
+          <div class="p"><svg class="env"><use href="#env"/></svg>Diárias<span class="q">310</span></div>
+        </div>
+        <div>
+          <div class="titulo"><svg class="cad meu"><use href="#c-aberto"/></svg><b>Montagem</b><span class="m">2 mídias e itens</span></div>
+          <div class="linhas"><div><span>PRODA_CORTE.00.2</span><code>00:26:29:14</code></div><div><span>11-01-01</span><code>00:04:20:21</code></div></div>
+        </div>
+      </div>
+    </div>
+    <figcaption><b>Colunas, título e lateral</b>O cadeado entre o envelope e o nome; o ponto colorido de hoje (à direita do nome) sai. O mesmo cadeado no título da tabela. Em tracejado âmbar, o que é novo na lateral: <strong>Abertas</strong> (seção 2).</figcaption>
+  </figure>
+</section>
+
+<section>
+  <div class="cab">
+    <div class="eyebrow">2 · Olhar × abrir</div>
+    <h2>No MC várias bins ficam abertas; aqui se vê uma Carta por vez</h2>
+    <p class="muted">A navegação mostra uma Carta por vez, então "estar na tela" e "estar aberta para escrever" precisam ser coisas separadas. Três jeitos:</p>
+  </div>
+  <div class="opcoes">
+    <div class="card">
+      <span class="n">A · CLICAR TRAVA (HOJE)</span>
+      <p>Entrar na Carta já pega o cadeado, e sair solta.</p>
+      <p class="muted">Andar pelas colunas com as setas pega e solta o cadeado de cada Carta do caminho (no NAS, uma gravação a cada passo), e quem só está olhando prende a Carta de quem precisa dela.</p>
+    </div>
+    <div class="card acao">
+      <span class="n">B · CLIQUE VÊ, DUPLO CLIQUE ABRE · RECOMENDADO</span>
+      <p>O clique mostra a Carta em leitura, sem travar nada. <strong>Duplo clique</strong> (ou Enter) abre para escrever: pega o cadeado se estiver livre, e ele fica verde.</p>
+      <p class="muted">Um gesto que escreve numa Carta só vista (soltar do NLE, renomear, relinkar) abre sozinho se ela estiver livre; se for de outra pessoa, a faixa diz e nada muda.</p>
+    </div>
+    <div class="card">
+      <span class="n">C · TRAVA NO PRIMEIRO GESTO QUE ESCREVE</span>
+      <p>Ver é sempre leitura; a primeira mudança pega o cadeado.</p>
+      <p class="muted">Ninguém percebe quando a Carta passou a ser sua, nem quando a de alguém passou a estar presa.</p>
+    </div>
+  </div>
+  <div class="card aviso">
+    <span class="eyebrow">Com B · o modo leitura nunca é surpresa (pergunta do autor)</span>
+    <p>O risco: um clique simples, a pessoa acha que pode escrever e arrasta uma timeline do NLE para descobrir no fim que não pode. Quatro avisos evitam isso:</p>
+    <ul class="limpa">
+      <li><strong>Vendo, sem arraste:</strong> a Carta só vista mostra no título "vendo · duplo clique para editar" (some quando ela abre e o cadeado verde aparece). Sem cadeado e sem marca, ela pareceria liberada.</li>
+      <li><strong>Arrastando sobre a Carta de outra pessoa:</strong> cursor de proibido, a tabela não acende como alvo, e uma etiqueta junto ao ponteiro diz "Só leitura · aberta por usuario". O soltar nunca é a primeira vez que a pessoa descobre.</li>
+      <li><strong>Arrastando sobre a Carta livre, só vista:</strong> a tabela acende normalmente, com a etiqueta "Soltar abre a Carta para você": o gesto pega o cadeado e o que foi solto entra.</li>
+      <li><strong>Se mesmo assim não entrar:</strong> a faixa âmbar diz "Não entrou: a Carta está com usuario" e oferece "Pedir para editar" ali mesmo.</li>
+    </ul>
+  </div>
+  <div class="card acao">
+    <span class="eyebrow">Com B · a Carta aberta continua sua ao mudar de Carta</span>
+    <p>Como as bins abertas do Media Composer: abrir a <code>Montagem</code> e navegar até a <code>CENA 07</code> não solta a <code>Montagem</code>. A lateral ganha <strong>Abertas</strong>, com o cadeado verde em cada uma: o clique leva até ela, o × fecha (solta o cadeado). Fechar o app fecha todas.</p>
+  </div>
+</section>
+
+<section>
+  <div class="cab">
+    <div class="eyebrow">3 · Pedir a Carta ao dono</div>
+    <h2>Quem vê o cadeado vermelho pode pedir</h2>
+    <p class="muted">O pedido é um arquivo ao lado do cadeado (<code>Montagem.cartapedido</code>), na mesma pasta: não precisa de servidor e funciona no NAS do mesmo jeito que o cadeado.</p>
+  </div>
+  <div class="telas duas">
+    <figure>
+      <div class="janela" aria-label="Desenho: quem pede">
+        <div class="topo"><span class="bolas"><i></i><i></i><i></i></span><b>Montagem</b> · janela de ana</div>
+        <div class="titulo"><svg class="cad outro"><use href="#c-fechado"/></svg><b>Montagem</b><span class="m">110 mídias e itens</span></div>
+        <div class="faixa verm"><span><b>Só leitura.</b> Aberta por usuario (MAC-MINI) desde 09:40.</span><span class="bt">Pedir para editar</span></div>
+        <div class="linhas cinza"><div><span>PRODA_CORTE.00.2</span><code>00:26:29:14</code></div></div>
+      </div>
+      <figcaption><b>Quem pede</b>Depois do clique: "Pedido enviado às 10:02, esperando usuario" e "Cancelar pedido".</figcaption>
+    </figure>
+    <figure>
+      <div class="dialogo-m" aria-label="Desenho: o diálogo do dono">
+        <h4>ana pede a Carta Montagem</h4>
+        <p class="muted">ANA-IMAC, às 10:02. Liberar passa a Carta para ela; a sua fica em leitura.</p>
+        <div class="acoes"><span>Manter</span><span class="pri">Liberar</span></div>
+      </div>
+      <figcaption><b>O dono</b>Aparece em até 5 s, por cima da janela da Carta. Liberar: o cadeado passa para quem pediu, que fica verde em até 5 s. Manter: quem pediu vê "usuario manteve a Carta".</figcaption>
+    </figure>
+  </div>
+  <div class="card aviso">
+    <span class="eyebrow">Sem resposta</span>
+    <p>A Carta fica com o dono: o app dele está vivo, ele pode só ter saído da mesa, e tomar a Carta no meio de um trabalho é o risco que o cadeado existe para evitar. Quem pediu vê "pedido às 10:02, sem resposta" e pode cancelar. Se o app do dono sumir, valem os 2 min e o "Assumir".</p>
+  </div>
+</section>
+
+<section>
+  <div class="cab">
+    <div class="eyebrow">4 · Quando o app fecha ou cai</div>
+    <h2>O cadeado que ficava para trás</h2>
+    <p class="muted">Achado em 28/11: fechar e reabrir o app deixava a Carta em "só leitura, aberta por usuario", o próprio editor, por 30 min. O app encerra o serviço à força ao fechar, e o serviço novo não reconhece o cadeado do anterior.</p>
+  </div>
+  <div class="tabela">
+    <table>
+      <thead><tr><th>Situação</th><th>O que acontece</th></tr></thead>
+      <tbody>
+        <tr><td>fechar o app pelo X</td><td class="bom">o app pede ao serviço para sair e espera até 3 s: os cadeados são soltos e ficam livres na hora para todos</td></tr>
+        <tr><td>o app caiu ou foi forçado a sair, nesta máquina</td><td class="bom">ao reabrir, a Carta é retomada na hora, com um aviso discreto e o fato no diário (o cadeado passa a guardar o processo do serviço; morto = sobra)</td></tr>
+        <tr><td>outro processo desta máquina gravando (o motor do Conformar)</td><td class="neutro">vermelho por segundos, como hoje: nada é tomado de quem está gravando</td></tr>
+        <tr><td>o app de outra máquina sumiu</td><td class="alerta">vermelho vazado depois de 2 min, com "Assumir a Carta"</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section>
+  <div class="cab">
+    <div class="eyebrow">Como se prova</div>
+    <h2>A sequência, pilotada no Mac (o Windows na 5.7)</h2>
+  </div>
+  <div class="linha-tempo">
+    <div class="passo"><span class="q">ver</span><span>Clicar numa Carta e andar com as setas: nenhum <code>.cartalck</code> nasce no disco, nenhum cadeado aparece.</span></div>
+    <div class="passo"><span class="q">abrir</span><span>Duplo clique: o <code>.cartalck</code> nasce, o cadeado verde aparece na coluna, no título e em Abertas.</span></div>
+    <div class="passo"><span class="q">arrastar</span><span>Arrastar uma timeline do MC sobre uma Carta de outra pessoa: cursor de proibido e a etiqueta "Só leitura" antes de soltar; sobre uma Carta livre só vista: "Soltar abre a Carta para você", e ao soltar ela fica verde e a timeline entra.</span></div>
+    <div class="passo"><span class="q">manter</span><span>Navegar para outra Carta: a primeira continua verde em Abertas; o × dela solta o cadeado.</span></div>
+    <div class="passo"><span class="q">pedir</span><span>Um segundo "usuário" de teste pede: o diálogo aparece; Liberar passa o cadeado, Manter não; sem resposta, nada muda.</span></div>
+    <div class="passo"><span class="q">cair</span><span>Matar o serviço à força: reabrir retoma a Carta, com o aviso. Outra máquina sem sinal: "Assumir" em 2 min.</span></div>
+    <div class="passo"><span class="q">fechar</span><span>Fechar o app pelo X: o <code>.cartalck</code> some do disco em até 3 s.</span></div>
+  </div>
+</section>
+
+<section>
+  <div class="cab">
+    <div class="eyebrow">Decisões pendentes</div>
+    <h2>Seis perguntas antes de construir</h2>
+  </div>
+  <div class="grade">
+    <div class="card decisao"><span class="rec">1 · recomendado: B</span><p>Olhar × abrir: B (clique vê, duplo clique abre), A (clicar trava, como hoje) ou C (trava no primeiro gesto que escreve).</p></div>
+    <div class="card decisao"><span class="rec">2 · recomendado: sim</span><p>"Abertas" na lateral, com a Carta seguindo sua enquanto se navega por outras.</p></div>
+    <div class="card decisao"><span class="rec">3 · recomendado: fica com o dono</span><p>Pedido sem resposta: a Carta fica com o dono, ou passa para quem pediu depois de um tempo.</p></div>
+    <div class="card decisao"><span class="rec">4 · recomendado: sozinho, com aviso</span><p>Retomar a própria Carta deixada nesta máquina sozinho, ou perguntar antes.</p></div>
+    <div class="card decisao"><span class="rec">5 · recomendado: sim</span><p>Fechar o app solta os cadeados, com até 3 s a mais no fechamento.</p></div>
+    <div class="card decisao"><span class="rec">6 · recomendado: continua "outro"</span><p>A mesma pessoa noutra máquina (o Mac e o Windows do mesmo editor): daqui não se sabe se o app de lá está aberto.</p></div>
+  </div>
+</section>
+
+<footer class="rodape"><span>Ciclo Assist · Carta Aberta · proposta v2 · 2026-11-29</span><span>repositório: <code>docs/plano/2026-11-29-cadeado-que-fica/</code></span></footer>
+</main>

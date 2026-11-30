@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Carta nos dois sentidos</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@400..700&display=swap">
+<link rel="stylesheet" href="tema.css">
+</head><body>
+
+<header class="capa"><div class="wrap">
+  <p class="eyebrow">Ciclo Assist · Carta Aberta · plano de 27/11/2026</p>
+  <h1>Não importa quem manda nem quem recebe</h1>
+  <div class="barra"></div>
+  <p class="lead">Media Composer, Premiere e Resolve mandam timeline e mídia para a Carta e recebem dela, livremente.
+    O Baselight só recebe (decisão do autor). Hoje faltam três dos sete sentidos.</p>
+  <div class="numeros">
+    <div class="numero"><b>4</b><span>sentidos que já funcionam</span></div>
+    <div class="numero"><b>3</b><span>que faltam: → MC, → Resolve, Resolve →</span></div>
+    <div class="numero"><b>0</b><span>escritores novos: os do Conformar servem</span></div>
+  </div>
+</div></header>
+
+<main class="wrap">
+
+<section>
+  <div class="cab"><p class="eyebrow">Onde está hoje</p><h2>Quatro sentidos de pé, três a fazer</h2></div>
+  <div class="tabela"><table><thead><tr><th>NLE</th><th>Mandar para a Carta</th><th>Receber da Carta</th></tr></thead>
+  <tbody>
+    <tr><td><strong>Media Composer</strong></td><td><i class="marca certo">ok</i> mídia e timeline da bin</td><td><i class="marca">–</i> a C4, nunca feita</td></tr>
+    <tr><td><strong>Premiere</strong></td><td><i class="marca certo">ok</i> mídia, timeline, merged, multicâmera, subclipe</td><td><i class="marca certo">ok</i></td></tr>
+    <tr><td><strong>Resolve</strong></td><td><i class="marca">–</i></td><td><i class="marca">–</i> o Magic Link do Conformar é outro formato</td></tr>
+    <tr><td><strong>Baselight</strong></td><td>não precisa</td><td><i class="marca certo">ok</i></td></tr>
+  </tbody></table></div>
+</section>
+
+<section>
+  <div class="cab"><p class="eyebrow">O desenho</p><h2>A Carta usa o que o Conformar já escreve e lê</h2>
+    <p class="muted">A entrega ao Premiere já funciona assim: a timeline da Carta vira a lista de planos, e o escritor escreve.</p></div>
+  <div class="grade">
+    <div class="card acao"><span class="selo">→ MC</span><h3>Carta → Media Composer</h3>
+      <p>A lista de planos vai para a montagem que o Premiere → Avid já usa: masters linkados pelo MC e o que não é achado
+        offline, à vista. A forma é a pedida: a OP-Atom quando a Carta a tem nesta máquina; senão o arquivo linkado.</p></div>
+    <div class="card acao"><span class="selo">→ Resolve</span><h3>Carta → Resolve</h3>
+      <p>A lista de planos vira DRT pelo escritor do Conformar (rampa, cor do MC, títulos) e entra pela API, com a mídia no
+        Media Pool antes.</p></div>
+    <div class="card acao"><span class="selo">Resolve →</span><h3>Resolve → Carta</h3>
+      <p>A timeline aberta é lida pela API, ou por um DRT/AAF exportado pela API: mede-se qual dá mais fiel. A mídia vem
+        dos caminhos do Media Pool.</p></div>
+  </div>
+</section>
+
+<section>
+  <div class="cab"><p class="eyebrow">A ordem</p><h2>Cada etapa útil sozinha</h2></div>
+  <div class="provas">
+    <div class="prova"><span class="n">1</span><div class="corpo"><p class="pergunta">Carta → MC (C4)</p><p>Pronto quando a C07 do Premiere abre no MC online, corte a corte, e os casos do laboratório batem (cortes e som, velocidade, rampas, dissolves).</p></div></div>
+    <div class="prova"><span class="n">2</span><div class="corpo"><p class="pergunta">Carta → Resolve</p><p>Os mesmos casos.</p></div></div>
+    <div class="prova"><span class="n">3</span><div class="corpo"><p class="pergunta">Resolve → Carta</p><p>Os mesmos casos e a volta: Resolve → Carta → MC e → Premiere idênticos.</p></div></div>
+    <div class="prova"><span class="n">4</span><div class="corpo"><p class="pergunta">A matriz completa</p><p>Cada sentido × caso na matriz de cobertura do quadro; o Windows depois.</p></div></div>
+    <div class="prova"><span class="n">5</span><div class="corpo"><p class="pergunta">As tarjas por cima</p><p>O tráfego do teste das tarjas passa a ser pela Carta, nos dois sentidos.</p></div></div>
+  </div>
+</section>
+
+<section>
+  <div class="cab"><p class="eyebrow">Como o editor recebe</p><h2>Arrastar da Carta para a bin, com o botão de garantia</h2>
+    <p class="muted">Decisão do autor: o ideal é puxar da janela da Carta direto para uma bin. A opção “Importar para o Media
+      Composer” fica, com um pop-up: uma bin do projeto ou uma nova.</p></div>
+  <div class="grade">
+    <div class="card"><span class="selo">S1</span><h3>O arrasto do próprio MC</h3><p>A sequência escrita por nós numa bin
+      aberta pela API, e o arrasto levando o MobID dela, no formato que o MC usa entre as bins dele. Se ele aceitar, copia a
+      sequência para a bin de destino: o mais nativo.</p></div>
+    <div class="card"><span class="selo">S2</span><h3>Um arquivo de bin</h3><p>A entrega pronta, em <code>.avb</code>, solta na
+      bin. Mede-se o que o MC faz: abre, copia ou recusa.</p></div>
+    <div class="card"><span class="selo">S3</span><h3>Um AAF</h3><p>Solto na bin, o MC importa. O risco é o modal que trava a
+      API.</p></div>
+    <div class="card acao"><span class="selo">Botão</span><h3>Importar para o Media Composer</h3><p>O pop-up oferece as bins do
+      projeto (lidas pela API) ou uma nova, com o nome da timeline. Na bin existente: fechar, escrever ao lado e reabrir,
+      com a identidade dela preservada. O mesmo par vale para o Premiere e o Resolve.</p></div>
+  </div>
+  <p class="muted">O arrasto da janela para fora nunca foi medido: hoje ela só recebe. Vale o primeiro jeito que funcionar
+    nos dois sistemas; o botão funciona em qualquer caso.</p>
+</section>
+
+<section>
+  <div class="cab"><p class="eyebrow">Decisão do autor</p><h2>O que fica à vista na bin</h2>
+    <p class="muted">Os masters entram na mesma bin. À vista fica só o que o editor precisa ver; o resto vai oculto, como a
+      timeline já faz.</p></div>
+  <div class="tabela"><table><thead><tr><th>O que chega</th><th>Media Composer</th><th>Premiere</th><th>Resolve</th></tr></thead>
+  <tbody>
+    <tr><td><strong>Timeline</strong></td><td>Os masters na mesma bin: ocultos os online, à vista só os offline</td><td>Igual, com os masters numa pasta oculta junto da timeline</td><td>Tudo à vista (não há oculto); as mídias numa subpasta</td></tr>
+    <tr><td><strong>Mídia solta</strong></td><td>Todas à vista</td><td>Todas à vista</td><td>Todas à vista</td></tr>
+    <tr><td><strong>Item composto</strong><br><span class="muted">subclipe, multicâmera, group, merged</span></td><td>Só o item à vista; as mídias dele ocultas</td><td>Idem</td><td>O item à vista; as mídias na subpasta</td></tr>
+  </tbody></table></div>
+  <p class="muted">A medir: como o Premiere grava um item oculto no projeto e se a API consegue ocultá-lo; o banco ainda não
+    tem isso.</p>
+</section>
+
+<footer class="rodape"><span>Ciclo Assist · Carta Aberta nos dois sentidos</span><span>Plano de 27/11/2026</span></footer>
+</main>
+</body></html>

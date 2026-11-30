@@ -572,7 +572,7 @@ def rota_oficina_salvar(pedido: Pedido) -> Resposta:
     return Resposta.de_json({"ok": True, "nome": destino.stem})
 
 
-@rota("POST", "/oficina/exportar")
+@rota("POST", "/oficina/exportar", paciente=True)
 def rota_oficina_exportar(pedido: Pedido) -> Resposta:
     """N6: grava o fluxo na pasta que o editor escolher no diálogo do sistema."""
     from . import posicoes_dos_fluxos as _posicoes
@@ -595,7 +595,7 @@ def rota_oficina_exportar(pedido: Pedido) -> Resposta:
     return Resposta.de_json({"ok": True, "caminho": str(destino)})
 
 
-@rota("POST", "/oficina/importar")
+@rota("POST", "/oficina/importar", paciente=True)
 def rota_oficina_importar(_: Pedido) -> Resposta:
     """N6: o editor escolhe o arquivo no diálogo do sistema. ⛔ Só a escolha dele abre o disco, e o fluxo importado não roda: ele aparece nos nodes."""
     from . import posicoes_dos_fluxos as _posicoes
@@ -636,6 +636,19 @@ def rota_oficina_posicoes(pedido: Pedido) -> Resposta:
         return Resposta.de_json({"ok": False, "erro": str(e)}, 400)
     except OSError as e:
         return Resposta.de_json({"ok": False, "erro": f"não consegui gravar: {e}"}, 500)
+    return Resposta.de_json({"ok": True})
+
+
+@rota("POST", "/servico/sair")
+def rota_servico_sair(_: Pedido) -> Resposta:
+    """O app fechando PEDE para o serviço sair (2026-11-29): ele solta os cadeados das bins e encerra. Antes o app só
+    matava o processo (`kill`) e os cadeados ficavam para trás — a bin voltava "aberta por" o próprio editor. O app
+    espera até 3 s e, se o serviço não saiu, encerra à força como antes."""
+    from . import aplicativo
+    ev = aplicativo.PARAR
+    if ev is None:
+        return Resposta.de_json({"ok": False, "motivo": "este serviço não foi aberto pelo app"})
+    threading.Timer(0.2, ev.set).start()           # a resposta sai antes
     return Resposta.de_json({"ok": True})
 
 
@@ -1772,7 +1785,7 @@ _CAMINHO_COMPLETO = ("Escreva o caminho completo da pasta (D:\\Cache no Windows,
                      "/Volumes/Disco/Cache no Mac), ou use o botão de escolher pasta.")
 
 
-@rota("POST", "/escolher-pasta")
+@rota("POST", "/escolher-pasta", paciente=True)
 def rota_escolher_pasta(_: Pedido) -> Resposta:
     """Abre o seletor de pastas do sistema e devolve o que o editor escolheu.
 
@@ -2145,7 +2158,7 @@ def _pastas_de_midia() -> list[str]:
     return achadas
 
 
-@rota("POST", "/vetores/pasta")
+@rota("POST", "/vetores/pasta", paciente=True)
 def rota_apontar_pasta(_: Pedido) -> Resposta:
     """O editor aponta uma pasta de mídia que a gente não acharia sozinho.
 
@@ -3426,7 +3439,7 @@ def rota_receitas(_: Pedido) -> Resposta:
     return Resposta.de_json({"receitas": [{**r.para_a_janela(), "ia": _grafo.custo_de_ia(r.passos), "distintivo": distintivos.get(r.nome, "")} for r in receitas]})
 
 
-@rota("POST", "/receitas/escolher")
+@rota("POST", "/receitas/escolher", paciente=True)
 def rota_receitas_escolher(pedido: Pedido) -> Resposta:
     """O diálogo do SISTEMA para um parâmetro de caminho — e a escolha AUTORIZA o que veio.
 

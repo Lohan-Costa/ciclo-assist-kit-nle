@@ -13,8 +13,10 @@ from pathlib import Path
 
 import pytest
 
+
 from cicloassist.carta import anexar, diario, projeto, referencias
 from cicloassist.carta.projeto import CartaErro
+from _bins_de_teste import bin_  # noqa: E402
 
 
 @pytest.fixture
@@ -94,7 +96,7 @@ IDENT = {"nome_da_fonte": "A002_C003", "tipo": "video", "tc": "03:14:14:17", "fp
 
 
 def test_referencia_idempotente_e_sem_sobrescrever(proj):
-    (proj.raiz / "Diarias" / "D01").mkdir(parents=True)
+    bin_(proj, "Diarias/D01")
     p1, d1 = referencias.criar(proj, "Diarias/D01", "A002_C003", IDENT, {"nle": "avid", "forma": "avid"})
     p2, d2 = referencias.criar(proj, "Diarias/D01", "A002_C003", IDENT, {"nle": "avid", "forma": "avid"})
     assert p1 == p2 and d1["id"] == d2["id"]
@@ -110,12 +112,12 @@ def test_referencia_pede_pasta_existente_e_dentro_do_projeto(proj):
         referencias.criar(proj, "..", "x", IDENT, {})
 
 
-def test_editor_move_a_referencia_e_ela_continua(proj):
-    (proj.raiz / "D01").mkdir()
+def test_a_bin_movida_pelo_finder_continua(proj):
+    b = bin_(proj, "D01")
     (proj.raiz / "Outra").mkdir()
     p, d = referencias.criar(proj, "D01", "A002_C003", IDENT, {})
-    shutil.move(str(p), str(proj.raiz / "Outra" / "renomeada.ref.json"))
-    assert [x["id"] for _, x in referencias.todas(proj)] == [d["id"]]
+    shutil.move(str(b), str(proj.raiz / "Outra" / "renomeada.cartabin"))
+    assert [(c.parent.name, x["id"]) for c, x in referencias.todas(proj)] == [("renomeada.cartabin", d["id"])]
 
 
 def test_onde_no_mac(monkeypatch):
@@ -140,13 +142,13 @@ def test_quarentena(proj):
     velho = d / "abandonado.ref.json.parcial"
     velho.write_text("{")
     os.utime(velho, (time.time() - 3 * 86400,) * 2)
-    (proj.raiz / "Vazia").mkdir()
+    bin_(proj, "Vazia")
     movidos = {de.name: para for de, para in projeto.quarentena(proj)}
     assert set(movidos) == {"video.mp4", "abandonado.ref.json.parcial"}
     assert movidos["video.mp4"].relative_to(proj.raiz).parts[0] == "Quarentena"
     assert movidos["video.mp4"].parts[-2:] == ("Diarias", "video.mp4")
     assert (d / "._video.mp4").exists() and (d / "a.ref.json").exists() and (d / "outra.ref.json.parcial").exists()
-    assert (proj.raiz / "Vazia").is_dir()
+    assert (proj.raiz / "Vazia.cartabin").is_file()                # a bin é nossa: fica
     assert not (proj.raiz / ".carta" / "projeto.json").parent.joinpath("x").exists()
     assert projeto.quarentena(proj) == []                     # a quarentena não é varrida de novo
 
@@ -160,7 +162,7 @@ def _video(caminho, tc, segundos=2, fps="24000/1001"):
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="sem ffmpeg")
 def test_mandar_e_anexar(proj, tmp_path):
-    (proj.raiz / "D01").mkdir()
+    bin_(proj, "D01")
     avid, trab, outro = tmp_path / "MXF", tmp_path / "MP4", tmp_path / "MP4B"
     for p in (avid, trab, outro):
         p.mkdir()
@@ -197,7 +199,7 @@ def test_a_forma_com_acento_nao_entra_duas_vezes(proj, tmp_path):
     """O caminho AMA da bin vem NFC; o do disco (exFAT no Mac) pode vir NFD — é o MESMO arquivo (B30 `CENA_AÇÃO`,
     2026-11-26: a forma `original` entrava duas vezes)."""
     import unicodedata
-    (proj.raiz / "D01").mkdir()
+    bin_(proj, "D01")
     _, ref = referencias.criar(proj, "D01", "CENA", {"nome_da_fonte": "CENA_AÇÃO", "tipo": "video"}, {})
     arq = tmp_path / unicodedata.normalize("NFC", "CENA_AÇÃO.mov")
     arq.write_bytes(b"x")
@@ -249,8 +251,8 @@ def test_rotas_da_carta(tmp_path, monkeypatch):
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="sem ffmpeg")
 def test_a_mesma_midia_pelos_dois_nles_e_uma_referencia(proj, tmp_path):
     """Mandar pelo Avid e depois pelo Premiere (ou o contrário) acrescenta a FORMA à referência que já existe."""
-    (proj.raiz / "D01").mkdir()
-    (proj.raiz / "OUTRA").mkdir()
+    bin_(proj, "D01")
+    bin_(proj, "OUTRA")
     _video(tmp_path / "A001_C001.mov", "10:00:00:00")
     _video(tmp_path / "A001_C001.mp4", "10:00:00:00")
     anexar.mandar_arquivos(proj, "D01", [tmp_path / "A001_C001.mov"], "avid", "avid")
@@ -263,7 +265,7 @@ def test_a_mesma_midia_pelos_dois_nles_e_uma_referencia(proj, tmp_path):
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="sem ffmpeg")
 def test_desempate_pelo_conteudo(proj, tmp_path):
     """Dois candidatos com o MESMO nome, TC, taxa e quadros: o pixel decide contra o arquivo que a referência já tem."""
-    (proj.raiz / "D01").mkdir()
+    bin_(proj, "D01")
     _video(tmp_path / "A001_C001.mov", "10:00:00:00")                      # testsrc2
     anexar.mandar_arquivos(proj, "D01", [tmp_path / "A001_C001.mov"], "avid", "avid")
     conv = tmp_path / "CONV"
@@ -288,7 +290,7 @@ def test_o_umid_igual_e_prova_e_o_diferente_nao():
 
 def test_item_idempotente_e_so_com_midias_do_projeto(proj):
     from cicloassist.carta import itens
-    (proj.raiz / "D01").mkdir()
+    bin_(proj, "D01")
     _, a = referencias.criar(proj, "D01", "CAM", {**IDENT, "nome_da_fonte": "CAM"}, {})
     _, s = referencias.criar(proj, "D01", "SOM", {"nome_da_fonte": "SOM", "tipo": "audio", "duracao_s": 10.0}, {})
     sync = {"tipo": "sincronizado", "duracao_q": 100, "imagem": {"midia": a["id"], "inicio_q": 0},
@@ -318,7 +320,7 @@ def test_grupo_troca_as_chaves_de_master_pelos_ids():
 def test_mandar_nao_aceita_homonimo(proj, tmp_path):
     """Mesmo nome, TC e duração, OUTRO conteúdo (o caso da G01_CANAIS): o mandar não junta nem cria — é do EDITOR, como
     o empate (decisão do autor, 2026-11-12), com a medida dita."""
-    (proj.raiz / "D01").mkdir()
+    bin_(proj, "D01")
     (tmp_path / "a").mkdir()
     (tmp_path / "b").mkdir()
     _video(tmp_path / "a" / "A001_C001.mov", "10:00:00:00")                 # testsrc2
@@ -359,7 +361,7 @@ def test_subclipe_do_premiere_vira_recorte_com_a_janela_do_avid(proj):
     arq = subs["G01_CAM3.sub.01"]["arquivo"]
     assert arq.endswith("G01_CAM3_T01_MOV-PRORES.mov")
     assert itens.arquivos_dos_itens(prproj, {"G01_CAM3.sub.01"}) == [arq]
-    (proj.raiz / "G01").mkdir()
+    bin_(proj, "G01")
     c = itens.do_premiere(proj, "G01", prproj, {"G01_CAM3.sub.01"})
     assert c.sem_referencia == {"G01_CAM3.sub.01": ["G01_CAM3_T01_MOV-PRORES.mov"]}   # a mídia antes do item
     _, ref = referencias.criar(proj, "G01", "G01_CAM3", {"tipo": "video"}, {"nle": "premiere"})
@@ -389,7 +391,7 @@ def test_angulo_ativo_da_multicamera_do_premiere(proj, nome, angulo):
     prproj = _g01_do_premiere(nome)
     if prproj is None:
         pytest.skip("sem o G01 do laboratório (MIDIAS DE TESTES)")
-    (proj.raiz / "G01").mkdir()
+    bin_(proj, "G01")
     ids = {}
     arquivos = itens.arquivos_dos_itens(prproj, {"G01-GRUPO-SOM"})
     assert len(arquivos) == len(set(arquivos)) == 4          # A1 e A2 do mesmo WAV: uma vez só
@@ -409,7 +411,7 @@ def test_o_angulo_vigente_e_o_do_ultimo_mandar(proj):
     """Decisão do autor (2026-11-12, b): o grupo já registrado mandado de novo com OUTRO ângulo não vira outro item —
     o ângulo dele passa a ser o novo (um fato `angulo` no diário); `None` (o som da multicâmera do Premiere) mantém."""
     from cicloassist.carta import itens
-    (proj.raiz / "G01").mkdir()
+    bin_(proj, "G01")
     r = [referencias.criar(proj, "G01", f"CAM{i}", {"tipo": "video", "n": i}, {})[1]["id"] for i in (1, 2)]
     grupo = {"tipo": "grupo", "fontes": [{"midia": r[0], "deslocamento_q": 72, "imagem": True},
                                          {"midia": r[1], "deslocamento_q": 0, "imagem": True}]}
@@ -431,14 +433,15 @@ def test_o_angulo_vigente_e_o_do_ultimo_mandar(proj):
 
 def test_arvore_so_pastas_do_editor_e_a_contagem_do_direto(proj):
     from cicloassist.carta import vista
-    (proj.raiz / "Diarias" / "D01").mkdir(parents=True)
-    (proj.raiz / "Diarias" / "D02").mkdir()
+    bin_(proj, "Diarias/D01")
+    bin_(proj, "Diarias/D02")
     (proj.raiz / "Quarentena" / "2026-11-13").mkdir(parents=True)
     (proj.raiz / ".escondida").mkdir()
     referencias.criar(proj, "Diarias/D01", "CAM", {**IDENT, "nome_da_fonte": "CAM"}, {})
     a = vista.arvore(proj)
-    assert [(p["caminho"], p["nivel"], p["n"]) for p in a] == [
-        ("", 0, 0), ("Diarias", 1, 0), ("Diarias/D01", 2, 1), ("Diarias/D02", 2, 0)]   # a mãe conta só o DIRETO
+    assert [(p["caminho"], p["nivel"], p["n"], p["bin"]) for p in a] == [
+        ("", 0, 0, False), ("Diarias", 1, 0, False), ("Diarias/D01.cartabin", 2, 1, True),
+        ("Diarias/D02.cartabin", 2, 0, True)]                       # as pastas só organizam; a bin conta o que está à vista
     assert a[0]["nome"] == "Projeto X"
 
 
@@ -456,7 +459,7 @@ def test_nova_pasta_conferida_dentro_do_projeto(proj):
 def test_conteudo_da_pasta_virtual_e_o_status(proj, tmp_path):
     from cicloassist.carta import itens, vista
     for p in ("Cam", "Som"):
-        (proj.raiz / p).mkdir()
+        bin_(proj, p)
     arq = tmp_path / "CAM.mov"
     arq.write_bytes(b"x")
     _, cam = referencias.criar(proj, "Cam", "CAM", {**IDENT, "nome_da_fonte": "CAM", "tc": "10:00:00:00"}, {"nle": "avid"})
@@ -468,7 +471,7 @@ def test_conteudo_da_pasta_virtual_e_o_status(proj, tmp_path):
     itens.criar(proj, "Cam", "CAM.sub.01", {"tipo": "recorte", "midia": cam["id"], "entrada_q": 0, "saida_q": 240}, {})
     linhas = vista.conteudo(proj, ["Cam", "Som"])
     assert [(l["nome"], l["pasta"], l["status"]) for l in linhas] == [
-        ("CAM", "Cam", "ok"), ("CAM.sub.01", "Cam", "item"), ("SOM", "Som", "err")]
+        ("CAM", "Cam.cartabin", "ok"), ("CAM.sub.01", "Cam.cartabin", "item"), ("SOM", "Som.cartabin", "err")]
     cam_l, sub_l, som_l = linhas
     assert cam_l["tipo"] == "vídeo" and cam_l["tc"] == "10:00:00:00" and cam_l["caminhos"][0]["existe"]
     # ⭐ o item tem o SEU TC; duração em hh:mm:ss:ff; a taxa ao lado (autor, 2026-11-13)
@@ -522,12 +525,14 @@ def _nomes_na(proj, pasta):
 
 def test_remover_some_da_vista_e_o_item_continua_achando(proj):
     from cicloassist.carta import itens, vitrine
-    (proj.raiz / "D01").mkdir()
+    bin_(proj, "D01")
     c, cam = referencias.criar(proj, "D01", "CAM", {**IDENT, "nome_da_fonte": "CAM"}, {})
     _, sub, _ = itens.criar(proj, "D01", "CAM.sub.01", {"tipo": "recorte", "midia": cam["id"], "entrada_q": 0, "saida_q": 24}, {})
     r = vitrine.remover(proj, [cam["id"], "nao-existe"])
     assert r == {"removidos": ["CAM"], "nao_achados": ["nao-existe"]}
-    assert not c.exists() and (proj.ocultas / f"{cam['id']}.ref.json").exists()     # nada apagado: foi para a área oculta
+    from cicloassist.carta import bins
+    onde = [x for x, d in bins.entradas(proj) if d["id"] == cam["id"]]
+    assert len(onde) == 1 and bins.e_oculto(onde[0]) and onde[0].parent.parent == c.parent   # nada apagado: o fecho da bin
     assert _nomes_na(proj, "D01") == ["CAM.sub.01"]                                 # some da vitrine…
     assert cam["id"] in {d["id"] for _, d in referencias.todas(proj)}               # …e continua do projeto
     itens.criar(proj, "D01", "CAM.sub.02", {"tipo": "recorte", "midia": cam["id"], "entrada_q": 0, "saida_q": 48}, {})
@@ -536,14 +541,16 @@ def test_remover_some_da_vista_e_o_item_continua_achando(proj):
 def test_mover_e_trazer_da_area_oculta(proj):
     from cicloassist.carta import vitrine
     for p in ("D01", "D02"):
-        (proj.raiz / p).mkdir()
+        bin_(proj, p)
     _, cam = referencias.criar(proj, "D01", "CAM", {**IDENT, "nome_da_fonte": "CAM"}, {})
     assert vitrine.mover(proj, [cam["id"]], "D02") == {"movidos": ["CAM"], "ja_estavam": []}
     assert _nomes_na(proj, "D01") == [] and _nomes_na(proj, "D02") == ["CAM"]
     assert vitrine.mover(proj, [cam["id"]], "D02")["ja_estavam"] == ["CAM"]
     vitrine.remover(proj, [cam["id"]])
     vitrine.mover(proj, [cam["id"]], "D01")                                         # a linha revelada, movida
-    assert _nomes_na(proj, "D01") == ["CAM"] and not list(proj.ocultas.iterdir())
+    from cicloassist.carta import bins
+    onde = [x for x, d in bins.entradas(proj) if d["id"] == cam["id"]]
+    assert _nomes_na(proj, "D01") == ["CAM"] and len(onde) == 1 and not bins.e_oculto(onde[0])   # nenhuma cópia sobrou
     with pytest.raises(CartaErro):
         vitrine.mover(proj, [cam["id"]], "../fora")
 
@@ -551,7 +558,7 @@ def test_mover_e_trazer_da_area_oculta(proj):
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="sem ffmpeg")
 def test_mandar_de_novo_traz_de_volta_e_o_de_item_entra_oculto(proj, tmp_path):
     from cicloassist.carta import vitrine
-    (proj.raiz / "D01").mkdir()
+    bin_(proj, "D01")
     _video(tmp_path / "A001_C001.mov", "10:00:00:00")
     _video(tmp_path / "A001_C002.mov", "11:00:00:00")
     c = anexar.mandar_arquivos(proj, "D01", [tmp_path / "A001_C001.mov"], "avid", "avid")
@@ -561,25 +568,27 @@ def test_mandar_de_novo_traz_de_volta_e_o_de_item_entra_oculto(proj, tmp_path):
     assert c.voltaram == ["A001_C001"] and _nomes_na(proj, "D01") == ["A001_C001"]
     c = anexar.mandar_arquivos(proj, "D01", [tmp_path / "A001_C002.mov"], "avid", "avid", visivel=False)
     assert c.novas == ["A001_C002"] and _nomes_na(proj, "D01") == ["A001_C001"]   # o que veio por um item: oculto
-    assert len(list(proj.ocultas.glob("*.ref.json"))) == 1
+    from cicloassist.carta import bins
+    assert sum(1 for x, _d in bins.entradas(proj) if bins.e_oculto(x)) == 1
 
 
 def test_as_pastas_renomear_mover_remover(proj):
     from cicloassist.carta import vista, vitrine
+    from cicloassist.carta import bins
     vista.nova_pasta(proj, "", "Diarias")
-    vista.nova_pasta(proj, "Diarias", "D01")
     vista.nova_pasta(proj, "", "Cenas")
+    bins.nova(proj, "Diarias", "D01")
     _, cam = referencias.criar(proj, "Diarias/D01", "CAM", {**IDENT, "nome_da_fonte": "CAM"}, {})
-    assert vitrine.renomear_pasta(proj, "Diarias/D01", "D01_230403") == "Diarias/D01_230403"
+    assert vitrine.renomear_pasta(proj, "Diarias/D01.cartabin", "D01_230403") == "Diarias/D01_230403.cartabin"
     assert _nomes_na(proj, "Diarias/D01_230403") == ["CAM"]
     with pytest.raises(CartaErro):
         vitrine.renomear_pasta(proj, "Diarias", "Cenas/x")
     with pytest.raises(CartaErro):
-        vitrine.mover_pasta(proj, "Diarias", "Diarias/D01_230403")                 # para dentro de si mesma
-    assert vitrine.mover_pasta(proj, "Diarias/D01_230403", "Cenas") == "Cenas/D01_230403"
+        vitrine.mover_pasta(proj, "Diarias", "Diarias/D01_230403.cartabin")        # para dentro de si mesma
+    assert vitrine.mover_pasta(proj, "Diarias/D01_230403.cartabin", "Cenas") == "Cenas/D01_230403.cartabin"
     r = vitrine.remover_pasta(proj, "Cenas", agora=time.mktime((2026, 11, 13, 12, 0, 0, 0, 0, -1)))
     assert r["removidos"] == ["CAM"] and r["quarentena"] == "Quarentena/2026-11-13/Cenas"
-    assert cam["id"] in {d["id"] for _, d in referencias.todas(proj)}               # a referência foi para o oculto
+    assert (proj.raiz / r["quarentena"] / "D01_230403.cartabin").is_file()          # a bin foi junto: nada se apagou
     assert [p["caminho"] for p in vista.arvore(proj)] == ["", "Diarias"]
     with pytest.raises(CartaErro):
         vitrine.remover_pasta(proj, "")
@@ -588,7 +597,7 @@ def test_as_pastas_renomear_mover_remover(proj):
 def test_camadas_item_feito_de_item_e_os_referenciados(proj):
     """⭐ Guardar TUDO (autor, 2026-11-13): a multicam feita de um nest que contém um merged = três itens ligados."""
     from cicloassist.carta import itens, vista
-    (proj.raiz / "D01").mkdir()
+    bin_(proj, "D01")
     _, cam = referencias.criar(proj, "D01", "CAM", {**IDENT, "nome_da_fonte": "CAM"}, {})
     _, som = referencias.criar(proj, "D01", "SOM", {"nome_da_fonte": "SOM", "tipo": "audio", "duracao_s": 10.0}, {})
     conta = itens.ContaItens()
@@ -616,7 +625,7 @@ def test_a_decidir_guardado_e_respondido(proj, tmp_path):
     """O homônimo do "mandar" fica GUARDADO (a lista "A decidir"); "é outra" cria uma referência distinta, "é a mesma"
     liga o arquivo à que existe — e o caso some da lista para todos."""
     from cicloassist.carta import decidir, vista
-    (proj.raiz / "D01").mkdir()
+    bin_(proj, "D01")
     for p in ("a", "b", "c"):
         (tmp_path / p).mkdir()
     _video(tmp_path / "a" / "A001_C001.mov", "10:00:00:00")
@@ -660,7 +669,7 @@ def test_miniatura_da_midia_e_do_item(proj, tmp_path, monkeypatch):
     from cicloassist.carta import itens, miniatura
     from cicloassist.servico import rotas_carta as R
     from cicloassist.servico.http import Pedido
-    (proj.raiz / "D01").mkdir()
+    bin_(proj, "D01")
     _video(tmp_path / "A001_C001.mov", "10:00:00:00")
     anexar.mandar_arquivos(proj, "D01", [tmp_path / "A001_C001.mov"], "avid", "avid")
     rid = next(d["id"] for _, d in referencias.todas(proj))
@@ -691,7 +700,7 @@ def test_opatom_uma_linha_com_os_n_arquivos_e_o_detalhe_do_item(proj, tmp_path):
     """⭐ O OP-Atom é UMA linha dos caminhos (a imagem e os sons são o mesmo material); os N arquivos vão juntos para o
     Finder, e cada um é um caminho conhecido. O item lista os referenciados (vídeo antes do som) e uma aba por mídia."""
     from cicloassist.carta import itens, vista
-    (proj.raiz / "D01").mkdir()
+    bin_(proj, "D01")
     pasta = tmp_path / "MXF"
     pasta.mkdir()
     arqs = [pasta / n for n in ("CAM.mxf", "CAM_A01.mxf", "CAM_A02.mxf")]
@@ -738,7 +747,7 @@ def _timeline(cam_id: str, fim: int) -> dict:
 
 def _carta_com_timeline(proj):
     from cicloassist.carta import itens
-    (proj.raiz / "Cortes").mkdir()
+    bin_(proj, "Cortes")
     _, cam = referencias.criar(proj, "Cortes", "CAM", {**IDENT, "nome_da_fonte": "CAM"}, {})
     conta = itens.ContaItens()
     tl = itens.registrar(proj, "Cortes", "CORTE 01", _timeline(cam["id"], 100), {"nle": "avid"}, conta)
@@ -794,7 +803,7 @@ def test_timeline_versionar_e_cancelar(proj):
     assert r["mensagem"] == "CORTE 01: versionada como CORTE 01 v02"
     seqs = {x["nome"]: x for _, x in itens.todos(proj) if x["tipo"] == "sequencia"}
     assert seqs["CORTE 01"]["duracao_q"] == 100 and seqs["CORTE 01 v02"]["duracao_q"] == 150
-    assert (proj.raiz / "Cortes" / "CORTE 01 v02.item.json").is_file()
+    assert any(c.name == "CORTE 01 v02.item.json" and c.parent.name == "Cortes.cartabin" for c, _ in itens.todos(proj))
     # a v02 mandada de novo com outro conteúdo vira a v03; cancelar deixa tudo como estava
     itens.registrar(proj, "Cortes", "CORTE 01 v02", _timeline(cam["id"], 200), {"nle": "avid"}, itens.ContaItens())
     caso = decidir.pendentes(proj)[0]
@@ -804,3 +813,25 @@ def test_timeline_versionar_e_cancelar(proj):
     assert {x["nome"] for _, x in itens.todos(proj) if x["tipo"] == "sequencia"} == {"CORTE 01", "CORTE 01 v02"}
     with pytest.raises(CartaErro):
         decidir.responder(proj, caso["id"], "atualizar")                     # já respondido
+
+
+def test_remover_deixa_registro_de_quem_removeu_o_que(proj, monkeypatch):
+    """Autor (2026-11-29): "seria bom ter registro de quem apaga o quê" — a bin CORTE apareceu na Quarentena sem rastro."""
+    from cicloassist.carta import bins, vista
+    from cicloassist.servico import http, rotas_carta as RC
+    monkeypatch.setattr(RC, "_autorizadas", lambda: {str(proj.raiz)})
+    vista.nova_pasta(proj, "", "Cenas")
+    bins.nova(proj, "Cenas", "CORTE")
+    _, cam = referencias.criar(proj, "Cenas/CORTE", "CAM", {**IDENT, "nome_da_fonte": "CAM"}, {})
+
+    def pedir(rota, corpo):
+        return json.loads(rota(http.Pedido("POST", "/x", {}, json.dumps({"raiz": str(proj.raiz), **corpo}).encode())).corpo)
+
+    assert pedir(RC.rota_carta_remover, {"ids": [cam["id"]]})["ok"]
+    assert pedir(RC.rota_carta_pasta_remover, {"pasta": "Cenas/CORTE.cartabin"})["ok"]
+    feitos = [f for f in diario.fatos(proj) if f.get("fato") == "removido"]
+    assert [f["o_que"] for f in feitos] == ["item", "pasta"]
+    item, pasta = feitos
+    assert item["removidos"] == ["CAM"] and item["ids"] == [cam["id"]] and item["por"] == "janela"
+    assert pasta["pasta"] == "Cenas/CORTE.cartabin" and pasta["quarentena"].startswith("Quarentena/")
+    assert all(f["usuario"] and f["maquina"] and f["ts"] for f in feitos)

@@ -10,7 +10,9 @@ import xml.dom.minidom as md
 
 import pytest
 
+
 from cicloassist.carta import diario, entrega_premiere as E, itens, projeto, referencias, timeline
+from _bins_de_teste import bin_  # noqa: E402
 
 
 @pytest.fixture
@@ -58,7 +60,7 @@ def test_fade_do_vazio_vai_como_esta_e_dito():
 
 
 def _ref_com_op_atom(proj, tmp_path, nome, tipo="video"):
-    (proj.raiz / "D").mkdir(exist_ok=True)
+    bin_(proj, "D")
     _, r = referencias.criar(proj, "D", nome, {"nome_da_fonte": nome, "tipo": tipo, "quadros": 1000,
                                                "tc": "01:00:00:00"}, {"nle": "avid"})
     arquivos = []
@@ -355,7 +357,7 @@ def test_offline_so_e_estereo_com_a_certeza_de_uma_trilha_de_2_canais(proj, tmp_
     """⛔ Medido no 26.0.2 (`spikes/offline_premiere_matriz.py`, 2026-11-25): o offline ESTÉREO religado a um arquivo de
     mais canais deixa o canal 2 MUDO; em N mono religa certo. Sem saber os canais (a referência do Avid), 2 = 2 MONO."""
     from cicloassist.carta import entrega_prproj as EP
-    (proj.raiz / "D").mkdir(exist_ok=True)
+    bin_(proj, "D")
     _, sem = referencias.criar(proj, "D", "SD", {"nome_da_fonte": "SD.WAV", "tipo": "audio", "fps": "25", "quadros": 100}, {})
     _, est = referencias.criar(proj, "D", "MUS", {"nome_da_fonte": "MUS.wav", "tipo": "audio", "fps": "25", "quadros": 100,
                                                   "canais_de_som": [2]}, {})

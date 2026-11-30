@@ -1,0 +1,179 @@
+<!-- página: https://claude.ai/artifact/X5ozGji9XN4uwPQCTe3XE3 (usa tema.css ao lado) · repositório: docs/plano/2026-11-28-carta-busca-e-analise/proposta.md -->
+<title>Busca e análise pela Carta</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@400..700&display=swap">
+<link rel="stylesheet" href="tema.css">
+<style>
+.tabela table { min-width: 680px; }
+.tabela td.num { font: 600 15px var(--mono); color: var(--teal-strong); white-space: nowrap; }
+.tabela td.ruim { font: 600 15px var(--mono); color: var(--alert); white-space: nowrap; }
+.tabela td.cinza { color: var(--ink-muted); }
+.arvore { font: 14px/1.7 var(--mono); background: var(--surface-card); border: 2px solid var(--line); border-radius: 12px; padding: 18px 20px; overflow-x: auto; white-space: pre; margin: 0; }
+.arvore .c { color: var(--ink-muted); }
+.par { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
+.par .card .n { font: 600 13px/1 var(--mono); letter-spacing: 1px; color: var(--teal-strong); }
+</style>
+<header class="capa">
+  <div class="wrap">
+    <div class="eyebrow">Ciclo Assist · Carta · proposta aprovada</div>
+    <h1>Busca e análise pela Carta</h1>
+    <div class="barra"></div>
+    <p class="lead">A análise de cada mídia (transcrição, decupagem, vetores e uma <strong>impressão de conteúdo</strong>) passa a morar <strong>dentro da Carta</strong>. Uma máquina que acabou de chegar na rede usa tudo sem reprocessar. A análise é reconhecida pela <strong>identidade do material</strong>, em qualquer bin e em qualquer Carta. A busca alcança todas as Cartas abaixo da pasta.</p>
+    <div class="numeros">
+      <div class="numero"><b>~40 KB</b><span>por mídia na Carta (antes: ~430 KB)</span></div>
+      <div class="numero"><b>5 KB</b><span>a impressão que confere a mídia mesmo offline</span></div>
+      <div class="numero"><b>7</b><span>etapas, depois da bin com cadeado</span></div>
+    </div>
+  </div>
+</header>
+<main class="wrap">
+  <section>
+    <div class="cab"><div class="eyebrow">Os escopos</div><h2>O Assist fica como está; a Carta busca pela pasta</h2></div>
+    <div class="par">
+      <div class="card"><span class="selo">Ciclo Assist</span><p>Busca e vetoriza só as mídias do <strong>projeto aberto</strong> no NLE, como hoje. A diferença é que, quando a mídia do projeto estiver numa Carta, ele passa a ler a análise que a Carta já tem.</p></div>
+      <div class="card acao"><span class="selo">Carta</span><p>O escopo é <strong>a pasta onde o navegador está</strong>. Dentro de uma produção, só as mídias dela. Numa pasta com 3 produções, as das 3.</p></div>
+    </div>
+  </section>
+
+  <section>
+    <div class="cab"><div class="eyebrow">O modelo</div><h2>Uma análise por mídia, herdada pelo resto</h2></div>
+    <div class="diagrama" role="img" aria-label="As formas de uma mídia alimentam uma análise única, que os itens que usam a mídia herdam">
+      <svg viewBox="0 0 960 380" xmlns="http://www.w3.org/2000/svg">
+        <text class="rotulo" x="20" y="28">AS FORMAS</text>
+        <rect class="no slate" x="20" y="44" width="230" height="58" rx="10"/><text class="nome" x="36" y="68">Original</text><text class="apoio" x="36" y="88">BRAW, no V-001</text>
+        <rect class="no slate" x="20" y="116" width="230" height="58" rx="10"/><text class="nome" x="36" y="140">Convertido</text><text class="apoio" x="36" y="160">ProRes Proxy, para editar</text>
+        <rect class="no slate" x="20" y="188" width="230" height="58" rx="10"/><text class="nome" x="36" y="212">Gerenciada do MC</text><text class="apoio" x="36" y="232">OP-Atom, no Avid MediaFiles</text>
+        <rect class="no teal" x="20" y="260" width="230" height="58" rx="10" stroke-dasharray="6 4"/><text class="nome" x="36" y="284">Forma de análise</text><text class="apoio" x="36" y="304">gerada para a IA, descartável</text>
+        <path class="con" d="M250 73 C 300 73, 300 180, 352 180"/><path class="con" d="M250 145 C 300 145, 300 180, 352 180"/>
+        <path class="con" d="M250 217 C 300 217, 300 180, 352 180"/><path class="con" d="M250 289 C 300 289, 300 180, 352 180"/>
+        <text class="legenda" x="262" y="336">a relação: TC, taxa, trecho</text>
+        <rect class="destaque" x="356" y="96" width="250" height="172" rx="14"/>
+        <text class="nome branco" x="376" y="128">A mídia da Carta</text>
+        <text class="branco-apoio" x="376" y="152">tempo comum: o da mídia</text>
+        <text class="branco-apoio" x="376" y="184">transcrição · decupagem</text>
+        <text class="branco-apoio" x="376" y="204">vetores · impressão</text>
+        <text class="branco-apoio" x="376" y="224">quadro de confirmação</text>
+        <text class="branco-apoio" x="376" y="252">feita uma vez, na Carta</text>
+        <path class="con" d="M606 180 C 660 180, 660 85, 712 85"/><path class="con" d="M606 180 C 660 180, 660 180, 712 180"/><path class="con" d="M606 180 C 660 180, 660 275, 712 275"/>
+        <polygon class="ponta" points="712,80 722,85 712,90"/><polygon class="ponta" points="712,175 722,180 712,185"/><polygon class="ponta" points="712,270 722,275 712,280"/>
+        <text class="rotulo" x="726" y="28">QUEM HERDA</text>
+        <rect class="no violet" x="726" y="56" width="214" height="58" rx="10"/><text class="nome" x="742" y="80">Subclipe</text><text class="apoio" x="742" y="100">pelo recorte</text>
+        <rect class="no violet" x="726" y="151" width="214" height="58" rx="10"/><text class="nome" x="742" y="175">Group clip</text><text class="apoio" x="742" y="195">pelos ângulos</text>
+        <rect class="no violet" x="726" y="246" width="214" height="58" rx="10"/><text class="nome" x="742" y="270">Timeline</text><text class="apoio" x="742" y="290">pelos planos</text>
+      </svg>
+    </div>
+    <p class="muted">O tempo comum é o da mídia. Cada forma converte pela relação medida (deslocamento de TC, taxa, trecho do original), e uma forma sem relação medida não herda. Uma fala achada na mídia aparece no ponto certo da timeline.</p>
+  </section>
+
+  <section>
+    <div class="cab"><div class="eyebrow">1 · Onde mora</div><h2>Na Carta, num diário de análise por máquina</h2></div>
+    <p>A bin precisa ficar leve, porque é lida e gravada a cada gesto. Com o texto das análises dentro, uma bin de 5.000 mídias iria de 4 MB para 46 MB. Por isso a análise fica em <code>.carta/analise/</code>, com a mesma regra do diário: <strong>cada máquina escreve só no seu arquivo e só acrescenta</strong>. Assim não precisa de cadeado.</p>
+<pre class="arvore">.carta/analise/
+├─ MAQUINA-1.jsonl          <span class="c">texto: transcrição, falantes, decupagem, claquete</span>
+└─ MAQUINA-1.vetores.f16    <span class="c">vetores em blocos; o .jsonl diz de que mídia e de que modelo</span></pre>
+    <ul class="limpa">
+      <li>Quem analisou grava, e <strong>todos leem</strong>. A máquina nova lê poucos arquivos grandes: no NAS, 100 MB saem em ~1,2 s. O que é lento na rede é abrir milhares de arquivos pequenos.</li>
+      <li>Cada camada da análise guarda o modelo que a gerou, a versão, a máquina e a data. Se a mesma camada for analisada duas vezes, as duas ficam, e vale a que o editor preferir.</li>
+      <li>O cache local passa a servir só para acelerar. Se for apagado, o app volta a ler da Carta.</li>
+    </ul>
+    <div class="tabela"><table>
+      <thead><tr><th>por mídia</th><th>na Carta</th><th>no cache local</th></tr></thead>
+      <tbody>
+        <tr><td>texto (transcrição, falantes, decupagem)</td><td class="num">~10 KB</td><td class="cinza">—</td></tr>
+        <tr><td>vetores MobileNet (12 × 1000)</td><td class="num">24 KB em float16</td><td class="cinza">—</td></tr>
+        <tr><td>impressão de conteúdo (5 quadros 32×32)</td><td class="num">5 KB</td><td class="cinza">—</td></tr>
+        <tr><td>quadro de confirmação (124 px)</td><td class="num">2,4 KB</td><td class="cinza">—</td></tr>
+        <tr><td>os 12 quadros dos vetores</td><td class="cinza">não vão</td><td class="num">~375 KB, refeitos do arquivo</td></tr>
+        <tr><td>o som de 16 kHz e a forma de análise</td><td class="cinza">não vão</td><td class="num">descartáveis</td></tr>
+      </tbody>
+    </table></div>
+    <p class="muted">Ficam ~40 KB por mídia, uns 400 MB em 10.000 mídias. Na versão anterior da proposta, com os 12 quadros dentro da Carta, eram 4,3 GB.</p>
+  </section>
+
+  <section>
+    <div class="cab"><div class="eyebrow">2 · A identidade</div><h2>Como a análise acha a mídia, em qualquer bin e em qualquer Carta</h2></div>
+    <p>Dentro de uma Carta, a mesma mídia já é uma só, venha de que bin vier: o "mandar" procura no projeto inteiro pelo UMID ou pela régua de nome, TC, taxa e quadros, conferida pelo conteúdo. Entre Cartas é diferente: cada projeto tem as suas mídias, e a mesma diária usada em 3 produções seria analisada 3 vezes.</p>
+    <ul class="limpa">
+      <li><strong>A análise é reconhecida pela identidade do material</strong>, não pela mídia de uma Carta: o UMID, quando há; senão a régua, confirmada pela impressão de conteúdo.</li>
+      <li><strong>Adotar, não reprocessar.</strong> A mídia que entra numa Carta procura uma análise já feita, no cache local e nas Cartas que esta máquina já viu. Se achar e a identidade confirmar, a análise é <strong>copiada</strong> para a Carta nova. Cada Carta continua completa sozinha, e copiar a pasta leva tudo.</li>
+      <li>O cache que existe hoje é adotado do mesmo jeito.</li>
+    </ul>
+  </section>
+
+  <section>
+    <div class="cab"><div class="eyebrow">3 · A impressão de conteúdo</div><h2>Números que dizem "é o mesmo material"</h2></div>
+    <p>O app já confere se dois arquivos são o mesmo material comparando <strong>5 quadros exatos em 32×32 cinza</strong>: os pares verdadeiros deram 1,000 e 0,992, e o take vizinho deu −0,07 e 0,52, abaixo do piso de 0,95. No som, compara a onda canal a canal. Hoje isso precisa dos dois arquivos à mão. Guardando os 5 quadros na Carta (5 KB de números, que não são imagem para olhar), a conferência funciona <strong>com a mídia offline</strong>: a forma nova se compara com a impressão guardada.</p>
+    <p class="muted">Para o som, falta medir o formato e o peso da impressão: a onda inteira não cabe.</p>
+    <div class="cab"><h3>E o SigLIP e o MobileNet: servem para casar mídias?</h3></div>
+    <p><strong>Servem para achar candidatos, não para decidir.</strong> Esses vetores medem o quanto duas imagens são parecidas, e dois takes do mesmo plano, com o mesmo enquadramento, saem quase iguais. Medido: o MobileNet deu <strong>0,909 a um impostor</strong>. Para casar, a pergunta é se é <strong>o mesmo</strong> material.</p>
+    <div class="par">
+      <div class="card"><span class="n">1 · VETOR</span><p>Acha os candidatos quando os metadados falharam: "este MP4 sem nome se parece com estas 3 mídias".</p></div>
+      <div class="card acao"><span class="n">2 · IMPRESSÃO</span><p>Decide: compara o mesmo quadro N, pixel a pixel, em miniatura.</p></div>
+      <div class="card aviso"><span class="n">3 · O EDITOR</span><p>Resolve o empate, com os quadros de confirmação lado a lado.</p></div>
+    </div>
+  </section>
+
+  <section>
+    <div class="cab"><div class="eyebrow">4 · Quadros</div><h2>Só os de confirmação, e pequenos</h2></div>
+    <p>Os 12 quadros que os vetores usam (~375 KB por mídia) <strong>não vão à Carta</strong>: ficam no cache local e são refeitos a partir do arquivo. Na Carta fica <strong>um quadro de confirmação por mídia</strong>, o do meio, como a miniatura da lista: 124 px, <strong>2,4 KB</strong> medido. Com ele, o editor confirma pela imagem um empate mesmo com a mídia offline, seguindo a regra de que empate só se resolve com confirmação visual. Um quadro maior, de 480 px (18 KB), só é guardado quando a mídia vai para "A decidir".</p>
+  </section>
+
+  <section>
+    <div class="cab"><div class="eyebrow">5 · Unir mídias</div><h2>A mesma mídia que entrou duas vezes</h2></div>
+    <p>Se o convertido perdeu o nome do material ou o TC, a régua não acha nada e a Carta cria <strong>outra mídia, sem avisar</strong>. A análise de uma não vale para a outra, e hoje não há como juntar as duas.</p>
+    <ul class="limpa">
+      <li>Ao mandar, a conta avisa quando nasceu uma mídia nova <strong>que lembra</strong> uma que já existe: vetor parecido e mesma duração.</li>
+      <li><strong>"Unir mídias"</strong>: a Carta propõe a união mostrando a impressão de conteúdo e os quadros, e <strong>o editor confirma</strong>. A mídia que fica leva as formas e a análise das duas. A mídia antiga passa a apontar para a nova, com o registro no diário, e nada se apaga.</li>
+    </ul>
+  </section>
+
+  <section>
+    <div class="cab"><div class="eyebrow">6 · Várias Cartas</div><h2>A busca pela pasta</h2></div>
+    <ul class="limpa">
+      <li>A busca alcança todas as Cartas abaixo da pasta onde o navegador está. Ele já sabe achá-las: na raiz do SSD, achou 23 Cartas em 6 s.</li>
+      <li><strong>Na rede, achar as Cartas custa</strong> quando os originais de câmera estão dentro da pasta, porque milhares de arquivos de mídia são listados à toa. Por isso a lista das Cartas achadas fica guardada e é conferida pela data das pastas, o mesmo truque das bins. Uma Carta nova aparece no ciclo seguinte.</li>
+      <li>A busca lê os diários de análise das Cartas do alcance, que são poucos arquivos por Carta, e junta os resultados pela identidade: a mesma mídia usada em 3 produções aparece uma vez só, dizendo em quais está.</li>
+    </ul>
+  </section>
+
+  <section>
+    <div class="cab"><div class="eyebrow">A ordem</div><h2>As etapas, depois da bin com cadeado</h2></div>
+    <div class="tabela"><table>
+      <thead><tr><th>#</th><th>etapa</th><th>a prova</th></tr></thead>
+      <tbody>
+        <tr><td class="num">B1</td><td><strong>A identidade e a impressão de conteúdo</strong>: a impressão guardada, a análise reconhecida pela identidade, o cache de hoje adotado</td><td>na PRODA, o que já tem transcrição, vetor e decupagem, contado antes e depois; a conferência feita com a mídia offline</td></tr>
+        <tr><td class="num">B2</td><td><strong>O diário de análise na Carta</strong> e a cópia entre Cartas</td><td>uma 2ª Carta com a mesma diária: a análise copiada, sem rodar modelo nenhum</td></tr>
+        <tr><td class="num">B3</td><td><strong>Unir mídias</strong>: o aviso ao mandar e a união confirmada</td><td>o MP4 sem nome do lab achado pelo vetor, confirmado pela impressão e unido pelo editor</td></tr>
+        <tr><td class="num">B4</td><td><strong>A herança no tempo</strong>: da forma para a mídia, do item para a mídia</td><td>um proxy com TC deslocado e taxa diferente: a fala no quadro certo</td></tr>
+        <tr><td class="num">B5</td><td><strong>A busca pela pasta</strong>, com a lista das Cartas guardada</td><td>PRODUCAO-A e o PRODC: a busca na pasta de cima acha nos dois</td></tr>
+        <tr><td class="num">B6</td><td><strong>A fila de análise pela seleção</strong>, a forma de análise, os vetores e a frase pelo Mac mini</td><td>3 mídias analisadas pelo Mac mini, sem modelo nenhum no notebook</td></tr>
+        <tr><td class="num">B7</td><td><strong>O fluxo orquestrado e o Windows</strong></td><td>o fluxo numa diária do lab; a suíte no Windows</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section>
+    <div class="cab"><div class="eyebrow">Decidido</div><h2>O que já vale</h2></div>
+    <ol class="passos">
+      <li><strong>O resultado mora na Carta</strong>: um computador faz o trabalho pesado e serve aos outros, e nada se reprocessa. Esta reescrita revê só os 12 quadros dos vetores, por causa do peso que o autor levantou: eles passam a ficar no cache local, e na Carta fica o quadro de confirmação.</li>
+      <li><strong>A forma de análise é sempre gerada</strong>, em H.264 a 720p.</li>
+      <li><strong>Nada de análise automática.</strong> Num fluxo, "sempre analisar" é uma escolha consciente de quem montou o fluxo.</li>
+      <li><strong>A análise diz o modelo e o ano dele</strong>, e a preferência entre modelos é do editor, camada por camada.</li>
+      <li><strong>Nunca reanalisar sem querer.</strong></li>
+    </ol>
+    <p class="muted">Princípio: nenhum compromisso com os modelos de hoje. Cada camada guarda o modelo que a gerou e o formato do que descreve; ler uma análise nunca depende de o modelo estar instalado; trocar de modelo é ação do editor; e a produção pode fixar os modelos que usa.</p>
+  </section>
+
+  <section>
+    <div class="cab"><div class="eyebrow">Decidido também</div><h2>As cinco propostas, aprovadas</h2></div>
+    <ol class="passos">
+      <li><strong>Quadros na Carta</strong>: um de confirmação por mídia, de 124 px; o de 480 px só no "A decidir".</li>
+      <li><strong>Vetores em float16</strong>, adotados depois de medir que a busca não muda.</li>
+      <li><strong>A impressão de conteúdo</strong> é calculada quando a mídia entra na Carta e o arquivo está acessível.</li>
+      <li><strong>A análise de outra Carta é adotada sem perguntar</strong> quando a identidade está provada pelo UMID ou pela impressão.</li>
+      <li><strong>Unir mídias</strong>: o editor confirma sempre, e a união nunca é automática.</li>
+    </ol>
+    <p class="muted">Falta medir a impressão do som: o formato e o peso.</p>
+  </section>
+  <p class="rodape muted">Proposta de 2026-11-28, reescrita no mesmo dia · depende da bin com cadeado (claude.ai/artifact/QLRn2es9D8aKjS2RsM2Myf) · repositório: docs/plano/2026-11-28-carta-busca-e-analise/proposta.md</p>
+</main>

@@ -11,7 +11,12 @@ qualquer sistema, e as variáveis que o desenvolvimento exporta saem de cena.
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
 import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # os auxiliares dos testes (`_bins_de_teste`)
 
 from cicloassist.avid import escopo as _escopo
 

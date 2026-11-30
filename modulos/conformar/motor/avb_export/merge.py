@@ -40,10 +40,71 @@ def materialize(f, spec):
             try: o = cls()
             except TypeError:
                 try: o = cls(25, None)
-                except TypeError: o = cls("x", "CompositionMob")
+                except TypeError:
+                    # as classes "helper" do pyavb pedem o arquivo (ex.: `ASPIPlugin(root)`, o plugin do AudioSuite —
+                    # a cópia fiel do D-Verb, 2026-11-28)
+                    try: o = cls(f)
+                    except TypeError: o = cls("x", "CompositionMob")
             for k, v in spec['__props__'].items(): o.property_data[k] = materialize(f, v)
             return o
     return spec
+
+def _para_json(spec):
+    if isinstance(spec, (bytes, bytearray)):
+        import base64
+        return {"__b64__": base64.b64encode(bytes(spec)).decode("ascii")}
+    if isinstance(spec, dict):
+        return {k: _para_json(v) for k, v in spec.items()}
+    if isinstance(spec, (list, tuple)):
+        return [_para_json(x) for x in spec]
+    return spec
+
+
+def _de_json(spec):
+    if isinstance(spec, dict):
+        if "__b64__" in spec and len(spec) == 1:
+            import base64
+            return bytearray(base64.b64decode(spec["__b64__"]))
+        return {k: _de_json(v) for k, v in spec.items()}
+    if isinstance(spec, list):
+        return [_de_json(x) for x in spec]
+    return spec
+
+
+def _faixas(props: dict) -> list:
+    tr = props.get("tracks")
+    if isinstance(tr, dict):
+        return tr.get("__items__") or tr.get("__list__") or []
+    return []
+
+
+def efeito_bruto(te) -> dict:
+    """O efeito da bin COMO O MC O GRAVOU, em JSON (a Carta guarda; a volta ao MC o devolve: a "cópia fiel", autor
+    2026-11-28). Sai SEM o que é da timeline de origem: o render (`precomputed`, um mob que a bin nova não tem) e o
+    que está DENTRO (o clipe e os efeitos de baixo — quem devolve põe o clipe novo no lugar: `efeito_de_bruto`)."""
+    spec = serialize(te)
+    props = spec.get("__props__") or {}
+    if "precomputed" in props:
+        props["precomputed"] = None
+    for faixa in _faixas(props):
+        fp = faixa.get("__props__") if isinstance(faixa, dict) else None
+        if fp is not None and "component" in fp:
+            fp["component"] = None
+    return _para_json(spec)
+
+
+def efeito_de_bruto(f, bruto: dict, dentro, length: int, edit_rate):
+    """O efeito guardado por `efeito_bruto`, recriado na bin `f` em volta de `dentro` (o componente novo), com a duração
+    do plano. Só a 1ª faixa recebe o de dentro (os efeitos de 1 entrada: cor, estabilizador, AudioSuite)."""
+    te = materialize(f, _de_json(bruto))
+    te.length = length
+    te.edit_rate = edit_rate
+    faixas = list(te.tracks)
+    if not faixas:
+        raise ValueError("o efeito guardado não tem faixa para o clipe")
+    faixas[0].component = dentro
+    return te
+
 
 def main():
     dst, out, srcs = sys.argv[1], sys.argv[2], sys.argv[3:]

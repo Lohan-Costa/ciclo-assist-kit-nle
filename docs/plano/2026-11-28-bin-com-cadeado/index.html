@@ -1,0 +1,149 @@
+<!-- página: https://claude.ai/artifact/QLRn2es9D8aKjS2RsM2Myf (usa tema.css ao lado) · repositório: docs/plano/2026-11-28-bin-com-cadeado/proposta.md -->
+<title>A bin com cadeado</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@400..700&display=swap">
+<link rel="stylesheet" href="tema.css">
+<style>
+.tabela table { min-width: 680px; }
+.tabela td.bom { color: var(--teal-strong); font-weight: 600; }
+.tabela td.ruim { color: var(--alert); font-weight: 600; }
+.tabela td.neutro { color: var(--ink-muted); }
+.arvore { font: 14px/1.7 var(--mono); background: var(--surface-card); border: 2px solid var(--line); border-radius: 12px; padding: 18px 20px; overflow-x: auto; white-space: pre; margin: 0; }
+.arvore .c { color: var(--ink-muted); }
+.arvore .b { color: var(--teal-strong); font-weight: 500; }
+.pecas { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+.pecas .card .n { font: 600 13px/1 var(--mono); letter-spacing: 1px; color: var(--teal-strong); }
+.estados { display: grid; gap: 10px; }
+.estado-l { display: grid; grid-template-columns: 210px 1fr; gap: 14px; align-items: baseline; padding: 12px 16px; border: 2px solid var(--line); border-radius: 10px; background: var(--surface-card); }
+.estado-l b { font: 600 15px var(--display); }
+@media (max-width: 560px) { .estado-l { grid-template-columns: 1fr; gap: 4px; } }
+</style>
+<header class="capa">
+  <div class="wrap">
+    <div class="eyebrow">Ciclo Assist · Carta · proposta aprovada</div>
+    <h1>A bin num arquivo só, com cadeado</h1>
+    <div class="barra"></div>
+    <p class="lead">Cada bin vira <strong>um arquivo</strong> com tudo o que tem dentro, como a <code>.avb</code> do Media Composer, e as pastas servem só para organizar. Quem abre a bin primeiro fica com o <strong>cadeado</strong> e edita. Os outros veem quem está com ela, leem, puxam e relinkam, mas não editam. Esta proposta substitui a do índice.</p>
+    <div class="numeros">
+      <div class="numero"><b>227 s → 0,02 s</b><span>abrir uma bin de 5.000 mídias no NAS</span></div>
+      <div class="numero"><b>14 min → 0,2 s</b><span>gravar as mesmas 5.000 mídias</span></div>
+      <div class="numero"><b>30 / 30</b><span>disputas pelo cadeado com um vencedor só (NAS, mesmo Mac)</span></div>
+    </div>
+  </div>
+</header>
+<main class="wrap">
+  <section>
+    <div class="cab"><div class="eyebrow">Por que mudar</div><h2>Hoje e com a bin num arquivo</h2></div>
+    <div class="tabela"><table>
+      <thead><tr><th></th><th>hoje: um arquivo por mídia</th><th>proposta: um arquivo por bin</th></tr></thead>
+      <tbody>
+        <tr><td>abrir uma bin de 5.000 mídias no NAS</td><td class="ruim">227 s</td><td class="bom">~0,02 s (medido: um arquivo de 3,7 MB)</td></tr>
+        <tr><td>gravar 5.000 mídias no NAS</td><td class="ruim">14 min</td><td class="bom">~0,2 s</td></tr>
+        <tr><td>dois editores no mesmo item</td><td class="ruim">vale a última gravação, sem aviso</td><td class="bom">só quem tem o cadeado edita</td></tr>
+        <tr><td>saber quem está mexendo</td><td class="ruim">ninguém sabe</td><td class="bom">quem, em que máquina e desde quando</td></tr>
+        <tr><td>levar uma bin ou timeline para outro projeto</td><td class="neutro">vários arquivos que se referem entre si</td><td class="bom">um arquivo que carrega tudo o que usa</td></tr>
+        <tr><td>mover uma mídia entre bins pelo Finder</td><td class="bom">pode</td><td class="ruim">só pela janela, como no Avid</td></tr>
+        <tr><td>um arquivo estragado</td><td class="bom">perde uma mídia</td><td class="neutro">perde a bin, mas a versão anterior fica guardada</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section>
+    <div class="cab"><div class="eyebrow">Os motivos de antes</div><h2>Por que o formato de hoje foi escolhido, e o que responde a cada motivo</h2></div>
+    <div class="pecas">
+      <div class="card"><span class="n">1 · A TRAVA NA REDE</span><p><strong>Antes:</strong> uma trava pelo SMB não é confiável e fica esquecida quando a máquina cai.</p><p><strong>Agora:</strong> o cadeado é um arquivo nosso, criado só se ainda não existir e renovado de tempos em tempos. Quem está de fora não compara relógios: só olha se a renovação <strong>parou</strong>. Fica ao lado da bin, como o <code>.binlck</code> do MC e o <code>.prlck</code> do Premiere Productions.</p></div>
+      <div class="card"><span class="n">2 · GRAVAR POR CIMA</span><p><strong>Antes:</strong> quem leu antes da trava e gravou depois apagava o trabalho do outro.</p><p><strong>Agora:</strong> só quem tem o cadeado grava, e antes de cada gravação confere que ainda é o dono. Se perdeu o cadeado, grava uma <strong>cópia</strong> e avisa.</p></div>
+      <div class="card"><span class="n">3 · ARQUIVO ESTRAGADO</span><p><strong>Antes:</strong> com um arquivo por mídia, um arquivo estragado perdia pouco.</p><p><strong>Agora:</strong> a gravação é feita de uma vez, e a versão anterior vai para <code>.carta/versoes/</code>, como o Attic do Avid.</p></div>
+    </div>
+  </section>
+
+  <section>
+    <div class="cab"><div class="eyebrow">O desenho</div><h2>Pastas para organizar, bins para trabalhar</h2></div>
+<pre class="arvore"><span class="b">PRODUCAO-A/</span>                         <span class="c">a Carta (o projeto)</span>
+├─ .carta/
+│   ├─ projeto.json
+│   ├─ registro/LOHAN-MAC.jsonl        <span class="c">o diário: onde cada mídia está nesta máquina</span>
+│   └─ versoes/&lt;id da bin&gt;/…          <span class="c">as versões anteriores de cada bin</span>
+├─ Diarias/                            <span class="c">pasta: só organização</span>
+│   ├─ <span class="b">D01.cartabin</span>                    <span class="c">a bin: mídias, subclipes, sincronizados</span>
+│   ├─ D01.cartalck                    <span class="c">o cadeado, como o .binlck: quem está com a bin</span>
+│   └─ <span class="b">D02.cartabin</span>
+└─ Cenas/
+    └─ <span class="b">CENA 07.cartabin</span>                <span class="c">a timeline e tudo o que ela usa</span></pre>
+    <ul class="limpa">
+      <li><strong>A bin carrega tudo o que usa</strong>, como a do Avid: a timeline leva dentro a identidade de cada mídia que usa. Quem puxa uma bin leva tudo, sem abrir as outras.</li>
+      <li><strong>O diário continua fora da bin, sem cadeado.</strong> Onde cada mídia está em cada máquina é informação de cada máquina. Quem abriu a bin só para ler <strong>relinka no seu computador</strong> sem pedir a bin a ninguém. Regra: o conteúdo vai na bin; o que é de uma máquina fica no diário.</li>
+      <li><strong>Sem zip</strong>: os dados são leves e um JSON só basta. O zip só valeria se a bin passasse a levar imagens dentro.</li>
+    </ul>
+  </section>
+
+  <section>
+    <div class="cab"><div class="eyebrow">O cadeado</div><h2>Como ele vive</h2></div>
+    <div class="estados">
+      <div class="estado-l"><b>Pegar</b><span>Ao abrir a bin, se ela estiver livre, como no MC. O cadeado só é criado se ainda não existir; quem não conseguiu abre a bin em leitura.</span></div>
+      <div class="estado-l"><b>Conferir e renovar</b><span>Um ciclo só, de 5 s, para tudo o que é conferir: quem está lendo olha se a bin mudou, e quem está com o cadeado olha se ele ainda é seu (uma leitura rápida). A renovação é uma gravação de uns 80 ms no NAS e acontece uma vez por minuto, que basta para um prazo de 30 minutos. Com 20 bins abertas, são 20 gravações por minuto em vez de 20 a cada 5 s.</span></div>
+      <div class="estado-l"><b>Liberar</b><span>Ao fechar a bin ou o app. O fato vai ao diário.</span></div>
+      <div class="estado-l"><b>Parado</b><span>Quem está de fora vê a renovação parada há <strong>30 minutos</strong>, contados pelo próprio relógio: "a bin está com Lohan, parada desde 15:02 · Assumir". Nos testes controlados o prazo é de 1–2 minutos. Apagar o <code>.cartalck</code> à mão, como se faz com o <code>.binlck</code>, também libera a bin. Quem assume confere de novo depois de 1 s: se dois assumirem juntos, um fica com a bin e o outro volta à leitura.</span></div>
+      <div class="estado-l"><b>Perdeu o cadeado</b><span>Com o app aberto, a renovação segura o cadeado: quem passa uma hora num corte não o perde. Ele só para se o app caiu, se a máquina dormiu ou se a rede sumiu. Se o cadeado não for mais dele, a janela avisa <strong>na hora</strong>, em até 5 s, e a bin passa para leitura. Ela avisa o editor e grava o trabalho como <strong>"CENA 07 – cópia de Lohan 28/11 15:10"</strong>, na mesma pasta.</span></div>
+    </div>
+    <div class="grade">
+      <div class="card acao"><h3>Em leitura, pode</h3><p>Ver e filtrar; puxar mídias e timelines para o NLE; copiar itens para uma bin sua; relinkar na sua máquina. As mudanças de quem está com o cadeado aparecem em ~5 s.</p></div>
+      <div class="card aviso"><h3>Em leitura, não pode</h3><p>Mexer no conteúdo daquela bin: mandar, mover, renomear, tirar, mudar colunas. As ações ficam apagadas, com a frase do porquê. Mover entre bins pede o cadeado das duas; copiar pede só o da bin de destino.</p></div>
+    </div>
+  </section>
+
+  <section>
+    <div class="cab"><div class="eyebrow">Medido</div><h2>O que já foi provado, e o que falta</h2></div>
+    <div class="tabela"><table>
+      <thead><tr><th>prova</th><th>resultado</th></tr></thead>
+      <tbody>
+        <tr><td>4 processos criando o mesmo cadeado ao mesmo tempo, no NAS</td><td class="bom">30 de 30 rodadas com um vencedor só</td></tr>
+        <tr><td>renovar o cadeado e outro processo ler</td><td class="bom">80–87 ms; o valor novo foi visto na hora</td></tr>
+        <tr><td>ler · gravar um arquivo de 3,7 MB no NAS</td><td class="bom">0,02 s · 0,18 s</td></tr>
+        <tr><td>o cadeado disputado entre duas máquinas (Mac × Windows)</td><td class="neutro">falta medir</td></tr>
+        <tr><td>quanto a renovação de uma máquina demora a aparecer na outra</td><td class="neutro">falta medir</td></tr>
+        <tr><td>trocar o arquivo da bin com ele aberto em outra máquina (o Windows pode recusar)</td><td class="neutro">falta medir</td></tr>
+        <tr><td>máquina que dorme com o cadeado: aparecer "parado" (prazo de teste) e, na volta, gravar a cópia</td><td class="neutro">falta medir (dá para fazer no Mac, tirando a rede)</td></tr>
+      </tbody>
+    </table></div>
+    <p class="muted">As provas acima foram feitas no mesmo Mac mini. As que precisam de duas máquinas esperam o Windows.</p>
+  </section>
+
+  <section>
+    <div class="cab"><div class="eyebrow">O que se aproveita</div><h2>A leitura passa por poucas portas</h2></div>
+    <p>Quase todo o código lê a Carta por duas funções (<code>referencias.todas</code> e <code>itens.todos</code>), e as mídias e os itens que elas devolvem não mudam de forma. Quem usa essas funções segue igual: a vista, o navegador, as entregas e o Conformar. O que muda são as gravações (mandar, mover, renomear, a quarentena, as colunas) e a janela. Um conversor passa as Cartas de teste para o formato novo: cada pasta com referências vira uma bin com o nome dela, e os arquivos antigos vão para <code>.carta/antigo/</code>, sem apagar nada.</p>
+  </section>
+
+  <section>
+    <div class="cab"><div class="eyebrow">A construção</div><h2>Cinco passos, e a 5.4 depois</h2></div>
+    <ol class="passos">
+      <li><strong>O formato da bin</strong>, a leitura sobre as bins e o conversor.</li>
+      <li><strong>O cadeado</strong>: pegar, renovar, liberar, parado e assumir, com os fatos no diário.</li>
+      <li><strong>A gravação</strong>: conferir o dono, guardar as versões, gravar a cópia quando o cadeado foi perdido.</li>
+      <li><strong>A janela</strong>: o cadeado à vista, o modo leitura, mover e copiar entre bins.</li>
+      <li><strong>As medidas e os testes</strong>: dois processos disputando o cadeado; cadeado parado; quem perdeu o cadeado grava a cópia; bin trocada fora do app; conversor; quarentena. O Windows entra quando estiver aqui.</li>
+    </ol>
+    <p class="muted">A 5.4 (o relink automático) mexe só no diário e continua igual, depois destes passos.</p>
+  </section>
+
+  <section>
+    <div class="cab"><div class="eyebrow">Limites</div><h2>O que se perde ou fica de fora</h2></div>
+    <ul class="limpa">
+      <li>Mover uma mídia entre bins pelo Finder deixa de existir: passa a ser só pela janela.</li>
+      <li>Se alguém renomear ou mover a bin pelo Finder enquanto outra pessoa a tem aberta, quem está com ela procura a bin pela identidade ao gravar. Se não achar, grava a cópia.</li>
+      <li>O relógio só aparece na frase ("desde 15:02"). A decisão de "parado" não depende dele.</li>
+    </ul>
+  </section>
+
+  <section>
+    <div class="cab"><div class="eyebrow">Decidido</div><h2>As decisões do autor</h2></div>
+    <ol class="passos">
+      <li><strong>O cadeado como o <code>.binlck</code> e o <code>.prlck</code></strong>, que o editor já conhece, inclusive para apagar à mão quando o programa caiu sem liberar a bin. Por isso ele fica ao lado da bin: <code>CENA 07.cartalck</code>.</li>
+      <li><strong>"Parado" só depois de 30 minutos</strong> sem renovação. O prazo pode ser mudado, e nos testes controlados é de 1–2 minutos.</li>
+      <li><strong>Ninguém perde o cadeado sem saber.</strong> Se o cadeado não for mais dele, a janela avisa na hora, a bin passa para leitura e o que for feito depois vai para a cópia.</li>
+      <li><strong>As versões guardadas são o nosso Attic</strong>, o backup das bins: todas, por enquanto.</li>
+      <li><strong>Valem as outras propostas</strong>: a extensão <code>.cartabin</code>, o cadeado pego sozinho ao abrir uma bin livre, e mover entre bins só pela janela.</li>
+    </ol>
+  </section>
+  <p class="rodape muted">Proposta de 2026-11-28 · substitui a proposta do índice (claude.ai/artifact/VNAv9G7kHmrnUWxChP2Vzb) · repositório: docs/plano/2026-11-28-bin-com-cadeado/proposta.md</p>
+</main>

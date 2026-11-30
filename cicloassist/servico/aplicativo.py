@@ -29,6 +29,8 @@ import threading
 from pathlib import Path
 from typing import Callable
 
+#: o evento que encerra o serviço (o `__main__` põe): o `/servico/sair` do app que fecha o aciona
+PARAR = None
 log = logging.getLogger("cicloassist.aplicativo")
 
 #: O executável que subiu o serviço, conferido no arranque. `None` = sem aplicativo.

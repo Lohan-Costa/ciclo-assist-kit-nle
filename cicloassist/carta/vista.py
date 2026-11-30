@@ -51,8 +51,9 @@ def _rel(proj: Projeto, p: Path) -> str:
 
 
 def arvore(proj: Projeto) -> list[dict]:
-    """As pastas do editor em ordem de árvore (a raiz primeiro): `{caminho, nome, nivel, n}`, `n` = referências e
-    itens DIRETO na pasta. A `.carta/` e a quarentena não aparecem."""
+    """As pastas e as BINS do editor em ordem de árvore (a raiz primeiro): `{caminho, nome, nivel, n, bin}` — `n` = o
+    que está à vista na bin (0 nas pastas: elas só organizam). A `.carta/` e a quarentena não aparecem."""
+    from . import bins as _bins
     out: list[dict] = []
 
     def descer(pasta: Path, nivel: int) -> None:
@@ -60,9 +61,13 @@ def arvore(proj: Projeto) -> list[dict]:
             filhos = sorted(os.scandir(pasta), key=lambda e: e.name.lower())
         except OSError:
             filhos = []
-        n = sum(1 for e in filhos if e.is_file() and e.name.endswith((_refs.SUFIXO, _itens.SUFIXO))
-                and not e.name.startswith("._"))
-        out.append({"caminho": _rel(proj, pasta), "nome": pasta.name if nivel else proj.nome, "nivel": nivel, "n": n})
+        out.append({"caminho": _rel(proj, pasta), "nome": pasta.name if nivel else proj.nome, "nivel": nivel, "n": 0,
+                    "bin": False})
+        for e in filhos:
+            if e.is_file() and _bins.e_bin(e.name):
+                d = _bins.lida(e.path) or {}
+                out.append({"caminho": _rel(proj, Path(e.path)), "nome": _bins.nome_da_bin(e.name), "nivel": nivel + 1,
+                            "n": sum(1 for x in d.get("entradas", []) if not x.get("oculta")), "bin": True})
         for e in filhos:
             if not e.is_dir(follow_symlinks=False) or not _visivel(e.name):
                 continue
@@ -111,6 +116,10 @@ def traduzir(fato: dict, letras: dict[str, str] | None = None) -> str:
         return str(fato.get("arquivo") or "")
     vol, rel = str(fato["volume"]), str(fato["relativo"])
     if sys.platform == "darwin":
+        if re.fullmatch(r"[A-Za-z]:", vol):
+            # ⛔ volume do Windows sem rótulo, só a letra: "/Volumes/D:/…" não existe em Mac nenhum (achado na 5.3,
+            #    2026-11-28) — fica o caminho de lá, e quem lê diz "só em outra máquina"
+            return str(fato.get("arquivo") or "")
         return "/" + rel if vol == "/" else f"/Volumes/{vol}/{rel}"
     if os.name == "nt":
         letra = (letras if letras is not None else _letras_por_rotulo()).get(vol) or (vol if re.fullmatch(r"[A-Z]:", vol) else "")
@@ -122,6 +131,65 @@ def traduzir(fato: dict, letras: dict[str, str] | None = None) -> str:
 
 _CODECS: dict[tuple, str] = {}
 _HZ: dict[str, int] = {}          # a amostragem do som (Hz) por arquivo, da mesma sondagem do codec
+#: a resolução da imagem ("3840×2160") por arquivo, da mesma sondagem (etapa 5.3: a aba Arquivos); "" = sondada, sem imagem
+_RES: dict[str, str] = {}
+
+# ⭐ O codec sondado fica GRAVADO (2026-11-28, etapa 5.1): abrir um ffprobe por mídia era 95 % do tempo da lista com os
+#   referenciados (87 sondagens, ~19 ms cada: 2,4 s na PRODA) e o cache era só da memória — toda volta do serviço pagava
+#   de novo, e uma Carta de milhares de mídias pagaria minutos. A chave é o arquivo + tamanho + data: mudou, sonda de novo.
+import threading as _threading
+
+_TRAVA_CODECS = _threading.Lock()
+_CODECS_LIDO = False
+_CODECS_SUJO = False
+
+
+def _arquivo_dos_codecs() -> Path:
+    from ..servico import config
+    return Path(config.pasta()) / "carta" / "codecs.json"
+
+
+def _carregar_codecs() -> None:
+    global _CODECS_LIDO
+    with _TRAVA_CODECS:
+        if _CODECS_LIDO:
+            return
+        _CODECS_LIDO = True
+        try:
+            import json
+            dados = json.loads(_arquivo_dos_codecs().read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        for k, v in (dados or {}).items():
+            try:
+                arq, tam, mt, can = k.rsplit("|", 3)
+                _CODECS.setdefault((arq, int(tam), int(mt), int(can)), str(v.get("t") or ""))
+                if v.get("hz"):
+                    _HZ.setdefault(arq, int(v["hz"]))
+                if "res" in v:
+                    _RES.setdefault(arq, str(v["res"] or ""))
+            except (ValueError, AttributeError):
+                continue
+
+
+def _gravar_codecs() -> None:
+    """Grava o que foi sondado nesta lista (só se houve sondagem nova). Falhar aqui nunca derruba a lista."""
+    global _CODECS_SUJO
+    with _TRAVA_CODECS:
+        if not _CODECS_SUJO:
+            return
+        _CODECS_SUJO = False
+        try:
+            import json
+            destino = _arquivo_dos_codecs()
+            destino.parent.mkdir(parents=True, exist_ok=True)
+            dados = {f"{a}|{s}|{m}|{c}": {"t": t, **({"hz": _HZ[a]} if a in _HZ else {}), **({"res": _RES[a]} if a in _RES else {})}
+                     for (a, s, m, c), t in list(_CODECS.items())}
+            tmp = destino.with_name(destino.name + ".parcial")
+            tmp.write_text(json.dumps(dados, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp, destino)
+        except OSError:
+            pass
 _NOME_DO_CODEC = {"prores": "ProRes", "dnxhd": "DNxHD/HR", "h264": "H.264", "hevc": "H.265", "mpeg2video": "MPEG-2",
                   "mjpeg": "MJPEG", "braw": "BRAW"}
 
@@ -135,18 +203,21 @@ def codec(arquivo: str, canais: int = 0) -> str:
         return ""
     chave = (arquivo, st.st_size, st.st_mtime_ns)
     chave = (*chave, canais)
-    if chave in _CODECS:
+    _carregar_codecs()
+    # ⭐ guardado de antes da 5.3 (sem a resolução) sonda de novo UMA vez, para a aba Arquivos ter a resolução
+    if chave in _CODECS and arquivo in _RES:
         return _CODECS[chave]
     from ..midia.identidade import _exe
     texto = ""
     try:
         r = subprocess.run([_exe("ffprobe"), "-v", "error", "-show_entries",
-                            "stream=codec_type,codec_name,profile,sample_rate,channels", "-of", "json", arquivo],
+                            "stream=codec_type,codec_name,profile,sample_rate,channels,width,height", "-of", "json", arquivo],
                            capture_output=True, timeout=15)
         import json
         fluxos = (json.loads(r.stdout.decode("utf-8", "replace") or "{}").get("streams") or [])
         v = next((s for s in fluxos if s.get("codec_type") == "video"), None)
         a = [s for s in fluxos if s.get("codec_type") == "audio"]
+        _RES[arquivo] = f"{v['width']}×{v['height']}" if v and v.get("width") and v.get("height") else ""
         if v:
             cru, perfil = str(v.get("codec_name") or ""), str(v.get("profile") or "")
             if cru == "dnxhd":      # o perfil já diz a família: "DNXHR LB", "DNXHD"
@@ -164,8 +235,26 @@ def codec(arquivo: str, canais: int = 0) -> str:
             texto = f"{nome}{khz} · {canais} " + ("canal" if canais == 1 else "canais")
     except (OSError, subprocess.TimeoutExpired, ValueError):
         texto = ""
+    global _CODECS_SUJO
     _CODECS[chave] = texto
+    _CODECS_SUJO = True
     return texto
+
+
+def codec_guardado(arquivo: str, canais: int = 0) -> str | None:
+    """O codec SÓ do que já foi sondado (None = nunca sondado ou o arquivo mudou): a aba Arquivos de uma timeline com
+    milhares de mídias não pode sondar cada uma."""
+    try:
+        st = os.stat(arquivo)
+    except OSError:
+        return None
+    _carregar_codecs()
+    return _CODECS.get((arquivo, st.st_size, st.st_mtime_ns, canais))
+
+
+def resolucao(arquivo: str) -> str:
+    """A resolução da imagem do arquivo, da última sondagem do codec ("" = som, ou não sondado)."""
+    return _RES.get(arquivo, "")
 
 
 def rotulo_hz(arquivo: str) -> str:
@@ -332,7 +421,7 @@ def _relogio(refs: dict, itens_: dict, taxa: Fraction | None):
     return de
 
 
-def conteudo(proj: Projeto, pastas: list[str], referenciados: bool = False) -> list[dict]:
+def conteudo(proj: Projeto, pastas: list[str], referenciados: bool = False, so: list[str] | None = None) -> list[dict]:
     """As linhas das pastas pedidas (só o DIRETO de cada uma), na ordem das pastas e, dentro, as mídias e depois os
     itens, por nome. Cada linha: id, nome, tipo, tc, duracao, codec, status, pasta, quem, como, caminhos (+ `partes`
     nos itens).
@@ -340,10 +429,26 @@ def conteudo(proj: Projeto, pastas: list[str], referenciados: bool = False) -> l
     ⭐ `referenciados` = o "Mostrar clipes referenciados" (o Show Reference Clips do Avid, autor 2026-11-13): cada item
     da pasta revela o que o compõe, descendo as camadas (a multicam revela os subclipes; os subclipes, as mídias), mesmo
     o que mora em outra pasta ou foi removido da vista. A linha revelada vem com `revelada: true` e `mora_em` (a pasta
-    onde mora, ou None se está oculta); é da pasta do item que a revelou enquanto o interruptor estiver ligado."""
+    onde mora, ou None se está oculta); é da pasta do item que a revelou enquanto o interruptor estiver ligado.
+
+    ⭐ `so` (o navegador, etapa 5.1): só as linhas destes ids, como reveladas na 1ª pasta — os FILHOS de um grupo, um
+    nível, pedidos ao abrir o grupo (a lista não monta a árvore inteira de uma timeline para mostrar a 1ª linha)."""
+    _pais: dict = {}
+
+    def _pai_resolvido(c: Path) -> Path:
+        """`c.parent.resolve()` uma vez por PASTA (eram 17.500 `realpath` numa Carta de 5.000 mídias, ~0,6 s)."""
+        k = c.parent
+        if k not in _pais:
+            _pais[k] = k.resolve()
+        return _pais[k]
+
+    from . import bins as _bins
     alvos = {}
     for rel in pastas:
-        p = pasta_do_projeto(proj, rel)
+        try:
+            p = _bins.resolver(proj, rel)           # a bin (com ou sem o `.cartabin` no pedido)
+        except CartaErro:
+            p = pasta_do_projeto(proj, rel)         # uma pasta: não mostra nada (o conteúdo mora nas bins)
         alvos[p] = _rel(proj, p)
     formas = diario.formas(proj)
     letras = _letras_por_rotulo()
@@ -404,8 +509,9 @@ def conteudo(proj: Projeto, pastas: list[str], referenciados: bool = False) -> l
     taxa = _taxa_do_projeto(proj)
     relogio = _relogio(refs, itens_, taxa)
 
-    for caminho, d in refs.values():
-        pasta = alvos.get(caminho.parent.resolve())
+
+    for caminho, d in (refs.values() if so is None else ()):
+        pasta = alvos.get(_pai_resolvido(caminho))
         if pasta is not None:
             linhas[pasta].append(linha_da_midia(caminho, d, pasta))
 
@@ -438,8 +544,26 @@ def conteudo(proj: Projeto, pastas: list[str], referenciados: bool = False) -> l
         m = midia_base(lugar)
         return _fps(m.get("identidade") or {}) if m else None
 
+    if so is not None:
+        from . import vitrine as _vit_so
+        pasta0 = next(iter(alvos.values()), "")
+        out_so = []
+        for i in so:
+            if i in itens_:
+                c, d = itens_[i]
+                l = _completar_item(_linha_do_item(proj, c, d, pasta0, refs, itens_, nome_de, midia_base, relogio, taxa),
+                                    d, refs, itens_, caminhos_da, mora_em_de)
+            elif i in refs:
+                c, d = refs[i]
+                l = linha_da_midia(c, d, pasta0)
+            else:
+                continue
+            out_so.append({**l, "revelada": True, "mora_em": None if _vit_so.oculta(proj, c) else _rel(proj, Path(c).parent)})
+        _gravar_codecs()
+        return out_so
+
     for caminho, d in itens_.values():
-        pasta = alvos.get(caminho.parent.resolve())
+        pasta = alvos.get(_pai_resolvido(caminho))
         if pasta is None:
             continue
         l = _linha_do_item(proj, caminho, d, pasta, refs, itens_, nome_de, midia_base, relogio, taxa)
@@ -474,6 +598,7 @@ def conteudo(proj: Projeto, pastas: list[str], referenciados: bool = False) -> l
     out = []
     for rel in alvos.values():
         out.extend(sorted(linhas[rel], key=lambda x: (x["item"], x["nome"].lower())))
+    _gravar_codecs()
     return out
 
 

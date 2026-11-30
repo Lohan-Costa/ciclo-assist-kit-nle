@@ -1,0 +1,103 @@
+<!-- página: https://claude.ai/artifact/VNAv9G7kHmrnUWxChP2Vzb (usa tema.css ao lado) · repositório: docs/plano/2026-11-28-carta-na-rede/proposta.md -->
+<title>A Carta na rede</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@400..700&display=swap">
+<link rel="stylesheet" href="tema.css">
+<style>
+.tabela table { min-width: 640px; }
+.tabela td.num { font: 600 15px var(--mono); color: var(--teal-strong); white-space: nowrap; }
+.tabela td.ruim { font: 600 15px var(--mono); color: var(--alert); white-space: nowrap; }
+.tabela td.cinza { font: 500 15px var(--mono); color: var(--ink-muted); white-space: nowrap; }
+.pecas { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+.pecas .card .n { font: 600 13px/1 var(--mono); letter-spacing: 1px; color: var(--teal-strong); }
+</style>
+<header class="capa">
+  <div class="wrap">
+    <div class="eyebrow">Ciclo Assist · Carta · proposta substituída</div>
+    <p class="lead"><strong>Substituída no mesmo dia</strong> pela bin num arquivo só, com cadeado: <a href="https://claude.ai/artifact/QLRn2es9D8aKjS2RsM2Myf" style="color: var(--on-dark-accent)">a proposta nova</a>. As medidas desta página continuam valendo.</p>
+    <h1>A Carta numa pasta de rede</h1>
+    <div class="barra"></div>
+    <p class="lead">Num NAS, a Carta de 5.000 mídias leva <strong>quase 4 minutos</strong> para abrir, e cada clique num grupo leva quase <strong>3 segundos</strong>. A proposta é um <strong>índice num arquivo só</strong>, lido de uma vez, e conferir mudanças pela data das pastas, sem listar tudo a cada clique. Os arquivos de cada mídia continuam sendo a Carta.</p>
+    <div class="numeros">
+      <div class="numero"><b>227 s → ~1 s</b><span>abrir a Carta no NAS</span></div>
+      <div class="numero"><b>2,9 s → ~0,1 s</b><span>clicar num grupo da tabela</span></div>
+      <div class="numero"><b>0</b><span>mudanças no formato da Carta Aberta</span></div>
+    </div>
+  </div>
+</header>
+<main class="wrap">
+  <section>
+    <div class="cab"><div class="eyebrow">O que foi medido</div><h2>Na rede, o caro é abrir muitos arquivos pequenos</h2></div>
+    <p>NAS <code>nas</code> por SMB, no Mac mini, com a Carta sintética de 5.000 mídias (12.500 arquivos). O NAS grava um arquivo grande a 87 MB/s, quase como o V-001. O lento é abrir cada arquivo, e a rede não guarda o que já foi lido.</p>
+    <div class="tabela"><table>
+      <thead><tr><th>o quê</th><th>NAS</th><th>SSD</th></tr></thead>
+      <tbody>
+        <tr><td>abrir a Carta: ler cada referência e cada item</td><td class="ruim">227 s, igual na 2ª vez</td><td class="cinza">2,9 s</td></tr>
+        <tr><td>clicar num grupo da tabela</td><td class="ruim">2,4–2,9 s</td><td class="cinza">0,13 s</td></tr>
+        <tr><td>abrir um arquivo</td><td class="ruim">13–18 ms</td><td class="cinza">0,02 ms</td></tr>
+        <tr><td>listar as pastas inteiras, só os nomes (cada clique faz isso várias vezes)</td><td class="ruim">0,55 s</td><td class="cinza">—</td></tr>
+        <tr><td>listar com a data e o tamanho de cada arquivo</td><td class="ruim">67 s</td><td class="cinza">—</td></tr>
+        <tr><td>a data das 3 pastas da Carta</td><td class="num">10 ms</td><td class="cinza">—</td></tr>
+        <tr><td>gravar um arquivo de 3,7 MB, o tamanho do índice · ler</td><td class="num">0,18 s · 0,02 s</td><td class="cinza">—</td></tr>
+      </tbody>
+    </table></div>
+    <p>Duas causas: a Carta <strong>abre um arquivo por mídia</strong> a cada leitura e, a cada pedido da janela, <strong>lista todas as pastas</strong> para saber se algo mudou. Também foi medido que regravar um arquivo do jeito que a Carta grava muda a data da pasta, e que abrir sem mudar não muda. É nisso que a conferência nova se apoia.</p>
+  </section>
+
+  <section>
+    <div class="cab"><div class="eyebrow">A proposta</div><h2>Quatro peças</h2></div>
+    <div class="pecas">
+      <div class="card acao"><span class="n">1 · O ÍNDICE</span><h3>Um arquivo por máquina</h3><p><code>.carta/indice/&lt;máquina&gt;.json</code> guarda uma cópia de todas as referências e itens, com o lugar de cada um e a data de cada pasta. É gravado de uma vez e sem trava, como o diário. Ao abrir, a Carta usa para cada pasta o índice que bate com a data dela. Uma máquina nova aproveita o índice de outra.</p></div>
+      <div class="card"><span class="n">2 · A CONFERÊNCIA</span><h3>Pela data da pasta</h3><p>Só a pasta cuja data mudou é relida: a Carta lista os nomes dela (0,5 s numa pasta de 5.000) e abre só os arquivos novos. Quando outra máquina regrava um arquivo com o mesmo nome, o diário dela avisa (<code>regravou</code>), e a Carta abre só esse arquivo.</p></div>
+      <div class="card"><span class="n">3 · A MEMÓRIA</span><h3>A janela não espera o disco</h3><p>A janela responde do que já está na memória. A conferência roda à parte a cada ~5 s, enquanto a Carta está aberta (~10 ms no NAS). O que esta máquina grava entra na memória na hora. É só leitura: não mexe na tela e fecha junto com o app.</p></div>
+      <div class="card"><span class="n">4 · O DIÁRIO</span><h3>Lido pelo fim</h3><p>A Carta guarda até onde leu o diário de cada máquina e lê só as linhas novas.</p></div>
+    </div>
+    <div class="card aviso"><div class="eyebrow">O que não muda</div><p>A Carta Aberta continua com um arquivo por mídia e por item, e eles são a fonte. O índice é uma cópia descartável. Se for apagado, estiver estragado ou for de uma versão que o app não conhece, a Carta relê tudo e o grava de novo. Outro programa que lê a Carta não precisa dele, e a quarentena não mexe na pasta <code>.carta</code>.</p></div>
+  </section>
+
+  <section>
+    <div class="cab"><div class="eyebrow">O que se espera</div><h2>As metas, a medir na construção</h2></div>
+    <div class="tabela"><table>
+      <thead><tr><th></th><th>NAS hoje</th><th>NAS com o índice</th></tr></thead>
+      <tbody>
+        <tr><td>abrir a Carta, com índice</td><td class="ruim">227 s</td><td class="num">~1 s</td></tr>
+        <tr><td>clicar num grupo</td><td class="ruim">2,4–2,9 s</td><td class="num">~0,1 s</td></tr>
+        <tr><td>abrir pela 1ª vez, sem índice nenhum</td><td class="ruim">227 s</td><td class="cinza">227 s, só uma vez, com o andamento na tela</td></tr>
+        <tr><td>quanto demora para aparecer uma mudança feita em outra máquina</td><td class="cinza">aparece no próximo clique</td><td class="num">até ~5 s, mais 0,5 s por pasta que mudou</td></tr>
+      </tbody>
+    </table></div>
+    <p class="muted">No SSD e no V-001 o tempo de abrir também cai: hoje é 2,9 s e 4,0 s, e a meta é menos de 0,5 s.</p>
+  </section>
+
+  <section>
+    <div class="cab"><div class="eyebrow">Limites</div><h2>O que continua como está</h2></div>
+    <ul class="limpa">
+      <li><strong>Gravar muitas mídias de uma vez no NAS continua lento</strong>: cada arquivo leva 76 ms, e importar 5.000 mídias leva 14 minutos. Isso vem do formato da Carta, e mudar o formato não está proposto. A importação mostra o andamento.</li>
+      <li><strong>Um <code>.json</code> editado à mão</strong>, fora do app e com o mesmo nome, só aparece com "Reler a Carta inteira". O que for movido, renomeado ou apagado no Finder aparece sozinho, porque os nomes mudam.</li>
+      <li><strong>O Windows</strong> acessa a rede de outro jeito e guarda as leituras de outro jeito. Ainda falta medir lá.</li>
+      <li>Quando duas máquinas regravam o mesmo item ao mesmo tempo, fica valendo a última gravação, como hoje.</li>
+    </ul>
+  </section>
+
+  <section>
+    <div class="cab"><div class="eyebrow">A construção</div><h2>Cinco passos</h2></div>
+    <ol class="passos">
+      <li><strong>O índice</strong>: gravado depois de cada leitura completa e de cada gravação do app; na leitura, conferido pela data da pasta.</li>
+      <li><strong>O fato <code>regravou</code></strong> no diário, e a releitura só da pasta que mudou.</li>
+      <li><strong>O diário lido pelo fim.</strong></li>
+      <li><strong>A conferência à parte</strong>, a janela respondendo da memória, e "Reler a Carta inteira" no menu.</li>
+      <li><strong>As medidas</strong> no SSD, no V-001 e no NAS, com duas máquinas na mesma pasta de rede. O Windows entra quando estiver aqui.</li>
+    </ol>
+    <p class="muted">Os testes cobrem: índice ausente, estragado ou de outra versão; uma pasta mudada fora do app; um arquivo renomeado ou apagado no Finder; um arquivo regravado por outra máquina; e a quarentena intacta.</p>
+  </section>
+
+  <section>
+    <div class="cab"><div class="eyebrow">Para decidir</div><h2>Decisões pendentes</h2></div>
+    <ol class="passos">
+      <li><strong>O <code>.json</code> editado à mão</strong>: aparecer só com "Reler a Carta inteira" (proposta), ou conferir de tempos em tempos a data de cada arquivo, o que leva 67 s por rodada no NAS.</li>
+      <li><strong>A 1ª abertura na rede</strong>, que leva uns 4 minutos sem índice: ir mostrando a bin enquanto ela é lida (proposta), ou esperar e mostrar tudo de uma vez.</li>
+      <li><strong>A ordem</strong>: fazer o índice antes da 5.4 (proposta, porque é pequeno e o relink e o resto da etapa 5 já nascem rápidos na rede), ou só depois da etapa 5.</li>
+    </ol>
+  </section>
+  <p class="rodape muted">Proposta de 2026-11-28 · medidas: banco, transversal/caminhos-e-storage-producao.md §7 · repositório: docs/plano/2026-11-28-carta-na-rede/proposta.md</p>
+</main>
