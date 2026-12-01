@@ -298,6 +298,12 @@ def mc_selecao_aro(ctx):
         return 200, {"ok": False, "aro": False, "mc_fechado": True,
                      "erro": "o Media Composer está fechado — abra o MC com a sequência no Record e selecione os clipes"}
     sel = aro.ler_selecao()
+    # ⭐ MC SEM a API gRPC (o 2021, Windows — 2026-12-01): o auto-teste pela API não existe; o núcleo do Assist liga o
+    # canal se preciso (injeta a biblioteca) e confere a sequência E os masters contra as `.avb` do projeto
+    if plataforma.E_WINDOWS:
+        v = aro.versao_do_mc() if sel is not None else None
+        if sel is None or (v and v[0] < 23):
+            return 200, aro.selecao_pelo_nucleo()
     if sel is None:
         return 200, {"ok": False, "aro": False, "erro": "o canal ARO não respondeu (dylib não instalada?)"}
     if sel.get("erro"):

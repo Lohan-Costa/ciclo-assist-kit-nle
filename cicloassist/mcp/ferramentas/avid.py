@@ -197,3 +197,59 @@ def resolver_take(bin: str, item: str) -> dict[str, object]:
         return {"erro": str(e)}
     except McApiErro as e:
         return {"erro": _explicar(e)}
+
+
+@ferramenta(
+    nome="selecao_da_timeline",
+    descricao=(
+        "O que o editor tem SELECIONADO agora na timeline do Avid Media Composer: a sequência e o "
+        "master de cada segmento selecionado (também dentro de efeitos e de Collapse). Use quando "
+        "ele disser \"estes clipes\", \"o que está selecionado na timeline\". Funciona também no "
+        "Media Composer 2021, que não tem a API."
+    ),
+    escreve=False,
+)
+def selecao_da_timeline() -> dict[str, object]:
+    """Pelo ARO (`avid/aro.py`): a biblioteca nossa dentro do MC lê a seleção por dentro — a API gRPC não a entrega
+    em versão nenhuma. Os nomes vêm da API quando ela existe (2023+); no 2021 só os MobIDs (URN do `.avb`)."""
+    from ...avid import aro
+    from ...avid.mcapi import mob_id_da_api
+
+    sel = aro.ler_selecao()
+    if sel is None and aro.garantir():  # MC 2021 no Windows: o serviço liga o canal sozinho
+        sel = aro.ler_selecao()
+    if sel is None:
+        return {"erro": (
+            "O canal interno do Media Composer (ARO) não está ligado. Ele lê a seleção da timeline por "
+            "dentro do MC; sem ele não há como saber o que está selecionado. Peça ao editor para abrir o "
+            "Media Composer pelo Ciclo Assist."
+        )}
+    if sel.get("erro"):
+        return {"erro": f"O Media Composer respondeu, mas sem seleção utilizável: {sel['erro']}"}
+    if not sel["masters"]:
+        return {"quantidade": 0, "sequencia": sel["mob_id"], "masters": [],
+                "aviso": "Nada selecionado na timeline (ou só filler/título, que não têm master)."}
+
+    nomes: dict[str, str] = {}
+    try:
+        v = aro.versao_do_mc()
+        if v and v[0] < 23:  # o 2021/2022 não têm a API gRPC: não esperar o prazo dela
+            raise McApiFechado("sem API nesta versão")
+        with MediaComposer() as mc:
+            for u in [sel["mob_id"], *sel["masters"]]:
+                if u:
+                    nomes[u] = (mc.colunas_do_mob(mob_id_da_api(u)).get("Name") or "").strip()
+    except (McApiErro, ValueError):
+        # o MC 2021 não tem a API: os nomes vêm das bins da pasta do projeto (o ARO diz onde ela está)
+        try:
+            avp = aro.caminho_do_projeto()
+            if avp:
+                nomes = aro.nomes_pelas_bins(avp.parent, [sel["mob_id"], *sel["masters"]])
+        except Exception:  # noqa: BLE001 — sem nomes, seguem os MobIDs, que é o que identifica
+            nomes = {}
+    return {
+        "quantidade": len(sel["masters"]),
+        "sequencia": {"mob_id": sel["mob_id"], "nome": nomes.get(sel["mob_id"] or "", "")},
+        "masters": [{"mob_id": u, "nome": nomes.get(u, "")} for u in sel["masters"]],
+        "fonte": "ARO (por dentro do Media Composer)",
+    }

@@ -1539,6 +1539,53 @@ def rota_nucleo_avid(pedido: Pedido) -> Resposta:
     return Resposta.de_json({"ok": True, "r": [base64.b64encode(b).decode("ascii") for b in respostas]})
 
 
+@rota("POST", "/nucleo/avid/aro/selecao", exige_painel=False)
+def rota_nucleo_aro_selecao(pedido: Pedido) -> Resposta:
+    """A seleção da timeline do MC SEM a API gRPC (o 2021), para o "Carregar a seleção" do Conformar.
+
+    Só o Assist fala com o MC: aqui ele liga o canal ARO se preciso (`aro.garantir` injeta a biblioteca no MC 21.12.10),
+    lê a seleção e a confere contra as `.avb` do projeto (`aro.selecao_conferida`). Resposta na forma da `/mc/selecao-aro`
+    do Conformar. Leitura (o "Save All Bins" só quando a sequência ainda não está no disco)."""
+    from ..avid import aro
+
+    recusa = _do_nucleo(pedido)
+    if recusa:
+        return recusa
+    try:
+        return Resposta.de_json(aro.selecao_conferida())
+    except Exception as e:  # noqa: BLE001 — o painel cai na cópia (Ctrl+C) com o motivo
+        log.warning("núcleo: seleção pelo ARO falhou: %s", e)
+        return Resposta.de_json({"ok": False, "aro": True, "erro": f"a leitura pelo ARO falhou: {e}"})
+
+
+@rota("POST", "/nucleo/avid/aro/fazer", exige_painel=False)
+def rota_nucleo_aro_fazer(pedido: Pedido) -> Resposta:
+    """`{op, args}` → `{ok, r}` ou `{ok: false, erro}` — o relink do Conformar no MC 2021 (sem a API gRPC).
+
+    Só o Assist fala com o MC: o `MediaComposer2021` do Conformar manda aqui cada operação que o relink faria pela API
+    (`CreateBin`, `LinkFile`, `OpenBin`, `CloseBin`, `Save`, `LoadMobsIntoViewer`), e o `aro.fazer` executa SÓ as da
+    lista fechada (`aro._OPERACOES`). Estas ESCREVEM no projeto: quem pede é o fluxo que o editor já aprovou no
+    Conformar."""
+    from ..avid import aro
+
+    recusa = _do_nucleo(pedido)
+    if recusa:
+        return recusa
+    corpo = pedido.json() or {}
+    if not isinstance(corpo, dict) or not isinstance(corpo.get("args") or {}, dict):
+        return Resposta.de_json({"erro": "corpo tem de ser {op, args}"}, 400)
+    op = str(corpo.get("op") or "")
+    try:
+        r = aro.fazer(op, corpo.get("args") or {})
+    except ValueError as e:
+        return Resposta.de_json({"ok": False, "erro": str(e)}, 400)
+    except Exception as e:  # noqa: BLE001 — o motivo volta ao módulo, que o mostra ao editor
+        log.warning("núcleo: aro.%s falhou: %s", op, e)
+        return Resposta.de_json({"ok": False, "erro": str(e)})
+    log.info("núcleo: aro.%s feito", op)
+    return Resposta.de_json({"ok": True, "r": r})
+
+
 # ── o MCP ────────────────────────────────────────────────────────────────────
 
 

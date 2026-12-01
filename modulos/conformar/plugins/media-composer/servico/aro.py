@@ -92,3 +92,39 @@ def _para_urn(cru_hex: str) -> str | None:
     except Exception as e:  # noqa: BLE001
         log.debug("MobID cru inválido %r: %s", cru_hex, e)
         return None
+
+
+def versao_do_mc(porta: int = PORTA) -> tuple[int, int] | None:
+    """(major, minor) pelo canal (`MediaComposerApp.GetVersionInfo`; só a biblioteca do Windows tem o `CALL`). A API
+    gRPC só existe do 2023 em diante: abaixo disso, a conferência é a do núcleo (`selecao_pelo_nucleo`)."""
+    import re
+
+    r = _comando("CALL MediaComposerApp GetVersionInfo 0", porta) or ""
+    a = re.search(r'int "major" = (\d+)', r)
+    b = re.search(r'int "minor" = (\d+)', r)
+    return (int(a.group(1)), int(b.group(1)) if b else 0) if a else None
+
+
+def selecao_pelo_nucleo(prazo: float = 30.0) -> dict:
+    """A seleção do MC SEM API gRPC (o 2021), pedida ao Ciclo Assist (`POST /nucleo/avid/aro/selecao`) — só o Assist
+    fala com o MC: ele liga o canal se preciso e confere a sequência e os masters contra as `.avb` do projeto. Mesma
+    forma da `/mc/selecao-aro`."""
+    import json
+    import urllib.error
+    import urllib.request
+
+    from avid.canal_do_nucleo import ASSIST_FORA, HEADER, PORTA_DO_NUCLEO, pasta_do_ciclo
+
+    try:
+        tok = (pasta_do_ciclo() / "plugin-token").read_text(encoding="utf-8").strip()
+    except OSError:
+        return {"ok": False, "aro": False, "erro": ASSIST_FORA}
+    req = urllib.request.Request(f"http://127.0.0.1:{PORTA_DO_NUCLEO}/nucleo/avid/aro/selecao", data=b"{}",
+                                 method="POST", headers={"Content-Type": "application/json", HEADER: tok})
+    try:
+        with urllib.request.urlopen(req, timeout=prazo) as r:
+            return json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        return {"ok": False, "aro": False, "erro": f"o Ciclo Assist recusou a leitura da seleção ({e.code})"}
+    except (OSError, ValueError):
+        return {"ok": False, "aro": False, "erro": ASSIST_FORA}

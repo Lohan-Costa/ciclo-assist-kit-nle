@@ -107,8 +107,41 @@ class Servico:
         Media Composer enquanto o painel segue aberto, e um canal gRPC que sobreviveu
         ao processo do outro lado falha de um jeito que não parece "o MC fechou". O
         canal é barato; a confusão, não.
+
+        ⭐ MC 2021 no Windows (sem a API gRPC, 2026-12-01): devolve o `MediaComposer2021`, que faz o mesmo pelo canal
+        interno (ARO) através do núcleo do Ciclo Assist — o relink roda sem mudar uma linha (`avid/mc2021.py`).
         """
+        if self._e_mc_2021():
+            from avid.mc2021 import MediaComposer2021
+
+            return MediaComposer2021()
         return MediaComposer()
+
+    _VERSAO_DO_MC: tuple[float, bool] = (0.0, False)
+
+    def _e_mc_2021(self) -> bool:
+        """O MC aberto é anterior ao 2023 (sem a API gRPC)? Pelo canal ARO; guardado por 10 s (é pergunta por pedido).
+        Sem o canal no ar, pergunta ao núcleo — ele liga o canal SÓ no build medido (21.12.10); num MC 2025 recusa e
+        fica o gRPC de sempre."""
+        if not plataforma.E_WINDOWS:
+            return False
+        quando, valor = Servico._VERSAO_DO_MC
+        if time.monotonic() - quando < 10.0:
+            return valor
+        import aro
+
+        v = aro.versao_do_mc()
+        if v is None and plataforma.media_composer_aberto():
+            from avid.mc2021 import MediaComposer2021
+            from avid.mcapi import McApiError
+
+            try:
+                v = tuple(MediaComposer2021(timeout=15.0)._fazer("versao") or ()) or None
+            except McApiError:
+                v = None
+        valor = bool(v and v[0] < 23)
+        Servico._VERSAO_DO_MC = (time.monotonic(), valor)
+        return valor
 
 
 def _configurar_log(nivel: str, origem: str = "serviço") -> None:

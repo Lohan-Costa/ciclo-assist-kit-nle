@@ -19,6 +19,7 @@ from . import falas  # noqa: F401
 from . import mapa  # noqa: F401
 from . import merged  # noqa: F401
 from . import masters  # noqa: F401
+from . import mc2021  # noqa: F401  (o MC 2021 pelo ARO, 2026-12-01)
 from . import metadado  # noqa: F401
 from . import metodo  # noqa: F401
 from . import midia  # noqa: F401

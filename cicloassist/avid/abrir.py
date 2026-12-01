@@ -748,8 +748,16 @@ def _fechar(relatar: Relatar | None = None, prazo: float = PRAZO_DE_SAIR_S) -> d
             # ⛔ MEDIDO (2026-11-09): sem projeto aberto a principal fica desabilitada, e o menu File não abre. Daqui se sai pelo Quit, que faz a mesma pergunta do Exit.
             a = p.achar_varios({"quit": "o botão Quit no rodapé da janela Select Project"}, _regiao_select_project())
             p.clicar_em(a["quit"], "Quit", espera=0.3)
+        elif principal and _pedir_para_sair(principal):
+            # ⭐ MEDIDO (2026-12-01, MC 21.12.10): WM_CLOSE na principal = o mesmo Exit — a pergunta nasce em 0,5 s,
+            #   sem foto, sem modelo, sem o menu File (que o localizador não achou nessa mesma manhã)
+            p.passos.append("pedido de sair (WM_CLOSE na janela principal)")
         else:
             p.no_menu("File", "Exit")
+        # ⭐⭐⭐ REGRA ABSOLUTA (autor, 2026-12-01): depois do Exit/Quit a pergunta "Leave the application?" aparece
+        #   SEMPRE — não é "se aparecer". 3 s e o Leave, sem procurar pela foto nem perguntar ao modelo.
+        if _dar_o_leave(p, antes):
+            return _esperar_sair(relatar, comeco, projeto, p.custo, p.passos, "o Media Composer está salvando e saindo")
         fim = comeco + prazo
         perguntou = False
         while time.monotonic() < fim:
@@ -776,6 +784,51 @@ def _fechar(relatar: Relatar | None = None, prazo: float = PRAZO_DE_SAIR_S) -> d
     except (maos.ForaDeFoco, maos.Parado, tela.SemTela) as e:
         raise McNaoAbre(str(e)) from e
     raise McPreso(f"o Media Composer não fechou em {int(prazo)} s (passos: {', '.join(p.passos)})")
+
+
+#: a pergunta "Leave the application?" nasce em ~0,5 s depois do pedido de sair (medido 2026-12-01, MC 21.12.10);
+#: o autor: "deu o comando de quit, espera só 3 segundos e busca a janela" — 3 s é o esperado, 8 s o teto
+ESPERA_DO_LEAVE_S = 3.0
+
+
+def _pedir_para_sair(principal: int) -> bool:
+    """WM_CLOSE na janela principal (por mensagem: sem foco, sem foto)."""
+    import ctypes
+
+    return bool(ctypes.windll.user32.PostMessageW(principal, 0x0010, 0, 0))
+
+
+def _dar_o_leave(p: "_Piloto", antes: set[int], prazo: float = 8.0) -> bool:
+    """⭐⭐⭐ REGRA ABSOLUTA (autor, 2026-12-01): depois do pedido de sair a pergunta "Leave the application?" aparece
+    SEMPRE. Procura a janela NOVA e pequena do MC a cada 0,5 s desde o pedido (esperada em até `ESPERA_DO_LEAVE_S`),
+    foco nela e ENTER — o Leave é o botão em foco (foto de 2026-12-01; catálogo do piloto, "sair do MC"); o diálogo do
+    2021 recusa clique por MENSAGEM, a tecla real com foco passa. Medido: pergunta em 0,5 s, MC fora em 9,9 s.
+    Devolve False se a pergunta não nasceu em `prazo` — aí fica o caminho de antes (o localizador)."""
+    fim = time.monotonic() + prazo
+    t0 = time.monotonic()
+    while time.monotonic() < fim:
+        if not _processo_vivo():
+            return True
+        novas = [(h, r) for h, _t, r in _janela.janelas(EXE) if h not in antes and _janela.pequena(r)]
+        if len(novas) == 1:
+            h = novas[0][0]
+            if _janela.focar(h):
+                try:
+                    maos.tecla(h, maos.VK_RETURN)
+                except maos.ForaDeFoco:
+                    time.sleep(0.3)
+                    continue
+                p.passos.append("Leave (ENTER na pergunta, logo depois do pedido de sair)")
+                time.sleep(1.0)
+                if h not in {x for x, _t, _r in _janela.janelas(EXE)}:
+                    log.info("Leave dado %.1f s depois do pedido de sair", time.monotonic() - t0)
+                    return True
+        if time.monotonic() - t0 > ESPERA_DO_LEAVE_S:
+            log.warning("a pergunta 'Leave the application?' passou dos %.0f s esperados", ESPERA_DO_LEAVE_S)
+        time.sleep(0.5)
+    log.warning("a pergunta 'Leave the application?' não apareceu em %.0f s depois do Exit — ao localizador",
+                ESPERA_DO_LEAVE_S + prazo)
+    return False
 
 
 def _esperar_sair(relatar: Relatar, comeco: float, projeto: str, custo: float, passos: list,

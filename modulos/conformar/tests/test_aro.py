@@ -76,6 +76,9 @@ def main() -> int:
     import plataforma
     from api import rotas
     original = plataforma.media_composer_aberto
+    win, nucleo = plataforma.E_WINDOWS, aro.selecao_pelo_nucleo
+    pedidos = []
+    aro.selecao_pelo_nucleo = lambda *a, **k: pedidos.append(1) or {"ok": True, "aro": True, "juiz": "bins"}
     try:
         plataforma.media_composer_aberto = lambda: False
         aro._comando = lambda *a, **k: (_ for _ in ()).throw(AssertionError("não devia chamar o ARO"))
@@ -84,10 +87,24 @@ def main() -> int:
         ok("MC fechado -> a mensagem diz que o MC está fechado", "Media Composer está fechado" in r["erro"], True)
         plataforma.media_composer_aberto = lambda: True
         aro._comando = lambda *a, **k: None
+        plataforma.E_WINDOWS = False
         _, r = rotas.mc_selecao_aro(None)
-        ok("MC aberto sem o canal -> a mensagem da dylib", "dylib" in r["erro"], True)
+        ok("Mac: MC aberto sem o canal -> a mensagem da dylib", "dylib" in r["erro"], True)
+        ok("Mac: não pede ao núcleo", pedidos, [])
+
+        # 7) Windows (2026-12-01): sem canal, ou MC 2021 (sem a API gRPC) -> o núcleo do Assist liga e confere
+        plataforma.E_WINDOWS = True
+        _, r = rotas.mc_selecao_aro(None)
+        ok("Windows sem canal -> pede ao núcleo (ele injeta a biblioteca)", (r.get("juiz"), len(pedidos)), ("bins", 1))
+        aro._comando = lambda cmd, *a, **k: (
+            'OUT[2] int "major" = 21\nOUT[2] int "minor" = 12\nEND\n' if "GetVersionInfo" in cmd
+            else f"SEQ {SEQ}\nMOB {M1}\nCOUNT 1\nEND\n")
+        ok("versao_do_mc pelo CALL", aro.versao_do_mc(), (21, 12))
+        _, r = rotas.mc_selecao_aro(None)
+        ok("Windows MC 2021 -> confere pelo núcleo, não pela API", (r.get("juiz"), len(pedidos)), ("bins", 2))
     finally:
         plataforma.media_composer_aberto = original
+        plataforma.E_WINDOWS, aro.selecao_pelo_nucleo = win, nucleo
 
     print(f"\n{casos - len(falhas)}/{casos} casos")
     for f in falhas:
