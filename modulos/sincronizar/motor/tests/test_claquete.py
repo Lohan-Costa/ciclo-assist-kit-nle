@@ -95,7 +95,7 @@ CASOS_QUE_NAO_CASAM = [
     "20260101_SOM0034_Tr12.WAV.new.01",     # som, Projeto C — não há cena e não deve haver
     "DJI_0310",                              # drone, PRODUCAO-A D04
     # ⚠️ Som selvagem: `03-04` é DATA. Número sem rótulo nunca vira cena.
-    "PROJETO A - CENA-PRAIA 03-04-T001",
+    "PROJETO A - CENA-LOCACAO 01-02-T001",
     "AMB-T001",                              # ambiente, PRODUCAO-A D04
     # ⚠️ Projeto B: `24-1` É cena-plano, mas sem rótulo que o prove. Decisão do
     # autor em 2026-08-28: **não se deriva**. O template usa `%scene`, que é a coluna

@@ -2777,13 +2777,19 @@ function armarEnvelope(l, confirmar) {
     if (confirmar) { window.cartaArrastoSaida = envelopePronto.arquivo; }
     return;
   }
+  // ⛔ um pedido por timeline: o do PASSAR o mouse ainda a caminho serve ao APERTAR (a resposta confere o botão);
+  //    um 2º pedido escrevia outro envelope e trocava a senha que o serviço procura (Windows, 2026-11-30)
+  if (armandoId === l.id) { return; }
+  armandoId = l.id;
   postar("/carta/arrasto/armar", comProjeto({ ids: [l.id], nome: l.nome })).then(function (r) {
+    armandoId = null;
     if (!r || !r.ok) { return; }
     envelopePronto = { id: l.id, arquivo: r.arquivo, t: Date.now() };
     // só com o botão AINDA apertado nesta linha: a resposta chega até ~1 s depois, e um clique já solto ficava armado
     if (botaoNaLinha === l.id) { window.cartaArrastoSaida = r.arquivo; }
-  }, function () {});
+  }, function () { armandoId = null; });
 }
+var armandoId = null;
 var botaoNaLinha = null;
 function linhaDaTimeline(e) {
   var tr = e.target.closest && e.target.closest("tr.linha"); if (!tr || !projeto) { return null; }

@@ -718,7 +718,7 @@ def converter(proj: Projeto, fazer: bool = False) -> dict:
                if p.parent.resolve() == proj.ocultas.resolve() and d["id"] not in usados_ocultos]
     conta["sem_uso"] = len(sem_uso)
     for b in plano:
-        conta["bins"].append(str((b["destino_dir"] / f"{_nome_limpo(b['nome'])}{SUFIXO}").relative_to(raiz)))
+        conta["bins"].append((b["destino_dir"] / f"{_nome_limpo(b['nome'])}{SUFIXO}").relative_to(raiz).as_posix())
         conta["entradas"] += len(b["visiveis"])
         conta["ocultas"] += len(b["ocultos"])
     if not fazer:

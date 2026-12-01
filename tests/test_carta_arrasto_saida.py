@@ -42,3 +42,26 @@ def test_a_fonte_de_teste(tmp_path):
     (tmp_path / "carta").mkdir(exist_ok=True)
     (tmp_path / "carta" / "fonte_de_teste.json").write_text('{"bin_seq": "S.avb", "bin_midias": "M.avb"}', encoding="utf-8")
     assert A.fonte("/carta", []) == {"bin_seq": "S.avb", "bin_midias": "M.avb"}
+
+
+def test_o_mesmo_envelope_para_a_mesma_timeline_mesmo_em_pedidos_juntos(monkeypatch):
+    """⛔ (Windows, 2026-11-30) o armar do PASSAR o mouse e o do APERTAR chegavam juntos: dois envelopes, e o serviço
+    procurava a senha do 2º enquanto o arrasto levava o 1º ("nenhum NLE importou"). Em fila, o 2º recebe o MESMO."""
+    import threading
+    import time as _t
+    real = A.escrever_envelope
+
+    def lento(*a, **k):
+        _t.sleep(0.3)                       # o envelope demora a sair: o 2º pedido chega no meio
+        real(*a, **k)
+    monkeypatch.setattr(A, "escrever_envelope", lento)
+    A._armado.clear()
+    saidas = []
+    ts = [threading.Thread(target=lambda: saidas.append(A.armar("R", ["t1"], "PRODA_CORTE.00.2"))) for _ in range(2)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    assert len({s["senha"] for s in saidas}) == 1 and A.armado()["senha"] == saidas[0]["senha"]
+    outra = A.armar("R", ["t2"], "C07")                   # outra timeline: envelope novo
+    assert outra["senha"] != saidas[0]["senha"]

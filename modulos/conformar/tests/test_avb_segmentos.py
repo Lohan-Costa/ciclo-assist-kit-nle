@@ -443,7 +443,7 @@ def main() -> int:
     ok("som com a extensão do MC (Source File) fica como está", os.path.basename(ref), "Sus1.aif")
     ref, _ = S.referencia_offline({**info, "essencias": {"picture:1": "urn:v", "sound:1": "urn:a"}}, r"E:\X")
     ok("imagem + som sem extensão: nada muda (o reel de câmera)", os.path.basename(ref), "B001_C011")
-    drone = {**som, "identidade": {"reel": "PATÃO DRONE", "tc_inicio": 538837, "tc_fps": 24, "audio_sr": 48000}, "fps": 24.0}
+    drone = {**som, "identidade": {"reel": "SALÃO DRONE", "tc_inicio": 538837, "tc_fps": 24, "audio_sr": 48000}, "fps": 24.0}
     _ref, meta = S.referencia_offline(drone, r"E:\X", fps_projeto=24000 / 1001)
     ok("⭐ TC do som na taxa do PROJETO (06:14:11:13 a 23,976, não 06:13:49 a 24)",
        (meta["tc"], round(meta["tc_segundos"] * 24000 / 1001)), ("06:14:11:13", 538837))

@@ -11,7 +11,8 @@ def test_o_nome_da_bin_nova_sem_o_que_o_disco_recusa():
 
 
 def test_as_bins_do_app_ficam_fora_da_lista():
-    assert I._DO_APP.match("CARTA ABERTA · 222135/CARTA ABERTA · 222135_SEQ.avb")
+    assert I._DO_APP.match("CARTA ABERTA · 222135/CARTA ABERTA · 222135_SEQ.avb")      # as de antes de 30/11
+    assert I._DO_APP.match("CARTA ABERTA - 222135/CARTA ABERTA - 222135_SEQ.avb")
     assert I._DO_APP.match("CARTA ABERTA ENVELOPES.avb")
     assert not I._DO_APP.match("CARTA DESTINO C4.avb")
     assert not I._DO_APP.match("MONTAGEM/CARTA ABERTA · notas.avb")
@@ -62,3 +63,9 @@ def test_o_online_vem_da_montagem_sem_perguntar_ao_mc():
     mids = [N(mob_id="a", nome="A"), N(mob_id="b", nome="B")]
     assert A.online_da_montagem(MC(), mids, {"montagem": {"online_api": ["a"]}}) == {"a"}
     assert MC.perguntas == 0
+
+
+def test_a_pasta_de_trabalho_no_mc_e_so_ascii():
+    """⛔ MC 24.6 Windows: com o "·" no caminho da bin todo LinkFile falhava ("Bin not found", 2026-11-30)."""
+    from cicloassist.carta import arrasto_saida as S
+    assert S.PREFIXO_DE_TRABALHO.isascii()

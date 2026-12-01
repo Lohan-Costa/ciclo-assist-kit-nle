@@ -94,8 +94,19 @@ def exigir_frente(hwnd: int) -> None:
         raise ForaDeFoco("a janela da frente mudou — não vou agir em outro programa")
 
 
+def _mostrar(x: int, y: int) -> None:
+    """O cursor do Ciclo Assist vai até o ponto ANTES da ação (o editor vê onde o app age) — `piloto/cursor.py`."""
+    try:
+        from . import cursor
+        cursor.clicar(x, y)
+    except Exception:  # noqa: BLE001 — o cursor é aviso: sem ele o gesto segue
+        pass
+
+
 def clicar(hwnd: int, x: int, y: int) -> None:
     """Clique em (x, y) DE TELA, só com `hwnd` na frente."""
+    exigir_frente(hwnd)
+    _mostrar(x, y)
     exigir_frente(hwnd)
     _enviar(_mouse(x, y, 0x0001))                 # MOVE
     time.sleep(0.08)
@@ -104,6 +115,8 @@ def clicar(hwnd: int, x: int, y: int) -> None:
 
 def clicar_direito(hwnd: int, x: int, y: int) -> None:
     """Clique com o botão DIREITO em (x, y) de tela (abre menu de contexto), só com `hwnd` na frente."""
+    exigir_frente(hwnd)
+    _mostrar(x, y)
     exigir_frente(hwnd)
     _enviar(_mouse(x, y, 0x0001))                 # MOVE
     time.sleep(0.08)
@@ -127,3 +140,47 @@ def tecla(hwnd: int, vk: int, *mods: int) -> None:
     exigir_frente(hwnd)
     _enviar(*[_tecla_input(m, False) for m in mods], _tecla_input(vk, False),
             _tecla_input(vk, True), *[_tecla_input(m, True) for m in reversed(mods)])
+
+
+# ── clique por MENSAGEM: sem foco, sem mover o cursor ───────────────────────────────────────────────────────────────
+
+def _u_msg():
+    """Um `user32` PRÓPRIO para o clique por mensagem: tipos declarados no `ctypes.windll` compartilhado vazam para o
+    resto do app (a foto da tela quebrou assim, 2026-11-30)."""
+    u = ctypes.WinDLL("user32", use_last_error=True)
+    u.ChildWindowFromPointEx.restype = wintypes.HWND
+    u.ChildWindowFromPointEx.argtypes = [wintypes.HWND, wintypes.POINT, ctypes.c_uint]
+    u.ScreenToClient.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
+    u.PostMessageW.argtypes = [wintypes.HWND, ctypes.c_uint, wintypes.WPARAM, wintypes.LPARAM]
+    return u
+
+
+def _filha_sob(top: int, x_tela: int, y_tela: int) -> tuple[int, int, int]:
+    """A janela-filha MAIS FUNDA sob o ponto de tela e o ponto no cliente dela (copiado do piloto da família)."""
+    u = _u_msg()
+    h = top
+    while True:
+        pt = wintypes.POINT(x_tela, y_tela)
+        u.ScreenToClient(h, ctypes.byref(pt))
+        c = u.ChildWindowFromPointEx(h, pt, 1 | 2 | 4)   # pula invisível, desabilitada e transparente
+        if not c or c == h:
+            return h, pt.x, pt.y
+        h = c
+
+
+def msg_clicar(top: int, x_tela: int, y_tela: int) -> None:
+    """Clique por MENSAGEM (`WM_LBUTTONDOWN/UP` à filha sob o ponto) em (x, y) DE TELA — sem pôr a janela na frente.
+
+    ⭐ MEDIDO (2026-11-30, MC 24.6 Windows): responde aos avisos de abertura do MC (o Continue do trial, o OK da
+    licença, o "Don't warn me again" do teclado) com o TERMINAL por cima e sem foco — onde o caminho por foco falhava
+    ("o Windows não deixou pôr o aviso na frente"). ⚠️ A timeline do MC só aceita com ele ATIVO (banco, matriz F)."""
+    freio()
+    _mostrar(x_tela, y_tela)          # ⭐ o clique por mensagem não mexe no mouse do editor — o cursor do Assist mostra
+    _u = _u_msg()
+    h, x, y = _filha_sob(top, x_tela, y_tela)
+    lp = (y & 0xFFFF) << 16 | (x & 0xFFFF)
+    _u.PostMessageW(h, 0x0200, 0, lp)                   # WM_MOUSEMOVE
+    time.sleep(0.05)
+    _u.PostMessageW(h, 0x0201, 0x0001, lp)              # WM_LBUTTONDOWN, MK_LBUTTON
+    _u.PostMessageW(h, 0x0202, 0, lp)                   # WM_LBUTTONUP
+    time.sleep(0.3)

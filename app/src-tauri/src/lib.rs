@@ -25,6 +25,8 @@ mod arrasto_mac;
 mod arrasto_saida_mac;
 #[cfg(windows)]
 mod arrasto_win;
+#[cfg(windows)]
+mod arrasto_saida_win;
 mod carta;
 mod oficina;
 mod espera;

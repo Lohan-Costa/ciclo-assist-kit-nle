@@ -86,7 +86,7 @@ def main() -> int:
                 "SEM_INDICE.mxf": ("urn:smpte:umid:mestre2", "urn:smpte:umid:sem")}.get(Path(caminho).name, (None, None))
 
     with tempfile.TemporaryDirectory() as d:
-        sfx, sem = Path(d) / "Avid MediaFiles" / "MXF" / "98_SFX", Path(d) / "Avid MediaFiles" / "MXF" / "990123"
+        sfx, sem = Path(d) / "Avid MediaFiles" / "MXF" / "98_SFX", Path(d) / "Avid MediaFiles" / "MXF" / "990001"
         sfx.mkdir(parents=True)
         sem.mkdir()
         (sfx / "msmFMID.pmr").write_bytes(so_a2)

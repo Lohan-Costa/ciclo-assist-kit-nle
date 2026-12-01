@@ -1,0 +1,96 @@
+[
+ {
+  "nome": "licenca_trial",
+  "titulo": "Avid Media Composer Activation",
+  "largura": 538,
+  "altura": 423,
+  "clique": [
+   0.872,
+   0.939
+  ],
+  "acao": "Continue (o Trial Mode vem marcado)",
+  "limite": 14.0,
+  "so_quando": "",
+  "aprendido": "2026-11-30"
+ },
+ {
+  "nome": "licenca_internet",
+  "titulo": "Avid Media Composer",
+  "largura": 626,
+  "altura": 120,
+  "clique": [
+   0.356,
+   0.767
+  ],
+  "acao": "OK",
+  "limite": 14.0,
+  "so_quando": "",
+  "aprendido": "2026-11-30"
+ },
+ {
+  "nome": "teclado_ativar",
+  "titulo": "AvidMediaComposer",
+  "largura": 518,
+  "altura": 190,
+  "clique": [
+   0.597,
+   0.816
+  ],
+  "acao": "Don't warn me again",
+  "limite": 14.0,
+  "so_quando": "",
+  "aprendido": "2026-11-30"
+ },
+ {
+  "nome": "volume_nao_montado",
+  "titulo": "Avid Media Composer",
+  "largura": 876,
+  "altura": 117,
+  "clique": [
+   0.385,
+   0.786
+  ],
+  "acao": "Mount All Volumes",
+  "limite": 14.0,
+  "so_quando": "",
+  "aprendido": "2026-11-30"
+ },
+ {
+  "nome": "progresso_lendo",
+  "titulo": "AvidMediaComposer",
+  "largura": 402,
+  "altura": 125,
+  "clique": null,
+  "acao": "esperar (barra de progresso)",
+  "limite": 14.0,
+  "so_quando": "",
+  "aprendido": "2026-11-30"
+ },
+ {
+  "nome": "bin_na_lixeira",
+  "titulo": "Avid Media Composer",
+  "largura": 350,
+  "altura": 155,
+  "clique": [
+   0.5,
+   0.839
+  ],
+  "acao": "OK",
+  "limite": 14.0,
+  "so_quando": "",
+  "aprendido": "2026-11-30"
+ },
+ {
+  "nome": "audio_start_time",
+  "titulo": "Audio Start-Time Options",
+  "largura": 382,
+  "altura": 239,
+  "clique": null,
+  "acao": "a taxa do projeto + OK to All",
+  "limite": 14.0,
+  "so_quando": "",
+  "aprendido": "2026-11-30",
+  "so_titulo": true,
+  "especial": "taxa_do_projeto"
+ }
+]

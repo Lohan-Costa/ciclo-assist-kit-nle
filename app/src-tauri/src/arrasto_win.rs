@@ -285,7 +285,8 @@ impl IDropTarget_Impl for Alvo_Impl {
         pt: &POINTL,
         efeito: *mut DROPEFFECT,
     ) -> windows::core::Result<()> {
-        let tipo = obj.as_ref().map(tipo_de).unwrap_or(Tipo::Nada);
+        // ⛔ o NOSSO arrasto para fora (`arrasto_saida_win`) passando pela Carta: ela não o recebe de volta
+        let tipo = if crate::arrasto_saida_win::saindo() { Tipo::Nada } else { obj.as_ref().map(tipo_de).unwrap_or(Tipo::Nada) };
         if let Some(o) = obj.as_ref() {
             // uma linha por arrasto: é o que diz, sem depurador, por que um arrasto chegou como "nada"
             eprintln!("[CicloAssist] arrasto: formatos {:?}", nomes_dos_formatos(o));
@@ -327,6 +328,12 @@ impl IDropTarget_Impl for Alvo_Impl {
         pt: &POINTL,
         efeito: *mut DROPEFFECT,
     ) -> windows::core::Result<()> {
+        if self.tipo.get() == Tipo::Nada && crate::arrasto_saida_win::saindo() {
+            unsafe {
+                *efeito = DROPEFFECT_NONE;
+            }
+            return Ok(());
+        }
         let p = self.na_pagina(pt);
         let extra = match (self.tipo.get(), obj.as_ref()) {
             (Tipo::Avid, Some(o)) => {

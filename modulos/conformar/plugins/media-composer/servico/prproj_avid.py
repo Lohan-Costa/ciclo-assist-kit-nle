@@ -126,7 +126,15 @@ def gerenciados(plano: dict) -> dict:
         pasta = os.path.dirname(str(arq))
         if pasta not in indices:
             indices[pasta] = {n: _hex_da_urn(m) for n, _e, m in pmr.ler_registros(os.path.join(pasta, "msmFMID.pmr"))}
-        if indices[pasta].get(os.path.basename(str(arq))) == _hex_da_urn(urn):
+        nome = os.path.basename(str(arq))
+        if nome not in indices[pasta]:
+            # ⭐ O `.pmr` fica para trás (o da `98_SFX…` listava 30 de 84): o master lido do PRÓPRIO arquivo. MEDIDO
+            #   (2026-11-30, MC 24.6 Windows): os 4 masters de som com acento no nome (Brühe, Doppler…, SALÃO
+            #   DRONE) não estavam no índice, iam ao `LinkFile` — que recusa caminho com acento — e o `CreateClips`
+            #   os traz com o MobID certo. PRODA_CORTE: 7 → 0 offline.
+            m, _essencia = pmr._ler_do_arquivo(Path(str(arq)))
+            indices[pasta][nome] = _hex_da_urn(m) if m else ""
+        if indices[pasta].get(nome) == _hex_da_urn(urn):
             achados[str(arq)] = urn
     return achados
 
@@ -157,6 +165,9 @@ def trazer_gerenciados(mc, achados: dict, destino: str, p) -> tuple[dict, list, 
         if all(_hex_da_urn(u) in na_bin for u in achados.values()):
             break
         time.sleep(0.5)
+    faltam = {arq: urn for arq, urn in achados.items() if _hex_da_urn(urn) not in na_bin}
+    if faltam:
+        na_bin |= _pelas_outras_copias(mc, faltam, destino, p)
     mapa, voltam = {}, []
     pedidos = {_hex_da_urn(u) for u in achados.values()}
     for arq, urn in achados.items():
@@ -166,6 +177,51 @@ def trazer_gerenciados(mc, achados: dict, destino: str, p) -> tuple[dict, list, 
         else:
             voltam.append(arq)
     return mapa, voltam, na_bin - pedidos
+
+
+def _pelas_outras_copias(mc, faltam: dict, destino: str, p) -> set:
+    """Os masters que o `CreateClips` NÃO trouxe pelos arquivos pedidos, tentados pelas OUTRAS CÓPIAS do mesmo master no
+    `Avid MediaFiles` (o índice de todas as pastas e volumes, `pmr.indice_de`). Devolve os hex na bin depois.
+
+    ⛔⛔ MEDIDO (2026-11-30, MC 24.6 Windows, PRODA_CORTE pela Carta): três masters de som (LOCACAO 01-02/001, 47 SFX-LAB,
+    29 SFX-AMBIENTE) têm DOIS conjuntos de arquivos com o MESMO MobID (`0100000001` e `MXF/1`; dois em `MXF/2`). Pela cópia
+    que a Carta guardou o `CreateClips` respondia Completed e não criava nada — o banco de mídia do MC associa o master à
+    OUTRA cópia —, o arquivo caía no `LinkFile`, que recusa OP-Atom ("cannot be linked"): 6 offline à vista. Pela outra
+    cópia o master veio, com o MobID certo, nos três."""
+    from media import pmr
+
+    try:
+        leitura = pmr.indice_de(pmr.raizes_de_midia())
+    except Exception as e:  # noqa: BLE001 — sem o índice, segue como antes (pelo link)
+        log.warning("sem o índice das mídias do Avid para as outras cópias (%s)", e)
+        return set()
+    por_hex = {_hex_da_urn(u): arqs for u, arqs in leitura.por_master.items()}
+    na_bin: set = set()
+    for k, (arq, urn) in enumerate(sorted(faltam.items())):
+        h = _hex_da_urn(urn)
+        # ⚠️ só os ARQUIVOS já pedidos ficam de fora, não a pasta: a outra cópia do 29 SFX-AMBIENTE está na MESMA `MXF/2`
+        ja = {os.path.normcase(os.path.normpath(x)) for x in faltam}
+        por_pasta: dict[str, list[str]] = {}
+        for outro in por_hex.get(h) or []:
+            if os.path.normcase(os.path.normpath(outro)) not in ja and os.path.isfile(outro):
+                por_pasta.setdefault(os.path.dirname(outro), []).append(outro)
+        for pasta, arqs in sorted(por_pasta.items()):
+            p("trazendo a mídia do Avid por outra cópia", k, len(faltam), os.path.basename(arq))
+            try:
+                mc._chamar("CreateClipsFromAvidMediaFilesFolder", _timeout=120, bin_path=destino,
+                           media_folder_path=pasta, media_file_path=[os.path.basename(a) for a in arqs])
+            except Exception as e:  # noqa: BLE001
+                log.warning("o MC não trouxe %s pela cópia em %s (%s)", os.path.basename(arq), pasta, e)
+                continue
+            for _ in range(6):
+                na_bin = {_hex_da_urn(i.mob_id) for i in mc.itens_da_bin(destino, ("masterClips",))}
+                if h in na_bin:
+                    break
+                time.sleep(0.5)
+            if h in na_bin:
+                log.info("master %s trazido pela outra cópia em %s", h[-12:], pasta)
+                break
+    return na_bin
 
 
 def _so_os_pedidos(fm, sobram: set) -> int:

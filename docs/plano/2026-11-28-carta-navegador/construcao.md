@@ -63,7 +63,7 @@ Reaproveita `relink_manual.validar` (o Conformar) e as provas do casador (`match
 | 5.3 | **O painel de abas**: Identidade (resumo) e Arquivos (resumo que filtra, uma linha por mídia com as formas, a lista virtual, a seleção de linhas); Metadados, Markers e Histórico com o que já existe | ver as formas e o estado por máquina | a PRODA: 110 mídias, 115 formas, 22 offline aqui; o estado de outra máquina pelo diário do Windows |
 | 5.4 | **O relink automático em lote** (`carta/relink.py`): o escopo, a forma pela máquina, o mesmo caminho em outro volume, a busca filtrada na pasta, o casador, a janela de conflito, o fato gravado | "Relinkar mídia" sem o editor indicar nada | a PRODA: os 20 pelo outro volume sem varrer; um lab com HD "renomeado" e uma pasta com originais e convertidos misturados (só a forma certa aberta) |
 | 5.5 | **O pontual**: Relinkar e Adicionar referência só para as linhas selecionadas | a ação numa mídia ou em poucas | o lab: 3 mídias escolhidas, as outras intocadas |
-| 5.6 | **A referência forçada** com as provas em três níveis | os sons da PRODUCAO-A com o nome certo, sem perder a referência antiga | os sons do caractere perdido (o "Flüssigkeiten", o "Car…", o "PATÃO") indicados; um arquivo errado de propósito recusado (mais curto) e outro que pede confirmação (duração diferente) |
+| 5.6 | **A referência forçada** com as provas em três níveis | os sons da PRODUCAO-A com o nome certo, sem perder a referência antiga | os sons do caractere perdido (o "Brühe", o "Car…", o "SALÃO") indicados; um arquivo errado de propósito recusado (mais curto) e outro que pede confirmação (duração diferente) |
 | 5.7 | **O Windows** | a mesma janela e o mesmo relink lá | a suíte e a janela no Windows (a matriz de plataforma: volumes por letra, rótulo do disco) |
 
 Ordem proposta: 5.1 → 5.2 → 5.3 (a janela fica útil e trocada) → 5.4 → 5.5 → 5.6 → 5.7.
@@ -166,12 +166,12 @@ TC, taxa, nº de canais; "É esta mesmo" → `confirmar`) · ACEITA. A forma ent
 editor" / "indicada com diferença", e um fato `provas` registra os números. A indicada aparece primeiro na aba Arquivos.
 - Testes (5 novos em `tests/test_carta_relink.py`): aceita com a antiga intacta; recusa o curto e o sem vídeo; confirma
   a diferença e grava com `confirmar`; recusa o som sem o canal usado; a rota. Suíte 2157/39.
-- Medido nos sons reais da PRODUCAO-A (`1 PRODUCOES/PRODUCAO-A/MIDIAS/AUDIO RECRIADO DO AVID`): "69 Chemisches…
-  Flüssigkeiten" e "PATÃO DRONE" → o WAV certo bate em tipo, trecho usado e duração; o TC do WAV não é lido (BWF
+- Medido nos sons reais da PRODUCAO-A (`1 PRODUCOES/PRODUCAO-A/MIDIAS/AUDIO RECRIADO DO AVID`): "69 SFX…
+  Brühe" e "SALÃO DRONE" → o WAV certo bate em tipo, trecho usado e duração; o TC do WAV não é lido (BWF
   `time_reference`: "não medido"). 🐞 corrigido: a OP-Atom guarda 1 canal por arquivo (`canais_de_som` = [1]) e as trilhas
   em `identidade.trilhas.audio` (2) — sem isso o WAV de 2 canais dava "não bate".
 - ✅ PILOTADO (2026-11-29, Mac; fotos em `9 SAIDAS DOS APPS/_CICLO ASSIST/2026-11-28 INDICAR 5.6 FOTOS`), na cópia
-  `2026-11-28 PONTUAL 5.5`, mídia "69 Chemisches…", forma "mídia original": (1) Fast_Depart = "Indicar arquivo:
+  `2026-11-28 PONTUAL 5.5`, mídia "69 SFX…", forma "mídia original": (1) Fast_Depart = "Indicar arquivo:
   recusado" com a tabela (trecho usado 49,8 s × 5,3 s; duração e canais não batem; TC "não medido") — foto 25c;
   (2) 39 Female Breathing = "confira" só pela duração (1 min 00,7 s × 1 min 41,1 s), Cancelar — foto 27c; (3) o WAV
   certo = "indicado … (indicada pelo editor); a referência antiga continua": a mídia com as DUAS formas (Media Composer
@@ -182,7 +182,7 @@ editor" / "indicada com diferença", e um fato `provas` registra os números. A 
   15 s até o JSON (`http._com_paciencia`; `tests/test_rota_paciente.py`, 4). Remedido: 65 s ✅ (foto 35c). Suíte
   2161/39. Banco: matriz de plataforma (`0ff49d5`).
 - ⬜ Achados menores: (a) depois do aceite a seleção da linha cai (o "Indicar arquivo…" fica cinza até clicar de novo);
-  (b) nomes com acento vieram da importação como UTF-8 lido em Latin-1 ("FlÃ¼ssigkeiten", "PATÃ\x83O DRONE") — está
+  (b) nomes com acento vieram da importação como UTF-8 lido em Latin-1 ("BrÃ¼he", "SALÃ\x83O DRONE") — está
   GRAVADO assim na Carta (`Montagem.cartabin`), é defeito da importação, não da janela.
 
 

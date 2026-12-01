@@ -552,6 +552,16 @@ function cicloOcultarBin(projeto, caminho, ocultar) {
     var temOff = andar(bin, String(caminho));
     // a própria bin da Carta: oculta se nada dentro ficou offline
     marcar(bin, ocultar && !temOff);
+    // ⭐ MOSTRAR uma pasta mostra também as de CIMA dela (autor, 2026-11-30: "Carta Aberta" à vista com "Merged e
+    //   Subclipes" dentro; a bin escondida esconderia o que tem dentro — e projetos de antes a tinham inteira oculta)
+    if (!ocultar) {
+      var partes = String(caminho).split("/"), cam = "";
+      for (var a = 0; a < partes.length - 1; a++) {
+        cam = cam ? cam + "/" + partes[a] : partes[a];
+        var acima = cicloGarantirBinEm(P, cam);
+        if (acima) marcar(acima, false);
+      }
+    }
     return cicloJ(r);
   } catch (e) { return cicloErro(e); }
 }
@@ -751,6 +761,9 @@ function cicloGarantirBinEm(P, caminho) {
   }
   return mae;
 }
+
+/** A etiqueta Cerulean do Premiere (a ordem da lista: Violet 0, Iris 1, Caribbean 2, Lavender 3, Cerulean 4). */
+var CICLO_CERULEAN = 4;
 
 function cicloESubclipe(it) {
   return cicloTentar(function () { return String(it.getProjectMetadata()); }, "").indexOf("Column.Intrinsic.SubclipStart") >= 0;
@@ -1423,18 +1436,26 @@ function cicloImportarSequencias(prproj, uids, destino, projeto, binSubclipes) {
         if (String(it.nodeId) === String(destino)) { alvo = it; return true; }
         return false;
       });
-    var subclipes = 0;
+    var subclipes = 0, merged = 0;
     for (var n in raiz) if (raiz.hasOwnProperty(n) && !raizAntes.hasOwnProperty(n)) {
       naRaiz++;
-      // ⭐ o subclipe que veio com a timeline vai para a pasta dos subclipes (autor, 2026-11-15), o resto para o destino
-      if (binSubclipes && cicloEspecie(raiz[n]) === "clipe" && cicloESubclipe(raiz[n])) {
+      // ⭐ os MERGED e os SUBCLIPES que vieram com a timeline vão JUNTOS para a pasta deles (autor, 2026-11-30: "Merged e
+      //   Subclipes", à vista), o subclipe pintado de CERULEAN como o merged (índice 4 — banco subclipe-e-merged-clip.md);
+      //   a sequência vai para o destino
+      var esp = cicloEspecie(raiz[n]), sub = esp === "clipe" && cicloESubclipe(raiz[n]);
+      if (binSubclipes && (sub || esp === "merged")) {
         var bs = cicloGarantirBinEm(P, String(binSubclipes));
-        if (bs) { raiz[n].moveBin(bs); subclipes++; continue; }
+        if (bs) {
+          raiz[n].moveBin(bs);
+          if (sub) { cicloTentar(function () { raiz[n].setColorLabel(CICLO_CERULEAN); return true; }, false); subclipes++; }
+          else merged++;
+          continue;
+        }
       }
       if (alvo) { raiz[n].moveBin(alvo); movidos++; }
     }
     return cicloJ({ ok: ok ? true : false, antes: antes, depois: depois, novas: novas, na_raiz: naRaiz,
-                    movidos: movidos, subclipes: subclipes, destino: alvo ? String(alvo.name) : "" });
+                    movidos: movidos, subclipes: subclipes, merged: merged, destino: alvo ? String(alvo.name) : "" });
   } catch (e) { return cicloErro(e); }
 }
 

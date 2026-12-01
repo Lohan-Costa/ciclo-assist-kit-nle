@@ -1,10 +1,28 @@
 """A cópia de ORIGEM (decisão do autor, 2026-11-29): o master em dois discos fica com o disco que o NLE usa; as
 outras cópias ficam de reserva para quem não tiver o de origem."""
 
+import pytest
+
 from cicloassist.carta import anexar, diario, entrega_premiere
 from cicloassist.carta import projeto as P
 from cicloassist.midia.acervo import Clipe
 from cicloassist.servico import rotas_carta as R
+
+
+@pytest.fixture(autouse=True)
+def _volume_pelo_caminho_do_mac(monkeypatch):
+    """Os caminhos do teste são `/Volumes/<rótulo>/…`; no Windows o `onde` só lê letra de unidade e TODOS caíam no
+    mesmo volume (2026-11-30, a suíte no Windows). A lógica de escolha é a mesma nas duas plataformas: o volume vem
+    do caminho do teste, como o Mac o leria."""
+    import re
+
+    from cicloassist.carta import referencias
+    real = referencias.onde
+
+    def onde(a):
+        m = re.match(r"^/Volumes/([^/]+)/(.*)$", str(a))
+        return {"arquivo": str(a), "volume": m.group(1), "relativo": m.group(2)} if m else real(a)
+    monkeypatch.setattr(referencias, "onde", onde)
 
 
 def _clipe(chave, vol):

@@ -342,7 +342,8 @@ def _quadro_do_mc() -> list[int] | None:
             pj = mc.projeto()
         w, h = int(pj.get("largura") or 0), int(pj.get("altura") or 0)
         return [w, h] if w and h else None
-    except Exception:  # noqa: BLE001 — sem o MC, a timeline entra sem o quadro (e o Premiere usa o da 1ª câmera)
+    except Exception as e:  # noqa: BLE001 — sem o MC, a timeline entra sem o quadro (e o Premiere usa o da 1ª câmera)
+        log.warning("o quadro do projeto do Media Composer não foi lido (%s): a timeline entra sem ele", e)
         return None
 
 
@@ -876,13 +877,29 @@ def _premiere_importar(pedido: Pedido) -> Resposta:
         item = next((d for _, d in _itens.todos(p) if d["id"] == str(corpo.get("id") or "")), None)
         if item is None or not item.get("timeline"):
             return Resposta.de_json({"ok": False, "motivo": "não achei esta timeline no projeto"})
-        q = corpo.get("quadro") or item.get("quadro")      # o do pedido (bancada) ou o do projeto do Avid
+        q = corpo.get("quadro")      # o do pedido (bancada); sem ele, `importar_timeline` usa o do projeto do Avid
         quadro = (int(q[0]), int(q[1])) if isinstance(q, list) and len(q) == 2 else None
-        rel = _imp.importar_timeline(p, item, _ponte_premiere.chamar, quadro=quadro,
-                                     forma=str(corpo.get("forma") or "avid"),
-                                     modelo=str(corpo["modelo"]) if corpo.get("modelo") else None,  # desenvolvimento
-                                     transcricao=(bool(corpo["transcricao_vazia"])        # desenvolvimento: força
-                                                  if "transcricao_vazia" in corpo else None))
+        from ..nle.premiere import avisos as _avisos_pr
+        tarefa = _andamento.atual()
+
+        def relatar(frase, fracao=None, _detalhe=""):
+            if fracao is None:                       # a decisão / o desconhecido: a etapa diz ao editor na hora
+                _andamento.passo(frase, tarefa=tarefa)
+
+        # ⭐ a VIGIA dos diálogos do Premiere durante o Importar (autor, 2026-11-29/30): decisão dita, só-OK respondido,
+        #    o desconhecido avisado — antes o Importar ficava parado num aviso até um prazo da ponte estourar
+        with _avisos_pr.vigiando("importar", relatar) as vigia:
+            rel = _imp.importar_timeline(p, item, _ponte_premiere.chamar, quadro=quadro,
+                                         forma=str(corpo.get("forma") or "avid"),
+                                         modelo=str(corpo["modelo"]) if corpo.get("modelo") else None,  # desenvolvimento
+                                         transcricao=(bool(corpo["transcricao_vazia"])        # desenvolvimento: força
+                                                      if "transcricao_vazia" in corpo else None))
+        if vigia.feitos:
+            rel["avisos_respondidos"] = vigia.feitos
+        if vigia.decisoes:
+            rel["decisoes_do_premiere"] = vigia.decisoes
+        if vigia.desconhecido:
+            rel["aviso_desconhecido"] = vigia.desconhecido
         # ⭐ "o que ficou de fora vai no REGISTRO, não num diálogo" (autor, 2026-11-14): o diário do projeto
         esc = rel.get("escrita") or {}
         _diario.acrescentar(p, {"fato": "importado", "item": item["id"], "nle": "premiere",
@@ -895,7 +912,7 @@ def _premiere_importar(pedido: Pedido) -> Resposta:
                                 #   que um clipe veio vermelho (2026-11-29, o a001 da C04)
                                 "offline_no_lugar": esc.get("itens_offline") or [],
                                 "subclipes_fora": esc.get("subclipes_fora") or {},
-                                "premiere": rel.get("premiere"),
+                                "premiere": rel.get("premiere"), "quadro": rel.get("quadro"),
                                 "merged_fora": esc.get("merged_fora"), "moldes_fora": rel.get("moldes_fora"),
                                 "midia_recusada": rel.get("midia_recusada"), "marcadores": rel.get("marcadores")})
         return Resposta.de_json({"ok": True, **rel})
@@ -935,7 +952,10 @@ def rota_carta_avid_importar(pedido: Pedido) -> Resposta:
             _diario.acrescentar(p, {"fato": "importado", "item": item["id"], "nle": "avid", "bin": r.get("bin"),
                                     "planos": rel.get("planos"), "transicoes": rel.get("transicoes"),
                                     "offline": mont.get("offline"), "fora": rel.get("fora"),
-                                    "falhas": [x.get("arquivo") for x in mont.get("falhas") or []]})
+                                    # ⭐ o MOTIVO junto (2026-11-30): 30 arquivos que existiam no disco viraram offline
+                                    #   no Windows e o registro não dizia por quê
+                                    "falhas": [{"arquivo": x.get("arquivo"), "motivo": x.get("erro") or x.get("motivo") or ""}
+                                               for x in mont.get("falhas") or []]})
             return {"nome": item["nome"], "bin": r.get("bin"), "sequencias": r.get("sequencias"),
                     "masters": r.get("masters"), "ocultos": r.get("ocultos"), "offline_a_vista": r.get("offline_a_vista"),
                     "planos": rel.get("planos"), "fora": rel.get("fora") or {}}

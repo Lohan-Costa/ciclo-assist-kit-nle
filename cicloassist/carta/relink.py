@@ -477,7 +477,7 @@ def adicionar(proj: Projeto, ids: list[str], pasta: str | Path, forma: str, faze
 
 # ── A REFERÊNCIA INDICADA (5.6): o editor aponta o arquivo certo de UMA mídia, e as provas decidem ────────────────────
 #
-# O caso real: os sons da PRODUCAO-A com um caractere perdido no nome (o "Flüssigkeiten", o "PATÃO"), que nenhum
+# O caso real: os sons da PRODUCAO-A com um caractere perdido no nome (o "Brühe", o "SALÃO"), que nenhum
 # casador acha. A referência antiga NÃO sai: a indicada entra AO LADO, marcada "indicada pelo editor" (decisão do autor,
 # 2026-11-28; a mídia mantém o nome da origem). Três níveis, como no plano `construcao.md`:
 #   recusa   — o impossível: tipo trocado; mais curto que o trecho que as timelines/itens da Carta usam (2 quadros de

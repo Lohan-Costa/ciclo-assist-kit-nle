@@ -17,7 +17,7 @@ import uuid
 from . import arrasto_saida as _saida
 
 #: As bins que são do APP, não do editor: a pasta de cada montagem e a bin dos envelopes ficam fora da lista
-_DO_APP = re.compile(r"^(CARTA ABERTA · \d{6}/|" + re.escape(_saida.BIN_DOS_ENVELOPES) + r"\.avb$)")
+_DO_APP = re.compile(r"^(CARTA ABERTA [·-] \d{6}/|" + re.escape(_saida.BIN_DOS_ENVELOPES) + r"\.avb$)")   # "·" = as antigas
 
 
 def _relativa(projeto: str, absoluto: str) -> str:
@@ -47,29 +47,47 @@ def nome_de_bin_nova(nome: str) -> str:
 def importar(raiz: str, item_id: str, bin_rel: str = "", nova: str = "", progresso=None) -> dict:
     """Leva a timeline `item_id` da Carta `raiz` à bin `bin_rel` (relativa ao projeto aberto do MC) ou a uma bin `nova`
     na raiz do projeto. Devolve o que o `completar` diz + a montagem (planos, offline, o que ficou de fora)."""
+    from ..avid import avisos as _avisos
     from ..avid.mcapi import MediaComposer
-    with MediaComposer() as m:
-        projeto = m.projeto()["caminho"].rstrip("/") + "/"
-        if nova:
-            nome = nome_de_bin_nova(nova)
-            if not nome:
-                raise ValueError("dê um nome à bin nova")
-            if os.path.exists(projeto + nome + ".avb"):
-                raise ValueError(f"já existe uma bin “{nome}” no projeto: escolha-a na lista ou dê outro nome")
-            m._chamar("CreateBin", _timeout=60, folder_path="", bin_name=nome)
-            bin_rel = nome + ".avb"
-        if not bin_rel:
-            raise ValueError("escolha a bin")
-        if _DO_APP.match(bin_rel):
-            raise ValueError("essa bin é do Ciclo Assist; escolha uma do projeto")
-        destino_abs = projeto + bin_rel
-        if not os.path.exists(destino_abs):
-            raise ValueError(f"a bin “{bin_rel}” não está mais no projeto")
-        m._chamar("OpenBin", _timeout=60, bin_path=bin_rel)
-        f = _saida.fonte(raiz, [item_id], projeto, progresso)
+
+    def relatar(frase, _fracao=None, _detalhe=""):
         if progresso:
-            progresso("guardando na bin")
-        r = _saida.completar(m, projeto, destino_abs, None, f)
+            progresso(frase)
+
+    # ⭐ a VIGIA dos avisos do MC durante a operação inteira (autor, 2026-11-30): o conhecido é respondido, o desconhecido
+    #    é dito no andamento — antes a API ficava calada até um prazo estourar
+    with _avisos.vigiando("importar", relatar) as vigia, MediaComposer() as m:
+        r = _importar(m, raiz, item_id, bin_rel, nova, progresso)
+    if vigia.feitos:
+        r["avisos_respondidos"] = vigia.feitos
+    if vigia.desconhecido:
+        r["aviso_desconhecido"] = vigia.desconhecido
+    return r
+
+
+def _importar(m, raiz: str, item_id: str, bin_rel: str, nova: str, progresso) -> dict:
+    """O corpo do `importar` (com o MC aberto e a vigia dos avisos ligada)."""
+    projeto = m.projeto()["caminho"].rstrip("/") + "/"
+    if nova:
+        nome = nome_de_bin_nova(nova)
+        if not nome:
+            raise ValueError("dê um nome à bin nova")
+        if os.path.exists(projeto + nome + ".avb"):
+            raise ValueError(f"já existe uma bin “{nome}” no projeto: escolha-a na lista ou dê outro nome")
+        m._chamar("CreateBin", _timeout=60, folder_path="", bin_name=nome)
+        bin_rel = nome + ".avb"
+    if not bin_rel:
+        raise ValueError("escolha a bin")
+    if _DO_APP.match(bin_rel):
+        raise ValueError("essa bin é do Ciclo Assist; escolha uma do projeto")
+    destino_abs = projeto + bin_rel
+    if not os.path.exists(destino_abs):
+        raise ValueError(f"a bin “{bin_rel}” não está mais no projeto")
+    m._chamar("OpenBin", _timeout=60, bin_path=bin_rel)
+    f = _saida.fonte(raiz, [item_id], projeto, progresso)
+    if progresso:
+        progresso("guardando na bin")
+    r = _saida.completar(m, projeto, destino_abs, None, f)
     return {**r, "relatorio": f.get("relatorio") or {}, "montagem": f.get("montagem") or {}}
 
 

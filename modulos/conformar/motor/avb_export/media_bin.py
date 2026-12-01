@@ -244,7 +244,7 @@ def _molde_de_som(templates, canais):
 def nome_para_bin(nome: str) -> str:
     """O nome que a BIN aceita (o pyavb grava em MacRoman). ⛔ Antes, nome com caractere fora do MacRoman fazia o master
     offline ser PULADO e o plano virar VAZIO na timeline, calado (PRODA_CORTE pela Carta, 2026-11-28: 4 mídias — o
-    "PATÃ\x83O DRONE" e o "DopplerCarâ\x80¦…", nomes em UTF-8 lidos como Latin-1 antes de chegar aqui). (1) desfaz essa
+    "SALÃ\x83O DRONE" e o "PassCarâ\x80¦…", nomes em UTF-8 lidos como Latin-1 antes de chegar aqui). (1) desfaz essa
     dupla leitura quando a volta é exata; (2) o que ainda não cabe no MacRoman vira "_" — o master sempre entra."""
     s = str(nome or "")
     try:

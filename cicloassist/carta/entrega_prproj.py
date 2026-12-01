@@ -193,7 +193,7 @@ def _gerenciada(caminho: str) -> bool:
 
 
 def consertar_acentos(nome: str) -> str:
-    """O nome em UTF-8 lido como Latin-1 na bin do Avid (`PATÃO` → "PATÃ\\x83O", `Flüssigkeiten` → "FlÃ¼ssigkeiten";
+    """O nome em UTF-8 lido como Latin-1 na bin do Avid (`SALÃO` → "SALÃ\\x83O", `Brühe` → "BrÃ¼he";
     banco `avb/estruturas.md`) de volta ao certo — só quando os bytes formam UTF-8 válido (um "é" legítimo não forma, e
     fica). O que a bin já perdeu (`?`, `_` no lugar de um byte) não tem conserto. Medido 2026-11-25: o Premiere mostrava
     o item offline com o nome quebrado, e religar pelo nome não acharia o arquivo."""
@@ -353,6 +353,16 @@ def enxertar_offline(R: ET.Element, itens: dict, proximo_id: int) -> tuple[dict,
         ET.SubElement(lista, "Item", {"Index": str(len(lista)), "ObjectURef": uid})
         chaves[m] = CHAVE_OFFLINE + uid
     return chaves, proximo_id
+
+
+def caminhos_do_projeto(raiz: ET.Element) -> list[str]:
+    """Os caminhos (como gravados, sem o prefixo longo do Windows) de toda mídia do projeto — os `Media` com arquivo."""
+    out = []
+    for med in raiz.iter("Media"):
+        c = med.findtext("ActualMediaFilePath") or med.findtext("FilePath") or ""
+        if c:
+            out.append(sem_prefixo_longo(c))
+    return list(dict.fromkeys(out))
 
 
 def midia_do_projeto(raiz: ET.Element) -> dict[str, dict]:
@@ -872,7 +882,9 @@ def _os_merged(proj: Projeto, R: ET.Element, por: dict, item: dict, trilhas: lis
                           key=lambda x: x[1].get("nome") or ""):
         nome = it.get("nome") or iid
         achou = arquivos_de(it["midia"])
-        arq = achou[1].get("V1") if achou and achou[0] == "avid" else None
+        # ⭐ qualquer forma com IMAGEM (antes só a `avid`): o arquivo do editor achado no projeto dele é forma `trabalho`
+        #   (`anexar.achar_no_projeto_do_nle`), e o subclipe dele ficava de fora (2026-11-30, o `a001` da C04)
+        arq = achou[1].get("V1") if achou else None
         info = midia.get(_norm(arq or "")) or {}
         if not info.get("mc") or not info.get("cpi"):
             rel["subclipes_fora"][nome] = ("a mídia do master não está nesta máquina (o plano fica offline)"

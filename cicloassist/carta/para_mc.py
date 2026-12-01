@@ -123,7 +123,7 @@ def segmentos_da_timeline(item: dict, arquivo_de: Callable[[str, bool, int], str
                 # recusava a sequência ("Sequence refers to non-existent track in clip", 2026-11-27)
                 "clip_name": nome, "track": trilha, "mob_id": None, "source_slot_id": None,
                 # `nome_da_midia`: o nome do CLIPE, para o offline em que o arquivo achado cai quando o MC o recusa
-                # (`do_prproj.sem_master`; sem ele a PRAIA 03-04 001 entrava como "O CRUZAMENA01….mxf", 2026-11-27)
+                # (`do_prproj.sem_master`; sem ele a LOCACAO 01-02 001 entrava como "O CRUZAMENA01….mxf", 2026-11-27)
                 "media_ref": {"mob_name": nome, "url": "", "local_path": arq or f"/__carta_offline__/{midia}/{nome}",
                               "nome_da_midia": nome_de(midia),
                               "descriptor_type": "carta", "source_duration_frames": None,

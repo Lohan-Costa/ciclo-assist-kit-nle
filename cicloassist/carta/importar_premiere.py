@@ -28,6 +28,9 @@ from .projeto import CartaErro, Projeto
 #: (Movie e Video do Premiere), Audio e Fotos (Still Image), e os subclipes em `Subclipes` — cada subpasta só existe
 #: quando há o que pôr nela (`cicloArrumarMidias` e `cicloImportarSequencias` no host)
 BIN_MIDIAS = "Carta Aberta/Midias"
+#: os MERGED e os SUBCLIPES que vêm com a timeline, juntos e à vista (autor, 2026-11-30: a mídia oculta, os subclipes
+#: em Cerulean como os merged); a pasta `Midias` fica oculta
+BIN_CLIPES = "Carta Aberta/Merged e Subclipes"
 #: quanto se espera o projeto salvo mostrar a mídia que acabou de entrar (o 23.6 num projeto vazio, 2026-11-29)
 ESPERA_DO_SALVO_S = 30.0
 #: o prazo da importação da mídia (mais 1 s por arquivo): 259 arquivos levam ~2,4 s no 27.0 e ~2,5 min no 23.6
@@ -182,6 +185,29 @@ def escolher_o_do_editor(ativo: str, abertos: list[str]) -> str:
                     "ponha o seu projeto à frente e importe de novo")
 
 
+QUADRO_DA_PRIMEIRA_CAMERA = ("o Media Composer não disse o quadro do projeto quando a timeline entrou na Carta: a "
+                             "sequência ficou do tamanho do 1º clipe de imagem — mande a timeline de novo com o "
+                             "projeto aberto no Media Composer")
+
+
+def _anexar_mod():
+    from . import anexar
+    return anexar
+
+
+def quadro_da_sequencia(item: dict, quadro=None) -> tuple[tuple[int, int] | None, dict]:
+    """O quadro (largura, altura) da sequência que vai ao Premiere e de onde ele veio: o pedido; senão o do PROJETO do
+    Avid guardado no item; senão None — o Premiere faz a sequência do tamanho do 1º clipe de imagem, e isso é DITO."""
+    for q, fonte in ((quadro, "pedido"), (item.get("quadro"), "projeto do Media Composer")):
+        try:
+            w, h = int(q[0]), int(q[1])
+        except (TypeError, ValueError, IndexError, KeyError):
+            continue
+        if w > 0 and h > 0:
+            return (w, h), {"largura": w, "altura": h, "fonte": fonte}
+    return None, {"fonte": "1º clipe de imagem", "aviso": QUADRO_DA_PRIMEIRA_CAMERA}
+
+
 def importar_timeline(proj: Projeto, item: dict, chamar, quadro: tuple[int, int] | None = None,
                       forma: str = "avid", relatar=None, modelo: str | None = None,
                       transcricao: bool | None = None, destino: dict | None = None) -> dict:
@@ -189,6 +215,12 @@ def importar_timeline(proj: Projeto, item: dict, chamar, quadro: tuple[int, int]
     relatório (passos com o tempo de cada um, o que ficou de fora, a contagem do projeto antes/depois)."""
     rel: dict = {"passos": []}
     t0 = time.monotonic()
+    # ⛔⛔ o QUADRO da sequência (autor, 2026-11-30: o curta 1920×1080 do Avid chegou 2048×1080 — o tamanho da 1ª câmera,
+    #   2K DCI). A sequência do Avid não guarda o próprio quadro: ele vem do PROJETO do MC e mora no item da Carta. Só o
+    #   botão o lia (a rota); o ARRASTO chamava sem `quadro` e a sequência-molde, feita pelo Premiere a partir do 1º
+    #   clipe de imagem (`createNewSequenceFromClips`), ficava com o tamanho dele, calada. Agora o item vale para todos,
+    #   e quando nada diz o quadro, o REGISTRO diz de onde ele veio.
+    quadro, rel["quadro"] = quadro_da_sequencia(item, quadro)
 
     from ..servico import andamento as _and
     #: os passos, na ordem, para a FRAÇÃO da barra (2026-11-29); calibragem/título/estabilização entram quando há
@@ -223,8 +255,16 @@ def importar_timeline(proj: Projeto, item: dict, chamar, quadro: tuple[int, int]
         if achados:
             rel["achados_no_acervo"] = len(achados)
             arquivos, offline = _ep.arquivos_da_timeline(proj, item, forma)
-    rel["offline"] = offline
     R = _ep._ler_prproj(editor)
+    # ⭐ o que continua sem arquivo e o editor JÁ importou no Premiere por fora da Carta (autor, 2026-11-30): o mesmo
+    #   nome, quadros e TC entre os arquivos do projeto dele — a timeline usa o item que já está lá, não um offline
+    if offline and R is not None:
+        _and.passo("procurando no projeto do Premiere a mídia que faltava", 0, 0)
+        no_projeto = _anexar_mod().achar_no_projeto_do_nle(proj, list(offline), _ep.caminhos_do_projeto(R))
+        if no_projeto:
+            rel["achados_no_projeto"] = sorted(no_projeto.values())
+            arquivos, offline = _ep.arquivos_da_timeline(proj, item, forma)
+    rel["offline"] = offline
     ja = _ep.midia_do_projeto(R)
     faltando = [a for a in arquivos if _ep._norm(a) not in ja]
     # ⭐ o molde do SOM precisa de um clipe MONO montado pelo Premiere; numa timeline só de som ESTÉREO (B32, 2026-11-26)
@@ -352,7 +392,7 @@ def importar_timeline(proj: Projeto, item: dict, chamar, quadro: tuple[int, int]
     with _and.espera(tarefa, ESPERA_DO_PREMIERE.format(nome=item.get("nome") or "a timeline")), \
             _hl.Vigia(str(saida), _espera) as vigia:
         r = chamar("cicloImportarSequencias", str(saida), uid, "" if b.get("raiz") else str(b.get("nodeId") or ""),
-                   editor, BIN_MIDIAS + "/Subclipes", prazo=600.0) or {}
+                   editor, BIN_CLIPES, prazo=600.0) or {}
     rel["premiere_invisivel"] = vigia.relato
     if r.get("erro") or not r.get("ok"):
         raise CartaErro(f"o Premiere não importou a sequência: {r.get('erro') or r}")
@@ -373,11 +413,14 @@ def importar_timeline(proj: Projeto, item: dict, chamar, quadro: tuple[int, int]
                                  "falhas": ["a sequência importada não foi achada pelo nome"]}
     rel["novas"] = r.get("novas") or []
     rel["movidos"] = {"para": r.get("destino") or "", "itens": r.get("movidos", 0), "na_raiz": r.get("na_raiz", 0),
-                      "subclipes": r.get("subclipes", 0)}
+                      "subclipes": r.get("subclipes", 0), "merged": r.get("merged", 0)}
     # ⭐ a bin da Carta OCULTA no painel Project (autor, 2026-11-29: "fica mais limpo o import quando só se traz
     #   timeline"), menos o que ficou OFFLINE — o editor tem de achar o que não ficou online. Cortesia: nunca derruba.
     try:
-        rel["ocultos"] = chamar("cicloOcultarBin", editor, BIN_MIDIAS.split("/")[0], True, prazo=120.0) or {}
+        # só a MÍDIA fica oculta (autor, 2026-11-30); "Carta Aberta" e "Merged e Subclipes" à vista (o 2º pedido
+        #   também mostra as pastas de cima, que projetos de antes tinham inteiras ocultas)
+        rel["ocultos"] = chamar("cicloOcultarBin", editor, BIN_MIDIAS, True, prazo=120.0) or {}
+        rel["a_vista"] = chamar("cicloOcultarBin", editor, BIN_CLIPES, False, prazo=120.0) or {}
     except Exception as e:  # noqa: BLE001
         rel["ocultos"] = {"erro": str(e)}
     passo("importada", uid=uid)

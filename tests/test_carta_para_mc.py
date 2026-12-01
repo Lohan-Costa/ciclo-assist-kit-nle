@@ -71,7 +71,7 @@ def test_o_time_shift_levado_pela_velocidade_nao_conta_como_fora():
 
 
 def test_o_arquivo_que_o_mc_recusa_vira_offline_com_o_nome_do_clipe(tmp_path):
-    """A PRAIA 03-04 001 (PRODA, 2026-11-27): o arquivo achado que o MC não monta cai em offline — com o nome do CLIPE
+    """A LOCACAO 01-02 001 (PRODA, 2026-11-27): o arquivo achado que o MC não monta cai em offline — com o nome do CLIPE
     que a Carta conhece, não o do arquivo ("O CRUZAMENA01….mxf"). O Conformar roda num processo FILHO, como no produto
     (`para_mc._FILHO`): no mesmo processo o pacote `media` do Sincronizar quebra o dele."""
     import json
@@ -82,7 +82,7 @@ def test_o_arquivo_que_o_mc_recusa_vira_offline_com_o_nome_do_clipe(tmp_path):
     mxf = tmp_path / "O CRUZAMENA01.mxf"
     mxf.write_bytes(b"")
     item = {**ITEM, "trilhas": [{"tipo": "V", "k": 1, "clipes": [{"midia": "m1", "inicio_q": 0, "fim_q": 10, "entrada_q": 0}]}]}
-    segs, _ = P.segmentos_da_timeline(item, lambda *_a: str(mxf), lambda m: None, lambda m: "PRAIA 03-04 001")
+    segs, _ = P.segmentos_da_timeline(item, lambda *_a: str(mxf), lambda m: None, lambda m: "LOCACAO 01-02 001")
     (tmp_path / "segs.json").write_text(json.dumps(segs), encoding="utf-8")
     motor = Path(__file__).resolve().parent.parent / "modulos" / "conformar" / "motor"
     codigo = f"""
@@ -98,7 +98,7 @@ print(json.dumps([d["name"] for d in D.specs_offline(plano)[0].values()]))
 """
     r = subprocess.run([sys.executable, "-c", codigo], capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert r.returncode == 0, r.stderr
-    assert json.loads(r.stdout.strip().splitlines()[-1]) == ["PRAIA 03-04 001"]
+    assert json.loads(r.stdout.strip().splitlines()[-1]) == ["LOCACAO 01-02 001"]
 
 
 def test_o_efeito_que_entrou_do_avid_volta_igual_e_nao_conta_como_fora():

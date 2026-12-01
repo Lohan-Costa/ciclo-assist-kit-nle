@@ -97,7 +97,7 @@ _QUALIFICADOR = r"(?:\s+[A-Za-z0-9]+)*?"
 # ⭐ Não escreva teste para a ordem: não existe diferença. O que precisa de teste é o
 # vocabulário CONTER a palavra, e disso o mutante G8 morreu.
 #
-# ⚠️⚠️ E o que NÃO entra aqui: número sem rótulo. `PROJETO A - CENA-PRAIA 03-04`
+# ⚠️⚠️ E o que NÃO entra aqui: número sem rótulo. `PROJETO A - CENA-LOCACAO 01-02`
 # é uma DATA, e `24-1` de *Projeto B* é cena-plano de verdade — mas nada no nome o
 # prova. Decisão do autor no mesmo dia: **não se deriva sem rótulo**; nesses casos o
 # template usa a coluna `Scene` crua, que está sempre certa. Ver `nomes/`.
@@ -141,7 +141,7 @@ def _montar_gramatica() -> re.Pattern:
 
     ⚠️ O take aceita dígito nu **só depois da barra** — a forma que o Media Composer
     escreve a partir do iXML. Depois de hífen, sublinhado ou espaço o rótulo é
-    obrigatório, senão `CENA-PRAIA 03-04` leria `-04` como número de take.
+    obrigatório, senão `CENA-LOCACAO 01-02` leria `-04` como número de take.
     """
     return re.compile(
         # ⭐ O episódio antes da cena; sem ele, a fronteira de palavra de sempre. O sufixo da cena aceita duas letras

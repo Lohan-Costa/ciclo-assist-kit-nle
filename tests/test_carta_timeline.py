@@ -259,7 +259,7 @@ def test_enxerto_poe_o_plano_sem_midia_como_offline_no_lugar(proj, tmp_path):
     _, plano = referencias.criar(proj, "D", "B001_C021", {"nome_da_fonte": "B001_C021", "tipo": "video",
                                  "fps": "24000/1001", "quadros": 500, "tc": "01:00:00:00"},
                                  {"nle": "avid", "offline": True, "caminho_na_bin": "/Volumes/V-001/B001_C021.braw"})
-    _, sfx = referencias.criar(proj, "D", "PATAO DRONE", {"nome_da_fonte": "PATAO DRONE", "tipo": "audio", "fps": "24",
+    _, sfx = referencias.criar(proj, "D", "SALAO DRONE", {"nome_da_fonte": "SALAO DRONE", "tipo": "audio", "fps": "24",
                                "quadros": 100, "tc": "06:14:11:13", "canais_de_som": [2]}, {"nle": "avid", "offline": True})
     molde = tmp_path / "entrega v01.prproj"
     xml = (_MOLDE_SOM.replace("ARQA", str(tmp_path / "S01_T002_A01.mxf")).replace("WAV", str(tmp_path / "x.wav"))
@@ -274,15 +274,15 @@ def test_enxerto_poe_o_plano_sem_midia_como_offline_no_lugar(proj, tmp_path):
     saida = str(tmp_path / "entrega v02.prproj")
     rel = EP.escrever_timeline(proj, item, str(molde), saida, "MOLDE", "CORTE")
     assert rel["clipes"] == 3 and rel["offline_no_lugar"] == 2 and rel["offline"] == 0 and not rel["sem_item"]
-    assert rel["itens_offline"] == ["B001_C021.braw", "PATAO DRONE.wav"]
+    assert rel["itens_offline"] == ["B001_C021.braw", "SALAO DRONE.wav"]
     R = EP._ler_prproj(saida)
     por = {EP._chave(e): e for e in R if EP._chave(e)}
     tpf = 10594584000
     meds = {e.findtext("Title"): e for e in R if e.tag == "Media" and e.findtext("OfflineReason") == "5"}
-    assert set(meds) == {"B001_C021.braw", "PATAO DRONE.wav"}
+    assert set(meds) == {"B001_C021.braw", "SALAO DRONE.wav"}
     assert meds["B001_C021.braw"].findtext("Start") == str(86400 * tpf)              # 01:00:00:00 a 23,976
-    assert meds["PATAO DRONE.wav"].findtext("Start") == str(((6 * 60 + 14) * 60 + 11) * 24 * tpf + 13 * tpf)
-    assert meds["PATAO DRONE.wav"].find("VideoStream") is None                        # só de som
+    assert meds["SALAO DRONE.wav"].findtext("Start") == str(((6 * 60 + 14) * 60 + 11) * 24 * tpf + 13 * tpf)
+    assert meds["SALAO DRONE.wav"].find("VideoStream") is None                        # só de som
     raiz = next(e for e in R if e.tag == "RootProjectItem")
     na_raiz = {i.get("ObjectURef") for i in raiz.iter("Item")}
     off = {k: v for k, v in EP.midia_do_projeto(R).items() if k.startswith(EP.CHAVE_OFFLINE)}
@@ -302,7 +302,7 @@ def test_enxerto_poe_o_plano_sem_midia_como_offline_no_lugar(proj, tmp_path):
     assert por[sub.find("MasterClip").get("ObjectURef")].findtext("Name") == "B001_C021.braw"
     assert vc.findtext("./Clip/InPoint") == str(24 * tpf)
     sub, ac = da_trilha("AudioTrackGroup", 10)
-    assert por[sub.find("MasterClip").get("ObjectURef")].findtext("Name") == "PATAO DRONE.wav"
+    assert por[sub.find("MasterClip").get("ObjectURef")].findtext("Name") == "SALAO DRONE.wav"
     scs = ac.findall("./SecondaryContents/SecondaryContentItem")
     assert len(scs) == 1 and por[scs[0].get("ObjectRef")].findtext("ChannelIndex") == "1"   # o canal 2
     ids = [int(e.get("ObjectID")) for e in R if e.get("ObjectID")]
@@ -320,7 +320,7 @@ def test_offline_de_som_direto_polifonico_leva_cada_canal_ao_seu(proj, tmp_path)
     cam = _ref_com_op_atom(proj, tmp_path, "S01_T002")
     _, sd = referencias.criar(proj, "D", "C4 P1-T001", {"nome_da_fonte": "C4 P1-T001", "tipo": "audio", "fps": "24000/1001",
                               "quadros": 2000, "tc": "10:16:52:00", "canais_de_som": [5]},
-                              {"nle": "avid", "offline": True, "caminho_na_bin": "/Volumes/SOM/PAT\u00c3\u0083O C4 P1-T001.WAV"})
+                              {"nle": "avid", "offline": True, "caminho_na_bin": "/Volumes/SOM/SAL\u00c3\u0083O C4 P1-T001.WAV"})
     molde = tmp_path / "entrega v01.prproj"
     xml = (_MOLDE_SOM.replace("ARQA", str(tmp_path / "S01_T002_A01.mxf")).replace("WAV", str(tmp_path / "x.wav"))
            .replace("ARQ", str(tmp_path / "S01_T002.mxf")))
@@ -333,7 +333,7 @@ def test_offline_de_som_direto_polifonico_leva_cada_canal_ao_seu(proj, tmp_path)
     saida = str(tmp_path / "entrega v02.prproj")
     rel = EP.escrever_timeline(proj, item, str(molde), saida, "MOLDE", "CORTE")
     assert rel["offline_no_lugar"] == 3 and rel["offline"] == 0 and not rel["fora"], rel["fora"]
-    assert rel["itens_offline"] == ["PATÃO C4 P1-T001.WAV"]
+    assert rel["itens_offline"] == ["SALÃO C4 P1-T001.WAV"]
     R = EP._ler_prproj(saida)
     por = {EP._chave(e): e for e in R if EP._chave(e)}
     meds = [e for e in R if e.tag == "Media" and e.findtext("OfflineReason") == "5"]

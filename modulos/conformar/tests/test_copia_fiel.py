@@ -49,10 +49,10 @@ def _sem_o_de_dentro(spec: dict) -> dict:
 
 
 def main() -> int:
-    ok("o nome lido duas vezes volta ao certo (…)", nome_para_bin("DopplerCarâ\x80¦chedHorn"), "DopplerCar…chedHorn")
-    ok("…e o acento", nome_para_bin("PATÃ\x83O DRONE"), "PATÃO DRONE")
+    ok("o nome lido duas vezes volta ao certo (…)", nome_para_bin("PassCarâ\x80¦chedHorn"), "PassCar…chedHorn")
+    ok("…e o acento", nome_para_bin("SALÃ\x83O DRONE"), "SALÃO DRONE")
     ok("o que o MacRoman não grava vira _ (o master entra)", nome_para_bin("1¼ volta"), "1_ volta")
-    ok("o nome bom não muda", nome_para_bin("PRODUCAO-A - PRAIA 03-04 001"), "PRODUCAO-A - PRAIA 03-04 001")
+    ok("o nome bom não muda", nome_para_bin("PRODUCAO-A - LOCACAO 01-02 001"), "PRODUCAO-A - LOCACAO 01-02 001")
 
     e = T._com_brutos({"efeitos_brutos": ["fora", "dentro"]}, ("clip", "h", 0, 10, 1), 10)
     ok("os guardados em volta do clipe, o de dentro primeiro", (e[0], e[1], e[2][1], e[2][2][0]),

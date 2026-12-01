@@ -182,6 +182,7 @@ if sys.platform == "win32":
             self.visivel = False
             self.tiques = 0
             self.sem_nada_desde = 0.0
+            self.geo: dict[int, tuple[int, int, int, int, str]] = {}
             self.fonte = _g.CreateFontW(-17, 0, 0, 0, 700, 0, 0, 0, 0, 0, 0, 5, 0, "Segoe UI")
             wc = _CLASSE(ctypes.sizeof(_CLASSE), 0, _PROC_DO_PROCESSO, 0, 0, self.inst, None, None, None, None,
                          _CLASSE_NOME, None)
@@ -196,22 +197,24 @@ if sys.platform == "win32":
             _u.EnumDisplayMonitors(None, None, _MONPROC(cada), 0)
             return achados
 
-        def _criar(self, x: int, y: int, w: int, h: int) -> int:
+        def _criar(self, x: int, y: int, w: int, h: int, lado: str = "") -> int:
             hwnd = _u.CreateWindowExW(_WS_EX, _CLASSE_NOME, "Ciclo Assist — piloto", _WS_POPUP,
                                       x, y, w, h, None, None, self.inst, None)
             _u.SetLayeredWindowAttributes(hwnd, 0, 235, 2)          # LWA_ALPHA
             _u.SetWindowDisplayAffinity(hwnd, 0x11)                 # WDA_EXCLUDEFROMCAPTURE
+            self.geo[hwnd] = (x, y, w, h, lado)
             return hwnd
 
         def _montar(self) -> None:
             e = ESPESSURA
             mons = self._monitores() or [(0, 0, 1920, 1080)]
             for (l, t, r, b) in mons:
-                for (x, y, w, h) in ((l, t, r - l, e), (l, b - e, r - l, e), (l, t, e, b - t), (r - e, t, e, b - t)):
-                    self.janelas.append(self._criar(x, y, w, h))
+                faixas = ((l, t, r - l, e), (l, b - e, r - l, e), (l, t, e, b - t), (r - e, t, e, b - t))
+                for (x, y, w, h), lado in zip(faixas, ("cima", "baixo", "esq", "dir")):
+                    self.janelas.append(self._criar(x, y, w, h, lado))
             l, t, r, _b = next((m for m in mons if m[0] <= 0 < m[2] and m[1] <= 0 < m[3]), mons[0])
             w, h = ETIQUETA
-            self.etiqueta = self._criar(l + (r - l - w) // 2, t + e, w, h)
+            self.etiqueta = self._criar(l + (r - l - w) // 2, t + e, w, h, "etiqueta")
             self.janelas.append(self.etiqueta)
 
         def _janela(self, hwnd, msg, wp, lp):
@@ -238,24 +241,58 @@ if sys.platform == "win32":
                 return 0
             return _u.DefWindowProcW(hwnd, msg, wp, lp)
 
+        def _quadro(self, f: float) -> None:
+            """Um quadro da entrada/saída (`f` 0 → 1): as faixas da espessura 1 px até a cheia, a plaquinha descendo de
+            cima, e a opacidade junto (autor, 2026-11-30: "eles simplesmente aparecem e somem na tela")."""
+            for h, (x, y, w, a, lado) in self.geo.items():
+                if lado == "cima":
+                    x2, y2, w2, a2 = x, y, w, max(1, round(a * f))
+                elif lado == "baixo":
+                    a2 = max(1, round(a * f))
+                    x2, y2, w2 = x, y + a - a2, w
+                elif lado == "esq":
+                    x2, y2, w2, a2 = x, y, max(1, round(w * f)), a
+                elif lado == "dir":
+                    w2 = max(1, round(w * f))
+                    x2, y2, a2 = x + w - w2, y, a
+                else:                                                  # a etiqueta desce de trás da borda de cima
+                    x2, y2, w2, a2 = x, y - round((a + ESPESSURA) * (1 - f)), w, a
+                _u.SetWindowPos(h, wintypes.HWND(-1), x2, y2, w2, a2, 0x0010)          # NOACTIVATE, sempre no topo
+                _u.SetLayeredWindowAttributes(h, 0, max(1, round(235 * f)), 2)
+
+        def _animar(self, entrando: bool) -> None:
+            n = 10                                                    # ~0,22 s
+            for i in range(1, n + 1):
+                t = i / n
+                f = 1 - (1 - t) ** 3 if entrando else (1 - t) ** 3    # entra rápido e assenta / sai acelerando
+                self._quadro(max(0.0, f))
+                time.sleep(0.022)
+
         def _tique(self) -> None:
             self.tiques += 1
             texto = texto_atual()
             if texto:
                 self.sem_nada_desde = 0.0
                 if not self.visivel or texto != self.texto:
+                    entrando = not self.visivel
                     self.texto = texto
+                    if entrando:
+                        self._quadro(0.0)
                     for h in self.janelas:
                         _u.ShowWindow(h, 4)                         # SW_SHOWNOACTIVATE
                         _u.InvalidateRect(h, None, True)
+                    if entrando:
+                        self._animar(True)
                     self.visivel = True
                 if self.tiques % 10 == 0:                           # outra janela "sempre no topo" não a cobre
                     for h in self.janelas:
                         _u.SetWindowPos(h, wintypes.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
                 return
             if self.visivel:
+                self._animar(False)
                 for h in self.janelas:
                     _u.ShowWindow(h, 0)
+                self._quadro(1.0)                                     # de volta ao tamanho cheio para a próxima
                 self.visivel = False
             self.sem_nada_desde = self.sem_nada_desde or time.monotonic()
             if time.monotonic() - self.sem_nada_desde > APAGADA_S:  # meio minuto apagada: a thread sai

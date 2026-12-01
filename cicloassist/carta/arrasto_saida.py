@@ -31,6 +31,8 @@ from pathlib import Path
 log = logging.getLogger(__name__)
 
 BIN_DOS_ENVELOPES = "CARTA ABERTA ENVELOPES"
+#: a pasta de cada montagem no projeto do MC (+ HHMMSS) — só ASCII (ver `montar`)
+PREFIXO_DE_TRABALHO = "CARTA ABERTA - "
 VALIDADE_S = 30.0              # o armado vale enquanto o editor arrasta; depois disso não sai arrasto nenhum
 PRAZO_DA_BIN_S = 30.0          # o MC importa o AAF depois do soltar: espera-se o envelope aparecer numa bin
 
@@ -63,18 +65,34 @@ def escrever_envelope(arquivo: str | Path, senha: str, taxa: str = "24000/1001")
         slot.segment = seq
 
 
+#: o envelope armado para a MESMA timeline há menos que isto é devolvido de novo (a página o guarda 20 s)
+REUSO_S = 20.0
+_armando = threading.Lock()
+
+
 def armar(raiz: str, ids: list[str], nome: str, taxa: str = "24000/1001") -> dict:
-    """Escreve o envelope e o deixa ARMADO por `VALIDADE_S`. Devolve {arquivo, senha}."""
-    token = secrets.token_hex(3).upper()
-    senha = f"{(nome or 'timeline')[:40]} · CARTA {token}"
-    arq = _pasta() / f"envelope-{token}.aaf"
-    escrever_envelope(arq, senha, taxa)
-    with _trava:
-        _armado.clear()
-        _armado.update(arquivo=str(arq), senha=senha, raiz=raiz, ids=list(ids), nome=nome, quando=time.monotonic())
-        _estado.clear()
-        _estado.update(fase="armado", senha=senha)
-    return {"arquivo": str(arq), "senha": senha}
+    """Escreve o envelope e o deixa ARMADO por `VALIDADE_S`. Devolve {arquivo, senha}.
+
+    ⛔⛔ UM envelope por timeline (pilotado no Windows, 2026-11-30): a página arma ao PASSAR o mouse e de novo ao
+    APERTAR; com o 1º pedido ainda a caminho, o 2º escrevia OUTRO envelope e trocava a senha procurada — o arrasto
+    levou o `804F52` para a bin do MC, o serviço procurou o `6C03B8` e disse "nenhum NLE importou". Em fila, e o
+    pedido repetido recebe o MESMO envelope."""
+    with _armando:
+        with _trava:
+            if (_armado and _armado.get("raiz") == raiz and _armado.get("ids") == list(ids)
+                    and _armado.get("nome") == nome and time.monotonic() - _armado["quando"] <= REUSO_S
+                    and Path(_armado["arquivo"]).is_file()):
+                return {"arquivo": _armado["arquivo"], "senha": _armado["senha"]}
+        token = secrets.token_hex(3).upper()
+        senha = f"{(nome or 'timeline')[:40]} · CARTA {token}"
+        arq = _pasta() / f"envelope-{token}.aaf"
+        escrever_envelope(arq, senha, taxa)
+        with _trava:
+            _armado.clear()
+            _armado.update(arquivo=str(arq), senha=senha, raiz=raiz, ids=list(ids), nome=nome, quando=time.monotonic())
+            _estado.clear()
+            _estado.update(fase="armado", senha=senha)
+        return {"arquivo": str(arq), "senha": senha}
 
 
 def armado() -> dict:
@@ -107,7 +125,10 @@ def fonte(raiz: str, ids: list[str], projeto_mc: str = "", progresso=None) -> di
         raise NaoPronto("nada para levar (sem timeline ou sem o projeto do MC)")
     from . import para_mc, projeto
     proj = projeto.abrir(raiz)
-    r = para_mc.montar_no_mc(proj, ids[0], projeto_mc, "CARTA ABERTA · " + time.strftime("%H%M%S"), progresso)
+    # ⛔⛔ Nome só ASCII (2026-11-30, MC 24.6 Windows): com o "·" o MC lê o caminho da bin como MacRoman e TODO `LinkFile`
+    #    para a `_MIDIAS` falha com "Bin not found" — 30 mídias offline à vista com o arquivo no disco. A bin foi achada
+    #    com o mesmo caminho sem o ponto médio. (No Mac 25.12 o "·" passava.)
+    r = para_mc.montar_no_mc(proj, ids[0], projeto_mc, PREFIXO_DE_TRABALHO + time.strftime("%H%M%S"), progresso)
     return {**r}
 
 
@@ -263,23 +284,40 @@ def _trabalhar(a: dict) -> None:
         m = MediaComposer().__enter__()
     except Exception:  # noqa: BLE001 — o MC fechado: só o Premiere pode ser o destino
         m = None
+    # ⛔⛔ MEDIDO (2026-11-30, MC 24.6 Windows, Premiere FECHADO, 56 bins abertas): o envelope estava na bin e o serviço
+    #    disse "nenhum NLE importou". (1) A ponte do Premiere fechado espera o prazo dela (10 s) a cada volta; (2) a busca
+    #    no MC, com 3 s por volta, RECOMEÇAVA da primeira bin — com ~0,8 s por bin, nunca passava das primeiras; (3) o 24.6
+    #    não tem `GetListOfWindows` (a bin com "*" primeiro): a do arrasto era a 40ª+ (achada em 49 s). Agora o Premiere só
+    #    é perguntado se o processo está vivo; sem ele, a busca no MC corre a lista INTEIRA; e o prazo cresce com as bins.
+    try:
+        from .. import premiere_app as _premiere_app
+        premiere_vivo = _premiere_app.processo_vivo()
+    except Exception:  # noqa: BLE001
+        premiere_vivo = True
+    if m is not None:
+        try:
+            fim = max(fim, t0 + 20.0 + 1.0 * len(_bins_na_ordem(m)))
+        except Exception:  # noqa: BLE001 — sem a lista, o prazo de sempre
+            pass
     try:
         while time.monotonic() < fim:
-            pr = _envelope_no_premiere(a["senha"])
-            if pr is not None:
-                _trabalhar_premiere(a, pr[0], pr[1], t0)
-                return
+            if premiere_vivo:
+                pr = _envelope_no_premiere(a["senha"])
+                if pr is not None:
+                    _trabalhar_premiere(a, pr[0], pr[1], t0)
+                    return
             if m is not None:
                 try:
-                    rel, env = _achar_envelope(m, a["senha"], prazo=3.0)
+                    rel, env = _achar_envelope(m, a["senha"],
+                                               prazo=3.0 if premiere_vivo else max(3.0, fim - time.monotonic()))
                 except Exception:  # noqa: BLE001
                     rel, env = None, None
                 if rel:
                     _trabalhar_mc(a, m, rel, env, t0)
                     return
             time.sleep(0.7)
-        _relatar(fase="erro", motivo="nenhum NLE importou a timeline arrastada em 30 s (nem o Media Composer nem o "
-                                     "Premiere)")
+        _relatar(fase="erro", motivo=f"nenhum NLE importou a timeline arrastada em {int(time.monotonic() - t0)} s "
+                                     "(nem o Media Composer nem o Premiere)")
     except Exception as e:  # noqa: BLE001 — a frase vai ao editor
         log.exception("o arrasto para fora falhou")
         _relatar(fase="erro", motivo=str(e))
@@ -292,6 +330,14 @@ def _trabalhar(a: dict) -> None:
 
 
 def _trabalhar_premiere(a: dict, seq_id: str, destino: dict, t0: float) -> None:
+    from ..nle.premiere import avisos as _avisos_pr
+    bin_ = destino.get("caminho") or "raiz do projeto"
+    with _avisos_pr.vigiando("importar", lambda frase, fracao=None, *_: fracao is None and _relatar(
+            fase="completando", nle="premiere", etapa=frase, bin=bin_)):
+        _trabalhar_premiere_vigiado(a, seq_id, destino, t0)
+
+
+def _trabalhar_premiere_vigiado(a: dict, seq_id: str, destino: dict, t0: float) -> None:
     """O envelope caiu no PREMIERE: ele sai (nunca fica sequência vazia no projeto do editor) e a timeline entra NA BIN
     onde ele caiu, pelo mesmo caminho do botão "Importar para o Premiere" (`importar_premiere.importar_timeline`)."""
     from . import importar_premiere, itens, diario
@@ -320,13 +366,20 @@ def _trabalhar_premiere(a: dict, seq_id: str, destino: dict, t0: float) -> None:
                               "projeto_nle": rel.get("editor"), "bin": rel.get("bin"), "clipes": esc.get("clipes"),
                               "merged": esc.get("merged"), "subclipes": esc.get("subclipes"),
                               "offline": esc.get("offline"), "offline_no_lugar": esc.get("itens_offline") or [],
-                              "fora": esc.get("fora"), "premiere": rel.get("premiere")})
+                              "fora": esc.get("fora"), "premiere": rel.get("premiere"),
+                              "quadro": rel.get("quadro")})
     _relatar(fase="feito", nle="premiere", segundos=round(time.monotonic() - t0, 1),
              bin=destino.get("caminho") or "raiz do projeto", clipes=esc.get("clipes"), merged=esc.get("merged"),
              subclipes=esc.get("subclipes"), sequencias=1)
 
 
 def _trabalhar_mc(a: dict, m, rel: str, env, t0: float) -> None:
+    from ..avid import avisos as _avisos
+    with _avisos.vigiando("importar", lambda frase, *_: _relatar(fase="montando", bin=rel, etapa=frase)):
+        _trabalhar_mc_vigiado(a, m, rel, env, t0)
+
+
+def _trabalhar_mc_vigiado(a: dict, m, rel: str, env, t0: float) -> None:
     projeto = m.projeto()["caminho"]
     destino = projeto.rstrip("/") + "/" + rel
     try:

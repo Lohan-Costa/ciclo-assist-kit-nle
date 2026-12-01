@@ -35,6 +35,7 @@ from typing import Any, Callable
 from .. import janela as _janela
 from ..piloto import auxilio as _auxilio
 from ..piloto import espaco, localizador, maos, tela
+from . import avisos as _conhecidos
 from . import socorro as _socorro
 
 log = logging.getLogger("cicloassist.avid.abrir")
@@ -71,8 +72,11 @@ def _sem_relato(*_):
 
 
 def projeto_do_titulo(titulo: str) -> str:
-    """`Avid Media Composer  - desktop` → `desktop`; sem projeto → ""."""
-    m = re.match(r"^Avid Media Composer\s+-\s+(.+?)\s*$", titulo or "")
+    """`Avid Media Composer  - desktop` → `desktop`; sem projeto → "".
+
+    ⛔ MEDIDO (2026-11-30, MC 24.6 Ultimate, trial): a EDIÇÃO entra no título — `Avid Media Composer Ultimate  - PRODUCAO-A`.
+    Só o título sem edição era aceito: o projeto abriu, o `abrir` não o via, esperou os 300 s e chamou o agente à toa."""
+    m = re.match(r"^Avid Media Composer(?:\s+[^-\s][^-]*?)?\s+-\s+(.+?)\s*$", titulo or "")
     return m.group(1) if m else ""
 
 
@@ -602,6 +606,14 @@ def _abrir(projeto: str, formato: str = "", relatar: Relatar | None = None,
     while time.monotonic() < fim:
         maos.freio()
         try:
+            # ⭐⭐ Os AVISOS CONHECIDOS primeiro, a cada volta, desde o lançamento (autor, 2026-11-30: o trial, a licença
+            #    e o teclado "deviam ser super conhecidos"): por foto da janela + catálogo, respondidos por MENSAGEM, sem
+            #    foco. Antes eles só eram vistos quando um prazo estourava (`avid/avisos.py`).
+            feitos = _conhecidos.resolver("abrir", relatar)
+            if feitos:
+                p.passos.extend(feitos)
+                aviso_desde = estranho_desde = 0.0
+                continue
             janelas = _janela.janelas(EXE)
             aviso = any(t == AVISO and _janela.aviso(r) and not _janela.e_popup(h) for h, t, r in janelas)
             select = any(t.strip() == SELECT_PROJECT for _h, t, _r in janelas)
@@ -727,6 +739,7 @@ def _fechar(relatar: Relatar | None = None, prazo: float = PRAZO_DE_SAIR_S) -> d
         return _esperar_sair(relatar, comeco, projeto, 0.0, [], "o Media Composer já está saindo")
     p = _Piloto(relatar)
     try:
+        p.passos.extend(_conhecidos.resolver("fechar", relatar))      # o aviso conhecido na tela antes do File › Exit
         if _janela.existe_aviso(AVISO):
             _aviso_resolvido(p)
         relatar("fechando o Media Composer", None, projeto)

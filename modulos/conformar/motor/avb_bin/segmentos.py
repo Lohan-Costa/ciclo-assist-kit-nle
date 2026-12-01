@@ -1040,7 +1040,7 @@ def referencia_offline(info: dict, pasta: str, source_path: str = "",
     tc_fps = int(ident.get("tc_fps") or (round(fps) if fps else 0))
     inicio = ident.get("tc_inicio")
     # ⭐ O TC de um master SÓ DE SOM conta na taxa do PROJETO: o master diz 24, o projeto é 23,976, e `início / 24` punha
-    # o `PATÃO DRONE` (06:14:11:13 no MC) em 06:13:49:02 no Resolve (PRODUCAO-A, 2026-11-24). Imagem: a taxa dela.
+    # o `SALÃO DRONE` (06:14:11:13 no MC) em 06:13:49:02 no Resolve (PRODUCAO-A, 2026-11-24). Imagem: a taxa dela.
     fps_tc = fps_projeto if (som and fps_projeto and tc_fps and round(fps_projeto) == tc_fps) else fps
     return caminho, {
         "nb": info.get("duracao_frames"),

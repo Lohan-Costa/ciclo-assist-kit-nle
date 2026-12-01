@@ -405,13 +405,13 @@ def test_indicar_pede_confirmacao_na_diferenca(proj, tmp_path, com_recorte):
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="sem ffmpeg")
 def test_indicar_recusa_o_som_sem_o_canal_usado(proj, tmp_path):
     from cicloassist.carta import itens
-    est = tmp_path / "SOM" / "CENA_PATAO.wav"
+    est = tmp_path / "SOM" / "CENA_SALAO.wav"
     _som(est, 2, canais=2)
     anexar.mandar_arquivos(proj, "D01", [est], "original", "avid")
     (m,) = [d["id"] for _, d in referencias.todas(proj)]
     itens.criar(proj, "D01", "SO O CANAL 2", {"tipo": "recorte", "midia": m, "entrada_q": 0, "saida_q": 24,
                                               "canais": [2]}, {})
-    mono = tmp_path / "X" / "CENA_PATÃO.wav"
+    mono = tmp_path / "X" / "CENA_SALÃO.wav"
     _som(mono, 2, canais=1)
     r = relink.indicar(proj, m, "original", [str(mono)])
     assert r["nivel"] == "recusa" and "canal 2" in r["porque"]

@@ -37,9 +37,9 @@ from relink import traduzir_progresso_do_indice as traduzir  # noqa: E402
 SCAN = {"phase": "scan", "scanned": 5, "found": 5, "current": ""}
 META = [
     {"phase": "meta", "i": 1, "total": 5, "indexed": 0,
-     "current": r"E:\...\PRODUCAO-A - PRAIA 03-04-T001.WAV"},
+     "current": r"E:\...\PRODUCAO-A - LOCACAO 01-02-T001.WAV"},
     {"phase": "meta", "i": 3, "total": 5, "indexed": 2,
-     "current": r"E:\...\PRODUCAO-A - CENA-PRAIA 03-04-T001.WAV"},
+     "current": r"E:\...\PRODUCAO-A - CENA-LOCACAO 01-02-T001.WAV"},
     {"phase": "meta", "i": 5, "total": 5, "indexed": 5, "current": ""},
 ]
 
@@ -84,7 +84,7 @@ def main() -> int:
 
     # ── 4) o detalhe é o NOME do arquivo, não o caminho inteiro ────────────
     _e, _f, _t, det = traduzir(META[0])
-    checa(det == "PRODUCAO-A - PRAIA 03-04-T001.WAV",
+    checa(det == "PRODUCAO-A - LOCACAO 01-02-T001.WAV",
           f"mostra o nome do arquivo, não o caminho (veio {det!r})")
     _e, _f, _t, det = traduzir(META[2])
     checa(det == "", f"sem 'current', o detalhe fica vazio (veio {det!r})")

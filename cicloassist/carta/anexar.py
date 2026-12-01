@@ -17,6 +17,7 @@ senão o empate fica com o editor, com as medidas ditas.
 from __future__ import annotations
 
 import json
+import logging
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -24,6 +25,8 @@ from pathlib import Path
 from ..midia import identidade as _id
 from . import diario, referencias
 from .projeto import Projeto
+
+log = logging.getLogger(__name__)
 
 FORMAS = ("avid", "trabalho", "original")
 EXTENSOES = {".mov", ".mp4", ".mxf", ".wav", ".aif", ".aiff", ".braw", ".r3d", ".ari", ".mts", ".m4v", ".bwf"}
@@ -199,7 +202,7 @@ def mandar_do_avid(proj: Projeto, pasta: str, clipes, visivel: bool = True) -> C
     referência cada, com a forma `avid` apontando os N arquivos.
 
     ⭐ A identidade sai da SONDA de um arquivo do master, nunca do nome da bin: o editor renomeia o take na bin
-    (`…PRAIA 03-04/001`), e o nome de dentro da OP-Atom é o do arquivo do gravador (`…PRAIA 03-04-T001.WAV`) — o que
+    (`…LOCACAO 01-02/001`), e o nome de dentro da OP-Atom é o do arquivo do gravador (`…LOCACAO 01-02-T001.WAV`) — o que
     casa com a versão de trabalho (banco `transversal/banco-de-midias-compartilhado.md` §8b, defeito 3)."""
     from ..servico import andamento as _and
     conta = Conta()
@@ -407,4 +410,72 @@ def achar_no_acervo(proj: Projeto, midias: list[str], varrer: bool = True) -> di
         _vincular(proj, midia, "avid", principal, "achada pelo UMID ao levar a timeline", conta,
                   arquivos=[str(a) for a in c.arquivos])
         out[midia] = str(principal)
+    return out
+
+
+def _quadros_e_tc(arquivo: str) -> tuple[int | None, str]:
+    """(quadros da imagem, TC) de um arquivo pelo `ffprobe` — (None, "") se não der."""
+    import json as _json
+    import subprocess
+    from .. import binarios as _binarios
+    try:
+        r = subprocess.run([_binarios.achar("ffprobe") or "ffprobe", "-v", "error", "-select_streams", "v:0",
+                            "-show_entries", "stream=nb_frames,r_frame_rate,duration:stream_tags=timecode:format_tags=timecode",
+                            "-of", "json", str(arquivo)], capture_output=True, text=True, timeout=30,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        d = _json.loads(r.stdout or "{}")
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None, ""
+    st = (d.get("streams") or [{}])[0] if d.get("streams") else {}
+    tc = (st.get("tags") or {}).get("timecode") or ((d.get("format") or {}).get("tags") or {}).get("timecode") or ""
+    q = st.get("nb_frames")
+    if not q and st.get("duration") and st.get("r_frame_rate"):
+        try:
+            n, den = (float(x) for x in str(st["r_frame_rate"]).split("/"))
+            q = round(float(st["duration"]) * n / den)
+        except (ValueError, ZeroDivisionError):
+            q = None
+    try:
+        return (int(q) if q else None), str(tc)
+    except ValueError:
+        return None, str(tc)
+
+
+def achar_no_projeto_do_nle(proj: Projeto, midias: list[str], arquivos: list[str]) -> dict[str, str]:
+    """As referências `midias` SEM arquivo nesta máquina que o editor JÁ importou no NLE por fora da Carta: entre os
+    `arquivos` do projeto dele, o de mesmo NOME (o da fonte, sem extensão, sem caixa) com os mesmos QUADROS e o mesmo
+    TC (quando os dois lados têm). Achado UM só, ele vira a forma `trabalho` desta máquina — e a timeline usa o item
+    que o projeto já tem, em vez de um "Arquivo offline". Devolve {midia: arquivo}.
+
+    ⭐ Pedido do autor (2026-11-30): o arquivo não passou pela Carta (o caminho nunca foi indicado nesta máquina), mas
+    existe e está no projeto do Premiere. Medido no Windows (26.5.2): o `a001_03170214_C001` da C04, sem forma na Carta,
+    com o `A001_03170214_C001.mp4` já importado pelo editor, entrava OFFLINE. Por NOME porque é o que sobra quando o
+    UMID não está em arquivo nenhum (master linkado, original de câmera); os quadros e o TC afastam o homônimo, e o
+    empate (dois candidatos) fica offline e é dito — nunca um clipe com a imagem errada."""
+    refs = {r["id"]: r for _, r in referencias.todas(proj) if r["id"] in set(midias)}
+    if not refs:
+        return {}
+    por_nome: dict[str, list[str]] = {}
+    for a in arquivos:
+        if a and Path(a).is_file():
+            por_nome.setdefault(_nfc(Path(a).stem).lower(), []).append(a)
+    conta, out = Conta(), {}
+    for mid, r in refs.items():
+        ident = r.get("identidade") or {}
+        nomes = {_nfc(str(n)).lower() for n in (r.get("nome"), ident.get("nome_da_fonte")) if n}
+        candidatos = sorted({a for n in nomes for a in por_nome.get(n, [])})
+        bons = []
+        for a in candidatos:
+            q, tc = _quadros_e_tc(a)
+            if ident.get("quadros") and q is not None and abs(int(ident["quadros"]) - q) > 1:
+                continue
+            if ident.get("tc") and tc and str(ident["tc"]).replace(";", ":") != tc.replace(";", ":"):
+                continue
+            bons.append(a)
+        if len(bons) != 1:
+            if len(bons) > 1:
+                log.info("achar no projeto: %s tem %d candidatos iguais (%s): fica offline", r.get("nome"), len(bons), bons)
+            continue
+        _vincular(proj, mid, "trabalho", Path(bons[0]), "achada no projeto do NLE (nome, quadros e TC)", conta)
+        out[mid] = bons[0]
     return out

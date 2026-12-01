@@ -57,6 +57,15 @@ pub(crate) fn abrir(app: &tauri::AppHandle) -> Result<(), String> {
     });
     #[cfg(windows)]
     crate::arrasto_win::instalar_na_janela(&janela.as_ref().window(), janela.as_ref(), FUNCAO_DO_ARRASTO);
+    // o arrasto PARA FORA (a timeline para a bin do MC ou do Premiere), como o `arrasto_saida_mac`
+    #[cfg(windows)]
+    crate::arrasto_saida_win::instalar(app, &janela);
+    #[cfg(windows)]
+    janela.on_window_event(|e| {
+        if matches!(e, tauri::WindowEvent::Destroyed) {
+            crate::arrasto_saida_win::esquecer();
+        }
+    });
     centralizar(app, &janela);
     let _ = janela.show();
     let _ = janela.set_focus();

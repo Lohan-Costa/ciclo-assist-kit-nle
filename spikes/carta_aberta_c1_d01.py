@@ -3,7 +3,7 @@ quê (o "pronto quando" da C1, plano §5).
 
     python spikes/carta_aberta_c1_d01.py <raiz de um projeto NOVO (pasta vazia que já existe)>
 
-No Mac mini (2026-11-12) o que existe da D01: a OP-Atom do SOM (5 masters em `Avid MediaFiles/MXF/0102304031`, o projeto
+No Mac mini (2026-11-12) o que existe da D01: a OP-Atom do SOM (5 masters em `Avid MediaFiles/MXF/0100000001`, o projeto
 do MC é do Windows), a versão de trabalho (21 MP4 da câmera A, 5 WAV do som direto em `CONVERTIDOS/D01_230403`), e o
 original BRAW não (o NAS está desligado). Os gestos são os da C1 sem a tela: mandar do Avid (os masters), mandar do
 Premiere (os MP4, como os clipes de uma bin), anexar a pasta do som direto como `trabalho`.
@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from cicloassist.carta import anexar, diario, projeto, referencias  # noqa: E402
 from cicloassist.midia import acervo  # noqa: E402
 
-MXF = Path("/Volumes/SSD/Avid MediaFiles/MXF/0102304031")
+MXF = Path("/Volumes/SSD/Avid MediaFiles/MXF/0100000001")
 D01 = Path("/Volumes/SSD/MIDIAS DE TESTES/1 PRODUCOES/PRODUCAO-A/MIDIAS/CONVERTIDOS/D01_230403")
 
 

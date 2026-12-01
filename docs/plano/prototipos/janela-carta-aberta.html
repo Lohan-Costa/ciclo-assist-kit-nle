@@ -363,16 +363,16 @@ const ITENS = {
     { nome: "B001_03170705_C001", codec: "H.264", st: "err", tipo: "vídeo", tc: "03:15:02:11", dur: "2:55", f: ["nao", "tem", "nao"], quem: "Editor 2 (Premiere), 12/11 11:14",
       caminhos: [["Trabalho", MAC, "/Volumes/NAS-CICLO/PRODUCAO-A/CONVERTIDOS/D01/B001_03170705_C001.mp4"], ["Avid", "—", null], ["Original", "—", null]],
       medida: "Entrou pelo Premiere; sem OP-Atom anexada ainda" },
-    { nome: "PRODUCAO-A - 03-04 PRAIA 03-04-T001", codec: "PCM 48 kHz · 5 canais", st: "warn", tipo: "som", tc: "11:42:00:00", dur: "2:01", f: ["tem", "tem", "na"], quem: "Lohan (Avid), 12/11 10:02",
-      caminhos: [["Avid", MAC, "/Volumes/SSD/Avid MediaFiles/MXF/1/…T001_A01.mxf  (+4 trilhas)"], ["Trabalho", MAC, "/Volumes/NAS-CICLO/PRODUCAO-A/CONVERTIDOS/D01/SOM/…PRAIA 03-04-T001.WAV"]],
+    { nome: "PRODUCAO-A - 03-04 LOCACAO 01-02-T001", codec: "PCM 48 kHz · 5 canais", st: "warn", tipo: "som", tc: "11:42:00:00", dur: "2:01", f: ["tem", "tem", "na"], quem: "Lohan (Avid), 12/11 10:02",
+      caminhos: [["Avid", MAC, "/Volumes/SSD/Avid MediaFiles/MXF/1/…T001_A01.mxf  (+4 trilhas)"], ["Trabalho", MAC, "/Volumes/NAS-CICLO/PRODUCAO-A/CONVERTIDOS/D01/SOM/…LOCACAO 01-02-T001.WAV"]],
       medida: "Som casado por nome + duração; conferido canal a canal (+1,000)", pend: true },
-    { nome: "PRODUCAO-A - 03-04 PRAIA 03-04-T002", codec: "PCM 48 kHz · 5 canais", st: "ok", tipo: "som", tc: "11:44:31:07", dur: "1:37", f: ["tem", "tem", "na"], quem: "Lohan (Avid), 12/11 10:02",
-      caminhos: [["Avid", MAC, "/Volumes/SSD/Avid MediaFiles/MXF/1/…T002_A01.mxf  (+4 trilhas)"], ["Trabalho", MAC, "/Volumes/NAS-CICLO/PRODUCAO-A/CONVERTIDOS/D01/SOM/…PRAIA 03-04-T002.WAV"]],
+    { nome: "PRODUCAO-A - 03-04 LOCACAO 01-02-T002", codec: "PCM 48 kHz · 5 canais", st: "ok", tipo: "som", tc: "11:44:31:07", dur: "1:37", f: ["tem", "tem", "na"], quem: "Lohan (Avid), 12/11 10:02",
+      caminhos: [["Avid", MAC, "/Volumes/SSD/Avid MediaFiles/MXF/1/…T002_A01.mxf  (+4 trilhas)"], ["Trabalho", MAC, "/Volumes/NAS-CICLO/PRODUCAO-A/CONVERTIDOS/D01/SOM/…LOCACAO 01-02-T002.WAV"]],
       medida: "Som casado por nome + duração" },
     { nome: "C04_P01-T002", codec: "—", st: "item", tipo: "subclipe", item: true, tc: "de A002_03170703_C003", dur: "0:12", quem: "Lohan (Avid), 12/11 10:05",
       caminhos: [], medida: "Recorte 214 a 502 do master A002_03170703_C003" },
     { nome: "C04_P01-T002.sync.01", codec: "—", st: "item", tipo: "sincronizado", item: true, tc: "imagem 0 · som 234", dur: "0:41", quem: "Lohan (Avid), 12/11 10:05",
-      caminhos: [], medida: "Imagem: A002_03170703_C003 a partir do quadro 0 · Som: …PRAIA 03-04-T001 a partir do 234. No Premiere chega como merged clip." },
+      caminhos: [], medida: "Imagem: A002_03170703_C003 a partir do quadro 0 · Som: …LOCACAO 01-02-T001 a partir do 234. No Premiere chega como merged clip." },
   ],
   labcam: [
     { nome: "G01_CAM1_T01_MOV-PRORES", codec: "ProRes 422", st: "ok", tipo: "vídeo", tc: "10:00:05:00", dur: "0:50", f: ["tem", "tem", "nao"], quem: "Lohan (Avid), 12/11 10:26",
@@ -582,7 +582,7 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape") { fecharMe
 $("fecharFaixa").onclick = () => $("faixa").hidden = true;
 
 const CASOS = [
-  { titulo: "PRODUCAO-A - 03-04 PRAIA 03-04-T001.WAV", porque: "Dois arquivos de trabalho servem para a mesma mídia: mesmo nome e mesma duração, e o som dos dois confere.",
+  { titulo: "PRODUCAO-A - 03-04 LOCACAO 01-02-T001.WAV", porque: "Dois arquivos de trabalho servem para a mesma mídia: mesmo nome e mesma duração, e o som dos dois confere.",
     cands: ["CONVERTIDOS/D01/SOM/…T001.WAV  (som +1,000)", "CONVERTIDOS/D01/SOM COPIA/…T001.WAV  (som +1,000)"], quem: "Editor 2, ao mandar do Premiere, 12/11 11:14", botoes: ["Fica o primeiro", "Fica o segundo", "Os dois"] },
   { titulo: "A001_C001.mp4", porque: "Mesmo nome e duração de A001_C001, mas a imagem não confere (+0,412, abaixo do piso de 0,95). Pode ser outro material, ou o mesmo com LUT ou tarja.",
     cands: ["já no projeto: A001_C001 (Avid, D01)", "chegou: …/CONVERTIDOS/D02/A001_C001.mp4"], quem: "Lohan, ao mandar do Premiere, 12/11 11:20", botoes: ["É a mesma", "É outra"] },

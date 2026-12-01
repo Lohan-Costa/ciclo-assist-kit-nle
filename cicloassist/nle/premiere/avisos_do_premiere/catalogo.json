@@ -1,0 +1,52 @@
+[
+ {
+  "nome": "salvar_projeto",
+  "titulo": "",
+  "largura": 514,
+  "altura": 298,
+  "clique": null,
+  "acao": "salvar as alterações do projeto antes de fechar (Save · Don't Save · Cancel)",
+  "limite": 14.0,
+  "so_quando": "",
+  "especial": "decisao",
+  "aprendido": "2026-11-30"
+ },
+ {
+  "nome": "apagar_render",
+  "titulo": "",
+  "largura": 613,
+  "altura": 321,
+  "clique": null,
+  "acao": "apagar os arquivos de render do projeto (OK · Cancel) — não se desfaz",
+  "limite": 14.0,
+  "so_quando": "",
+  "especial": "decisao",
+  "aprendido": "2026-11-30"
+ },
+ {
+  "nome": "abrindo_projeto",
+  "titulo": "Open Project",
+  "largura": 506,
+  "altura": 191,
+  "clique": null,
+  "acao": "abrindo o projeto",
+  "limite": 14.0,
+  "so_quando": "",
+  "so_titulo": true,
+  "especial": "andamento",
+  "aprendido": "2026-11-30"
+ },
+ {
+  "nome": "salvando_projeto",
+  "titulo": "Save Project",
+  "largura": 506,
+  "altura": 191,
+  "clique": null,
+  "acao": "salvando o projeto",
+  "limite": 14.0,
+  "so_quando": "",
+  "so_titulo": true,
+  "especial": "andamento",
+  "aprendido": "2026-11-30"
+ }
+]

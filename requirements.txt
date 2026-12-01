@@ -42,6 +42,7 @@ protobuf>=7.35.1
 # --- formatos de projeto ---
 pyavb>=1.4.0              # ler bins e AUTORAR a timeline do corte zero
 pyaaf2>=1.4.0             # leitura de AAF
+zstandard>=0.22.0         # o Conformar (blobs zstd do .drt) roda com ESTE python na Carta (para_mc)
 
 # --- midia ---
 ffmpeg-python>=0.2.0      # extracao de quadros para a identificacao visual
