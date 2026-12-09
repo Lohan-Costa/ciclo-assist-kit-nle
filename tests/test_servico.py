@@ -8,6 +8,8 @@ e evita repetir a depuração que o banco já pagou.
 
 from __future__ import annotations
 
+import pytest
+
 from cicloassist.servico import rotas  # noqa: F401  (registra as rotas por import)
 from cicloassist.servico.http import (
     ROTAS,

@@ -43,8 +43,10 @@ O jeito recomendado é pedir ao Claude do kit (a skill `ciclo-diagnostico` levan
 - **Requisitos:** Python 3.11 ou mais novo; `ffmpeg` e `ffprobe`; o [Claude Code](https://claude.com/claude-code)
   instalado e logado; e, para compilar a janela, o Rust (https://rustup.rs).
 - **Windows:** duplo clique em `INSTALAR.bat` (seis passos, com o consentimento antes de cada um).
-- **macOS:** crie o ambiente (`python3 -m venv .venv` e `.venv/bin/pip install -r requirements.lock`), depois
-  `python tools/gerar_stubs.py` (os stubs da API do Media Composer, gerados do banco).
+- **macOS:** crie o ambiente (`python3 -m venv .venv` e `.venv/bin/pip install -r requirements.lock`), depois os
+  ambientes dos módulos Sincronizar e Conformar (`.venv/bin/python tools/preparar_modulos.py`; sem eles as abas
+  Preparar e Conformar não sobem). Os stubs da API do Media Composer já vêm prontos em `cicloassist/avid/proto/`.
+- O nome da pasta do app não importa (`ciclo-assist-kit-nle`, `_CICLO ASSIST`…): ele se acha pelo próprio código.
 - **Abrir a janela:** `ABRIR-APP.bat` (Windows) ou `ABRIR-APP.command` (macOS, duplo clique no Finder). A primeira
   abertura compila a janela.
 

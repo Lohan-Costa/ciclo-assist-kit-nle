@@ -158,10 +158,12 @@ fn porta_ocupada(porta: u16) -> bool {
 
 // ── onde mora cada módulo ─────────────────────────────────────────────────────
 
-/// A pasta onde os apps da família moram (`2 ATIVOS/`): sobe a partir do executável e, em desenvolvimento, de onde o
-/// app foi compilado, até achar a pasta que tem o Assist (`_CICLO ASSIST`) — o `target/` mora fora do SSD.
+/// A raiz do Assist (a pasta que tem `cicloassist/servico/__main__.py`): sobe a partir do executável e, em
+/// desenvolvimento, de onde o app foi compilado — o `target/` mora fora do SSD.
 /// ⚠️ Nunca um caminho fixo: a regra da família manda achar SUBINDO (o SSD muda de letra e de sistema).
-fn pasta_dos_apps() -> Option<PathBuf> {
+/// ⚠️ Nem o NOME da pasta: no SSD ela é `_CICLO ASSIST`, no clone do kit `ciclo-assist-kit-nle`. Até 2026-12-09 se
+/// remontava `<pai>/_CICLO ASSIST` e o clone não achava motor nenhum (relato do kit de 2026-12-08, Mario Costa).
+fn raiz_do_assist() -> Option<PathBuf> {
     let mut inicios = vec![];
     if let Ok(exe) = std::env::current_exe() {
         inicios.push(exe.parent()?.to_path_buf());
@@ -173,7 +175,7 @@ fn pasta_dos_apps() -> Option<PathBuf> {
         let mut d = inicio;
         for _ in 0..8 {
             if d.join("cicloassist/servico/__main__.py").is_file() {
-                return d.parent().map(Path::to_path_buf);
+                return Some(d);
             }
             match d.parent() {
                 Some(p) => d = p.to_path_buf(),
@@ -199,7 +201,7 @@ fn python_do_sincronizar() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("SINCRONIZAR_PYTHON").map(PathBuf::from) {
         return p.is_file().then_some(p);
     }
-    let py = python_do(&pasta_dos_apps()?.join("_CICLO ASSIST").join("modulos").join("sincronizar"));
+    let py = python_do(&raiz_do_assist()?.join("modulos").join("sincronizar"));
     py.is_file().then_some(py)
 }
 
@@ -210,12 +212,12 @@ fn python_do_sincronizar() -> Option<PathBuf> {
 /// plataforma, "processo órfão"). O Sincronizar recebe só o `--pai` (`vigia_pai.rs` de lá): o `kill` do fechamento o
 /// alcança, mas morto à força este app não mata ninguém, e o órfão segurava a 7817.
 fn comando_do_motor(m: Modulo) -> Option<(PathBuf, Vec<String>, PathBuf)> {
-    let apps = pasta_dos_apps()?;
+    let assist = raiz_do_assist()?;
     let eu = std::env::current_exe().ok()?.to_string_lossy().into_owned();
     let pai = std::process::id().to_string();
     match m {
         Modulo::Assistir => {
-            let raiz = apps.join("_CICLO ASSIST");
+            let raiz = assist.clone();
             let py = python_do(&raiz);
             py.is_file().then(|| {
                 (py, vec!["-m".into(), "cicloassist.servico".into(), "--app".into(), eu, "--pai".into(), pai], raiz)
@@ -224,7 +226,7 @@ fn comando_do_motor(m: Modulo) -> Option<(PathBuf, Vec<String>, PathBuf)> {
         Modulo::Conformar => {
             // ⭐ Fase 2 do plano um app só (2026-11-07): o De Lá Pra Cá é o módulo `modulos/conformar` deste repo
             // (com o histórico, `git subtree`); a venv é a dele (`modulos/conformar/.venv` · `.venv-win`).
-            let raiz = apps.join("_CICLO ASSIST").join("modulos").join("conformar");
+            let raiz = assist.join("modulos").join("conformar");
             let servico = raiz.join("plugins/media-composer/servico/main.py");
             let py = python_do(&raiz);
             (py.is_file() && servico.is_file()).then(|| {
@@ -237,7 +239,7 @@ fn comando_do_motor(m: Modulo) -> Option<(PathBuf, Vec<String>, PathBuf)> {
             // processo). ⛔ O ex-Órbita em Rust (`--motor`, com `cargo`) foi APOSENTADO em
             // 2026-11-07, com a fase 1 do plano um app só provada (P6 no Premiere e o sync do MC iguais aos do Rust):
             // sem o Python do módulo, a Preparar não sobe e o supervisor diz por quê — nunca um motor velho calado.
-            let raiz = apps.join("_CICLO ASSIST");
+            let raiz = assist;
             let servidor = raiz.join("modulos/sincronizar/servidor/servidor.py");
             let py = python_do_sincronizar()?;
             servidor.is_file().then(|| (py, vec![servidor.to_string_lossy().into_owned(), "--pai".into(), pai], raiz))
@@ -1095,16 +1097,16 @@ mod testes {
     }
 
     #[test]
-    fn acha_a_pasta_dos_apps_e_os_motores() {
-        let Some(apps) = pasta_dos_apps() else { panic!("não achei a pasta dos apps") };
-        assert!(apps.join("_CICLO ASSIST").is_dir(), "{apps:?}");
-        if python_do(&apps.join("_CICLO ASSIST")).is_file() {
+    fn acha_a_raiz_do_assist_e_os_motores() {
+        let Some(assist) = raiz_do_assist() else { panic!("não achei a raiz do Assist") };
+        assert!(assist.join("cicloassist/servico/__main__.py").is_file(), "{assist:?}");
+        if python_do(&assist).is_file() {
             let (_, args, cwd) = comando_do_motor(Modulo::Assistir).expect("o motor do Assist");
             assert_eq!(&args[..2], ["-m", "cicloassist.servico"]);
-            assert!(cwd.ends_with("_CICLO ASSIST"));
+            assert_eq!(cwd, assist);
         }
         // ⭐ Fase 2: o Conformar sobe o De Lá Pra Cá do módulo deste repo, não a pasta `_DeLaPraCa`.
-        if python_do(&apps.join("_CICLO ASSIST/modulos/conformar")).is_file() {
+        if python_do(&assist.join("modulos/conformar")).is_file() {
             let (_, args, cwd) = comando_do_motor(Modulo::Conformar).expect("o motor do Conformar");
             assert!(args[0].ends_with("plugins/media-composer/servico/main.py"), "{args:?}");
             assert!(cwd.ends_with("modulos/conformar"), "{cwd:?}");
@@ -1114,7 +1116,7 @@ mod testes {
             let (_, args, cwd) = comando_do_motor(Modulo::Preparar).expect("o motor da Preparar");
             assert!(args[0].ends_with("servidor.py"), "{args:?}");
             assert_eq!(&args[1..2], ["--pai"]);
-            assert!(cwd.ends_with("_CICLO ASSIST"));
+            assert_eq!(cwd, assist);
         }
     }
 }

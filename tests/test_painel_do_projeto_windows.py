@@ -8,6 +8,8 @@ import pytest
 from cicloassist.nle.premiere import painel
 
 
+# o caminho `D:\x\…` só se parte em pastas no Windows (no Mac o nome sai inteiro e o item não casa)
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows")
 def test_acha_o_projeto_em_ingles_e_em_portugues():
     barra = ["&File", "&Edit", "&Window", "&Help"]
     assert painel.item_do_projeto(barra, ["Workspaces", "Projects"], ["outro.prproj", "PROVA QUADRO 2026.prproj"],

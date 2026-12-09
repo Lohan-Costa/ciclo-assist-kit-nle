@@ -119,7 +119,7 @@ def quadros_exatos(arquivo: Path, posicoes: list[int], lado: int = 32):
     r = subprocess.run(
         ["ffmpeg", "-v", "error", "-i", str(arquivo), "-an",
          "-vf", f"select={expr},scale={lado}:{lado},format=gray",
-         "-vsync", "0", "-f", "rawvideo", "pipe:1"],
+         "-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"],
         capture_output=True, timeout=600)
     bruto = np.frombuffer(r.stdout, dtype=np.uint8).astype(np.float32)
     return bruto.reshape(-1, lado * lado)

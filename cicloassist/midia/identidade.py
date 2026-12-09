@@ -404,7 +404,7 @@ def _quadros_exatos(arquivo: Path, posicoes: list[int], lado: int = 32):
     r = subprocess.run(
         [_exe("ffmpeg"), "-v", "error", "-i", str(arquivo), "-an",
          "-vf", f"select={expr},scale={lado}:{lado},format=gray",
-         "-vsync", "0", "-frames:v", str(len(posicoes)), "-f", "rawvideo", "pipe:1"],
+         "-fps_mode", "passthrough", "-frames:v", str(len(posicoes)), "-f", "rawvideo", "pipe:1"],
         capture_output=True, timeout=600, **_sem_janela())
     bruto = np.frombuffer(r.stdout, dtype=np.uint8).astype(np.float32)
     return bruto[: (len(bruto) // (lado * lado)) * lado * lado].reshape(-1, lado * lado)

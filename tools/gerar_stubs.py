@@ -42,7 +42,9 @@ def main() -> int:
     if not PROTO_DO_BANCO.exists():
         sys.exit(
             f"não achei o .proto em {PROTO_DO_BANCO}\n"
-            "Ele vem do bancodedadosnles, que precisa estar numa pasta acima deste repo."
+            "Ele vem do bancodedadosnles, que precisa estar numa pasta acima deste repo.\n"
+            "Para instalar não precisa: os stubs já vêm prontos em cicloassist/avid/proto/. Este script só os REGERA,\n"
+            "e o .proto (extraído do Media Composer, cujo SDK é fechado) não vai à cópia pública do kit."
         )
 
     texto = PROTO_DO_BANCO.read_text(encoding="utf-8")

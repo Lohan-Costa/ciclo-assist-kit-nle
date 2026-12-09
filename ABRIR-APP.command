@@ -4,7 +4,9 @@
 # ~200 MB a cada build), em ~/Library/Caches/CicloAssist-build. O app sobe o servico sozinho e o encerra ao fechar.
 
 RAIZ="$(cd "$(dirname "$0")" && pwd)"
-export PATH="/opt/homebrew/bin:$HOME/.cargo/bin:/usr/local/bin:$PATH"   # o Finder nao passa o PATH do terminal
+# o Finder nao passa o PATH do terminal. O rustup do Homebrew e keg-only: o cargo fica em opt/rustup/bin, nao em bin
+# (relato do kit de 2026-12-08: sem isto o script dizia que o Rust nao estava instalado)
+export PATH="/opt/homebrew/bin:$HOME/.cargo/bin:/opt/homebrew/opt/rustup/bin:/usr/local/opt/rustup/bin:/usr/local/bin:$PATH"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/Library/Caches/CicloAssist-build/target}"
 mkdir -p "$CARGO_TARGET_DIR"
 EXE="$CARGO_TARGET_DIR/debug/cicloassist"

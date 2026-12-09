@@ -60,7 +60,7 @@ def _cinza(caminho: str | None = None, ref: str | None = None, quadro: int | Non
         taxa = _taxa_se_a_busca_mente(ref)
         if taxa:
             n = int(round(quadro / fps * taxa))
-            cmd = [fftools.ffmpeg(), "-v", "error", "-i", ref, "-frames:v", "1", "-vsync", "0"]
+            cmd = [fftools.ffmpeg(), "-v", "error", "-i", ref, "-frames:v", "1", "-fps_mode", "passthrough"]
             filtro = f"select=eq(n\\,{n})," + filtro
         else:
             cmd = [fftools.ffmpeg(), "-v", "error", "-ss", f"{quadro / fps:.6f}", "-i", ref, "-frames:v", "1"]

@@ -102,7 +102,7 @@ def _em_ordem(video: Path | str, posicoes: list[int], largura: int,
     comando = [
         ffmpeg, "-v", "error", "-i", str(video), "-an",
         "-vf", f"select={expr},scale={largura}:-2",
-        "-vsync", "0", "-q:v", str(qualidade),
+        "-fps_mode", "passthrough", "-q:v", str(qualidade),
         # ⚠️ Sem isto o ffmpeg decodifica o arquivo INTEIRO depois do último quadro pedido
         #   — num clipe de 25 min são dezenas de segundos jogados fora por chamada.
         "-frames:v", str(len(set(posicoes))),
