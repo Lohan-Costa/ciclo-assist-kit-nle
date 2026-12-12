@@ -241,13 +241,8 @@ def pelo_nome(caminho: str, indice: dict[str, list[str]], prova=None) -> tuple[l
         imp = _impressao(bons[0])
         if imp is not None and all(_impressao(c) == imp for c in bons[1:]):
             copias, bons = bons[1:], bons[:1]
-    imagem = None
-    if len(bons) > 1 and proxy_existe:
-        # ⭐⭐ EMPATE SÓ COM CONFIRMAÇÃO VISUAL (autor, 2026-11-22): o quadro do DAILY × o de cada candidato. Um bate e
-        # os outros não → ele; sem essa confirmação, o empate fica para o editor — nunca decidimos sozinhos.
-        escolhido, imagem = _confirmar_pela_imagem(proxy, bons, px)
-        if escolhido:
-            bons = [escolhido]
+    # Dois diferentes: o empate é do editor. ⛔ Aqui não há daily para a confirmação visual (ela é do `casar_um`); o
+    # trecho colado aqui em 22/11 usava nomes que não existem e derrubava o relink (revisão de 10/12).
     return bons, copias
 
 

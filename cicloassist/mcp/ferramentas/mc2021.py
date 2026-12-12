@@ -13,7 +13,7 @@ from pathlib import Path
 from ...avid import aro
 from ..registro import ferramenta
 
-_PROIBIDOS = '\/:*?"<>|'
+_PROIBIDOS = '\\/:*?"<>|'
 
 
 def _conferir(arquivos: list | None = None, bin: str = "", **_) -> str:
