@@ -186,6 +186,37 @@ def align_block_to_window(tc_secs: list[float], lo: float, hi: float) -> int:
     return int(min((base - 1, base, base + 1), key=custo))
 
 
+#: Quanto o gravador pode começar antes ou terminar depois das câmeras e ainda ser "o mesmo relógio".
+FOLGA_DA_JANELA_S = 3600.0
+
+
+def virada_no_bloco(tc_secs: list[float], lo: float, hi: float) -> list[int] | None:
+    """O dia de cada arquivo de um gravador SEM DATA que atravessou a meia-noite; `None` se ele não atravessou.
+
+    ⛔ Bloco inteiro num dia só (`align_block_to_window`) põe o WAV das 23:50 e o da 00:00 a 23h50 um do outro, e o
+    som depois da meia-noite perdia as câmeras (2026-12-24).
+
+    ⚠️ Partir um gravador à toa é o erro mais caro (36 WAVs, ver acima), então são precisas as DUAS provas: o bloco
+    desdobrado no maior buraco cabe na janela das câmeras, e o bloco inteiro, em volta nenhuma, cabe.
+    """
+    def cabe(tcs: list[float]) -> int | None:
+        k = align_block_to_window(tcs, lo, hi)
+        dentro = all(lo - FOLGA_DA_JANELA_S <= t + k * DAY_S <= hi + FOLGA_DA_JANELA_S for t in tcs)
+        return k if dentro else None
+
+    if hi < lo:
+        lo, hi = hi, lo
+    ordem = sorted(tc_secs)
+    if len(ordem) < 2 or cabe(tc_secs) is not None:
+        return None
+    buraco, corte = max((b - a, b) for a, b in zip(ordem, ordem[1:]))
+    if buraco < WRAP_MIN_DROP_S:
+        return None
+    dias = [0 if t >= corte else 1 for t in tc_secs]
+    k = cabe([t + d * DAY_S for t, d in zip(tc_secs, dias)])
+    return None if k is None else [d + k for d in dias]
+
+
 def day_from_wall_clock(tc_sec: float, wall_abs_sec: float) -> int | None:
     """Em qual dia este TC cai, dado o RELÓGIO DE PAREDE do mesmo arquivo?
 

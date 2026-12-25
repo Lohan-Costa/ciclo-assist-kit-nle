@@ -58,6 +58,10 @@ use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::EnumChildWindows;
 
 const MIME_AVID: &str = "text/x.avid.mc-api-asset-list+json";
+/// ⭐ O MESMO `[{id, type, head…}]` na variante Interplay/PAM (`systemType: interplay-pam`). É o que o MC 2021 oferece
+/// (ele não tem a MC API): MEDIDO 2026-12-01, MC 21.12.10, numa sonda fora do app — o `GetData` dele em 0,001 s, sem
+/// export, MobID na grafia do arrasto da API (26-6-16-12-4). Banco: avid-panel-sdk/arrastar.md.
+const MIME_AVID_EXT: &str = "text/x.avid.asset-list-extended+json";
 const MIME_BIN: &str = "mediacomposer.sidebar.bins.list";
 const RESOLVE_ID: &str = "MediaPool/FusionMedia";
 const RESOLVE_PROPS: &str = "MediaPool/FusionMediaProperties";
@@ -71,6 +75,9 @@ const PREMIERE_ITEM_SUFIXO: &str = "/Premiere/ProjectItem";
 enum Tipo {
     Nada,
     Avid,
+    /// ⛔⛔ Do MC SEM MIME de identidade (nem o da MC API, nem o `extended` do 2021): não diz os clipes, e o `CF_HDROP`
+    /// dele é o `.aaf` virtual. Rede de segurança: o 2021 medido traz o `extended` e entra como `Avid`.
+    AvidAntigo,
     Bin,
     Resolve,
     Premiere,
@@ -83,6 +90,7 @@ impl Tipo {
         match self {
             Tipo::Nada => "nada",
             Tipo::Avid => "avid",
+            Tipo::AvidAntigo => "avid_antigo",
             Tipo::Bin => "bin",
             Tipo::Resolve => "resolve",
             Tipo::Premiere => "premiere",
@@ -116,7 +124,7 @@ fn oferece(obj: &IDataObject, cf: u16) -> bool {
 
 fn tipo_de(obj: &IDataObject) -> Tipo {
     // ⚠️ NESTA ORDEM: o arrasto do Avid TAMBÉM oferece `CF_HDROP` (o `.aaf`/`.mxf` virtual).
-    if oferece(obj, formato(MIME_AVID)) {
+    if oferece(obj, formato(MIME_AVID)) || oferece(obj, formato(MIME_AVID_EXT)) {
         Tipo::Avid
     } else if oferece(obj, formato(MIME_BIN)) {
         Tipo::Bin
@@ -126,10 +134,43 @@ fn tipo_de(obj: &IDataObject) -> Tipo {
         Tipo::Premiere
     } else if nomes_dos_formatos(obj).iter().any(|n| n.ends_with(PREMIERE_ITEM_SUFIXO)) {
         Tipo::PremiereItem
+    } else if origem_e_o_mc() {
+        // ⛔⛔ MEDIDO (2026-12-01, MC 21.12.10 Windows, autor): o arrasto de uma timeline do MC 2021 não traz o MIME da
+        //    MC API (é do 2023+), caía em `Arquivos`, e o `GetData(CF_HDROP)` do soltar fez o MC EXPORTAR
+        //    (`%TEMP%\PRODA_CORTE.00.2.aaf` parado em 1536 bytes): a thread da janela presa no COM, o MC preso no
+        //    export, e o gancho de mouse da Carta (`arrasto_saida_win`, na mesma thread) travando a máquina inteira.
+        //    Do MC, NUNCA pedir arquivo. Depois disso medimos que o 2021 traz o `extended` (acima, vira `Avid`); o MC
+        //    que não trouxer nenhum dos dois cai aqui e não se lê nada.
+        Tipo::AvidAntigo
     } else if oferece(obj, CF_HDROP.0) {
         Tipo::Arquivos
     } else {
         Tipo::Nada
+    }
+}
+
+/// O arrasto vem do Media Composer? O OLE não diz a origem; quem arrasta é a janela em PRIMEIRO PLANO (o editor apertou
+/// o botão nela), e o processo dela se lê pelo nome do executável. Só PERGUNTA ao sistema — não toca no arrasto.
+fn origem_e_o_mc() -> bool {
+    use windows::core::PWSTR;
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    unsafe {
+        let frente = GetForegroundWindow();
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(frente, Some(&mut pid));
+        if pid == 0 || pid == std::process::id() {
+            return false;
+        }
+        let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return false };
+        let mut buf = [0u16; 1024];
+        let mut n = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut n).is_ok();
+        let _ = CloseHandle(h);
+        ok && String::from_utf16_lossy(&buf[..n as usize]).to_lowercase().ends_with("avidmediacomposer.exe")
     }
 }
 
@@ -250,7 +291,7 @@ impl Alvo {
 
     fn avisar(&self, fase: &str, (x, y): (i32, i32), extra: serde_json::Value) {
         if fase != "sobre" {
-            eprintln!("[CicloAssist] arrasto: {fase} {}", self.tipo.get().nome());
+            crate::registro::registrar(&format!("arrasto: {fase} {}", self.tipo.get().nome()));
         }
         let mut v = serde_json::json!({ "fase": fase, "tipo": self.tipo.get().nome(), "x": x, "y": y });
         if let (Some(m), serde_json::Value::Object(e)) = (v.as_object_mut(), self.lido.borrow().clone()) {
@@ -288,8 +329,9 @@ impl IDropTarget_Impl for Alvo_Impl {
         // ⛔ o NOSSO arrasto para fora (`arrasto_saida_win`) passando pela Carta: ela não o recebe de volta
         let tipo = if crate::arrasto_saida_win::saindo() { Tipo::Nada } else { obj.as_ref().map(tipo_de).unwrap_or(Tipo::Nada) };
         if let Some(o) = obj.as_ref() {
-            // uma linha por arrasto: é o que diz, sem depurador, por que um arrasto chegou como "nada"
-            eprintln!("[CicloAssist] arrasto: formatos {:?}", nomes_dos_formatos(o));
+            // uma linha por arrasto: é o que diz, sem depurador, por que um arrasto chegou como "nada". ⚠️ No `app.log`
+            // (o `eprintln!` sem console sumia — foi assim que o arrasto do MC 2021 travou sem deixar rastro)
+            crate::registro::registrar(&format!("arrasto: {} — formatos {:?}", tipo.nome(), nomes_dos_formatos(o)));
         }
         self.tipo.set(tipo);
         *self.lido.borrow_mut() = obj.as_ref().map(|o| identidade(o, tipo)).unwrap_or(serde_json::json!({}));
@@ -337,7 +379,11 @@ impl IDropTarget_Impl for Alvo_Impl {
         let p = self.na_pagina(pt);
         let extra = match (self.tipo.get(), obj.as_ref()) {
             (Tipo::Avid, Some(o)) => {
-                let texto = ler_bytes(o, formato(MIME_AVID))
+                // o da MC API (2023+) primeiro; sem ele, a variante "extended" (o 2021). ⛔ NUNCA o `CF_HDROP`/URL.
+                let texto = [MIME_AVID, MIME_AVID_EXT]
+                    .iter()
+                    .filter(|m| oferece(o, formato(m)))
+                    .find_map(|m| ler_bytes(o, formato(m)))
                     .map(|b| String::from_utf8_lossy(&b).into_owned())
                     .unwrap_or_default();
                 serde_json::json!({ "dados": texto })

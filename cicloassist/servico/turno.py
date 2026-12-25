@@ -81,6 +81,11 @@ class Turno:
         self.janela: dict[str, Any] | None = None
         #: O `historico.Registro` deste turno, quando é do chat: o cartão de perguntas tem de sobreviver a um Reload.
         self.registro = None
+        #: ⛔ O editor clicou em Parar (ou Limpar) NESTE turno (2026-12-24). Mora aqui, e não só na `Sessao`: antes de
+        #:   o `claude` subir (perguntar o projeto ao programa leva segundos) não há processo a matar, e o clique se
+        #:   perdia. `limpo`: foi o Limpar, e o turno não pode regravar o fio que o editor jogou fora.
+        self.parado = False
+        self.limpo = False
 
     # ── eventos para o painel ────────────────────────────────────────────────
 

@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -35,7 +36,7 @@ from typing import Callable
 from ..midia import bwf as _bwf
 from ..midia import opatom_costura as _costura
 from . import importar_opatom as _imp
-from .som_direto import audios_da_pasta
+from .som_direto import audios_da_pasta, homonimos
 
 
 class SomGerenciadoFalhou(RuntimeError):
@@ -55,7 +56,7 @@ def _ffmpeg() -> str:
 def ler_wav(caminho: Path) -> dict:
     """{canais, taxa, amostra_inicial} — o `time_reference` do bext é a amostra do TC de início."""
     p = subprocess.run([_ffprobe(), "-v", "error", "-show_entries",
-                        "stream=channels,sample_rate:format_tags=time_reference", "-of", "json", str(caminho)],
+                        "stream=channels,sample_rate:format_tags=time_reference", "-of", "json", "file:" + os.path.abspath(str(caminho))],
                        capture_output=True, text=True, encoding="utf-8", stdin=subprocess.DEVNULL, timeout=30)
     d = json.loads(p.stdout or "{}")
     s = (d.get("streams") or [{}])[0]
@@ -115,6 +116,8 @@ def montar(m, pasta: str | Path, bin_nome: str, mxf: Path, *,
     audios = audios_da_pasta(pasta)
     if not audios:
         raise SomGerenciadoFalhou(f"não há áudio (.wav/.aif) em {pasta}")
+    if repetidos := homonimos(audios, por_nome_sem_extensao=True):
+        raise SomGerenciadoFalhou(repetidos)
     projeto = m.projeto(recarregar=True)
     if projeto.get("drop_frame"):
         raise SomGerenciadoFalhou("o projeto é drop-frame (29,97/59,94 DF): o TC do som ainda não foi medido "

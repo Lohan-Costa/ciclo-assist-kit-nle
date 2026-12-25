@@ -155,11 +155,17 @@ def conferir(projeto: str | Path, operacoes) -> str:
     return "; ".join(problemas)
 
 
+def _avb(p: Path) -> Path:
+    """O `.avb` de um caminho sem extensão. ⛔ Nunca `with_suffix` (2026-12-24): ele corta o que vier depois do
+    último ponto do NOME, e `CENA 1.2` virava `CENA 1.avb` — outra bin, ou bin nenhuma."""
+    return p.with_name(p.name + ".avb")
+
+
 def bins_dentro(projeto: str | Path, relativo: str) -> list[Path]:
     """Os `.avb` que uma operação carrega junto: a própria bin, ou todas as de uma pasta."""
     alvo = Path(projeto) / _limpo(relativo)
-    if alvo.with_suffix(".avb").is_file() and not alvo.is_dir():
-        return [alvo.with_suffix(".avb")]
+    if alvo.name and _avb(alvo).is_file() and not alvo.is_dir():
+        return [_avb(alvo)]
     if alvo.is_dir():
         return sorted(p for p in alvo.rglob("*.avb") if not p.name.startswith("._"))
     return []
@@ -188,8 +194,8 @@ def executar(projeto: str | Path, operacoes: list[dict],
                 if fechar_bin:
                     fechar_bin(b)
             a = raiz / origem
-            de = a if a.is_dir() else a.with_suffix(".avb")
-            para = (raiz / destino) if a.is_dir() else (raiz / destino).with_suffix(".avb")
+            de = a if a.is_dir() else _avb(a)
+            para = (raiz / destino) if a.is_dir() else _avb(raiz / destino)
             if para.exists() and not os.path.samefile(para, de):
                 raise OrganizarFalhou(f"já existe {destino!r}")
             os.replace(de, para)

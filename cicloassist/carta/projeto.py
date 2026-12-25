@@ -21,13 +21,15 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..troca import trocar
+
 PASTA_INTERNA = ".carta"
 QUARENTENA = "Quarentena"
 #: dentro da `.carta/`: o que foi REMOVIDO da vista (ou entrou só porque um item o usa) — o fecho oculto da bin do Avid
 OCULTAS = "ocultas"
 FORMATO = "projeto/1"
 #: os arquivos NOSSOS que podem morar nas pastas do editor
-SUFIXOS_NOSSOS = (".ref.json", ".item.json", ".carta.json", ".cartabin", ".cartalck")
+SUFIXOS_NOSSOS = (".ref.json", ".item.json", ".carta.json", ".cartabin", ".cartalck", ".cartapedido")
 #: o sistema recria sozinho a cada gravação: ignorar, nunca pôr na quarentena
 DO_SISTEMA = {".DS_Store", "Thumbs.db", "desktop.ini", "Icon\r"}
 PARCIAL = ".parcial"
@@ -76,7 +78,7 @@ def gravar_json(destino: Path, dados: dict) -> None:
     """Grava ao lado (`.parcial`) e troca: quem lê nunca vê meio arquivo, nem por SMB."""
     tmp = destino.with_name(destino.name + PARCIAL)
     tmp.write_text(json.dumps(dados, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    os.replace(tmp, destino)
+    trocar(tmp, destino)
 
 
 def novo(raiz: str | Path, nome: str, taxa: str) -> Projeto:
@@ -102,12 +104,14 @@ def abrir(raiz: str | Path) -> Projeto:
         d = json.loads(arq.read_text(encoding="utf-8"))
     except FileNotFoundError:
         raise CartaErro(f"{raiz} não é um projeto da Carta Aberta (falta {PASTA_INTERNA}/projeto.json)") from None
-    except (OSError, json.JSONDecodeError) as e:
+    except (OSError, ValueError, RecursionError) as e:
         raise CartaErro(f"não consegui ler {arq}: {e}") from e
+    if not isinstance(d, dict) or not isinstance(d.get("nome", ""), str):
+        raise CartaErro(f"não consegui ler {arq}: não tem a forma de um projeto da Carta Aberta")
     if d.get("carta_aberta") != FORMATO:
         raise CartaErro(f"{arq} é de uma versão que este programa não conhece ({d.get('carta_aberta')!r})")
     (raiz / PASTA_INTERNA / "registro").mkdir(parents=True, exist_ok=True)
-    return Projeto(raiz=raiz, nome=d["nome"], taxa=d.get("taxa", ""), nasceu=d.get("nasceu", ""))
+    return Projeto(raiz=raiz, nome=d.get("nome") or raiz.name, taxa=str(d.get("taxa") or ""), nasceu=str(d.get("nasceu") or ""))
 
 
 def _ignorado(p: Path) -> bool:

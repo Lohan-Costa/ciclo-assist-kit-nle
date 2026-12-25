@@ -56,8 +56,10 @@ class Foto:
 
 def fotografar() -> Foto:
     """A área de trabalho virtual inteira (todos os monitores), como o editor a vê."""
+    if sys.platform == "darwin":
+        return _fotografar_mac()
     if sys.platform != "win32":
-        raise SemTela("a foto da tela ainda não existe fora do Windows")
+        raise SemTela("a foto da tela ainda não existe neste sistema")
     x, y, w, h = (_u.GetSystemMetrics(i) for i in (76, 77, 78, 79))
     dc_t = _u.GetDC(0)
     dc = _g.CreateCompatibleDC(dc_t)
@@ -75,6 +77,45 @@ def fotografar() -> Foto:
         _u.ReleaseDC(0, dc_t)
     img = np.frombuffer(buf.raw, np.uint8).reshape(h, w, 4)[:, :, :3].copy()
     return Foto(img, x, y)
+
+
+def _fotografar_mac() -> Foto:
+    """macOS (2026-12-08): a tela PRINCIPAL pelo `screencapture` do sistema, em BMP (lido aqui, sem Pillow), em PONTOS —
+    numa tela Retina a foto sai em pixels (2×) e é reduzida à escala do clique, que é em pontos. Exige a permissão de
+    Gravação de Tela do processo responsável (sem ela a foto sai só com o papel de parede)."""
+    import os
+    import tempfile
+    fd, arq = tempfile.mkstemp(suffix=".bmp")
+    os.close(fd)
+    try:
+        p = subprocess.run(["screencapture", "-x", "-m", "-t", "bmp", arq], capture_output=True, timeout=20)
+        dados = open(arq, "rb").read()
+    finally:
+        try:
+            os.unlink(arq)
+        except OSError:
+            pass
+    if p.returncode != 0 or dados[:2] != b"BM":
+        raise SemTela("o macOS não entregou a foto da tela (Gravação de Tela permitida?)")
+    inicio = int.from_bytes(dados[10:14], "little")
+    w = int.from_bytes(dados[18:22], "little", signed=True)
+    h = int.from_bytes(dados[22:26], "little", signed=True)
+    bpp = int.from_bytes(dados[28:30], "little")
+    if bpp not in (24, 32):
+        raise SemTela(f"BMP de {bpp} bits que não sei ler")
+    passo = ((w * bpp // 8) + 3) & ~3
+    linhas = np.frombuffer(dados, np.uint8, count=passo * abs(h), offset=inicio).reshape(abs(h), passo)
+    img = linhas[:, : w * bpp // 8].reshape(abs(h), w, bpp // 8)[:, :, :3]
+    if h > 0:
+        img = img[::-1]
+    try:
+        from . import olhos_mac  # noqa: PLC0415
+        esc = int(round(olhos_mac.escala() or 1))
+    except Exception:  # noqa: BLE001
+        esc = 1
+    if esc > 1:
+        img = img[::esc, ::esc]
+    return Foto(np.ascontiguousarray(img), 0, 0)
 
 
 def _monitor(hmon: int) -> tuple[int, int, int, int]:

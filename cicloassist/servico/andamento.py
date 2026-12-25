@@ -52,6 +52,12 @@ _tarefas: dict[str, Tarefa] = {}
 _local = threading.local()
 
 
+def andando() -> list[str]:
+    """Os títulos das tarefas que ainda não terminaram (a janela pergunta antes de fechar)."""
+    with _trava:
+        return [t.titulo for t in _tarefas.values() if t.estado in ("andando", "cancelando")]
+
+
 def atual() -> Tarefa | None:
     return getattr(_local, "tarefa", None)
 
@@ -164,6 +170,36 @@ def espera(tarefa: Tarefa | None, titulo: str):
             aplicativo.chamar("--espera-fim")
         except Exception:  # noqa: BLE001
             pass
+
+
+#: quanto tempo o ERRO fica na janela por cima do NLE (o editor está olhando o NLE, não a Carta)
+ERRO_NA_TELA_S = 20.0
+
+
+def avisar_erro(titulo: str, motivo: str, segundos: float = ERRO_NA_TELA_S) -> None:
+    """Mostra o ERRO na janela por cima do NLE por `segundos` (2026-12-09: a timeline arrastada para o Premiere 2026
+    falhou depois de importar a mídia e o editor não viu nada — o motivo só saía na faixa da Carta, atrás do Premiere,
+    e a janela de espera só abre num passo posterior). Sem o app: nada. ⛔ Cortesia: nunca derruba quem chama."""
+    global _em_espera
+    t = Tarefa("erro" + str(int(time.time() * 1000)), titulo)
+    t.estado, t.motivo, t.titulo_da_espera = "erro", motivo, titulo
+    _em_espera = t
+    from . import aplicativo
+    try:
+        aplicativo.chamar("--espera")
+    except Exception:  # noqa: BLE001
+        return
+
+    def _fechar() -> None:
+        global _em_espera
+        time.sleep(segundos)
+        if _em_espera is t:
+            _em_espera = None
+            try:
+                aplicativo.chamar("--espera-fim")
+            except Exception:  # noqa: BLE001
+                pass
+    threading.Thread(target=_fechar, name="erro-na-tela", daemon=True).start()
 
 
 def em_espera() -> dict | None:

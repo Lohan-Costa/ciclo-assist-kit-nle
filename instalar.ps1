@@ -159,8 +159,22 @@ Titulo "2 de 6 — Claude Code (o motor)"
 # ⭐⭐ **Três estados, não dois**, e tratá-los como um só manda a pessoa pelo caminho
 #    errado. Quem instalou o app de desktop tem o Claude aberto na tela e paga a
 #    assinatura — e conclui, com razão, que já está pronto. Ver ADR 0006.
-$claude = Get-Command claude -ErrorAction SilentlyContinue
+# ⛔ Só o `claude.exe` serve (2026-12-24): o `claude.cmd` do npm passa pelo cmd.exe, que descarta as travas de segurança
+#    na 1ª quebra de linha. O mesmo critério de `cicloassist/binarios.py`.
+$claude = Get-Command claude.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+if (-not $claude) { $claude = Get-Command (Join-Path $env:USERPROFILE ".local\bin\claude.exe") -ErrorAction SilentlyContinue }
 if (-not $claude) {
+    if (Get-Command claude -ErrorAction SilentlyContinue) {
+        Morre @"
+O Claude Code desta máquina foi instalado pelo npm, e essa instalação não serve.
+
+       Por ela, o Windows descarta as proteções que limitam o que o Claude
+       pode fazer no computador. A sua conta e a sua assinatura já servem.
+
+       Baixe o instalador em https://claude.com/claude-code
+       Depois rode este instalador de novo.
+"@
+    }
     $temApp = Test-Path (Join-Path $env:LOCALAPPDATA "AnthropicClaude")
     if ($temApp) {
         Morre @"
@@ -184,12 +198,12 @@ O Claude Code não está instalado.
 "@
 }
 
-$versao = (& claude --version 2>&1 | Select-Object -First 1)
+$versao = (& $claude.Source --version 2>&1 | Select-Object -First 1)
 Ok "Claude Code $versao"
 
 # ⭐ `claude auth status` devolve JSON, é instantâneo e não gasta nada da assinatura —
 #    diferente de mandar uma pergunta só para descobrir se há login.
-$bruto = (& claude auth status 2>&1 | Out-String)
+$bruto = (& $claude.Source auth status 2>&1 | Out-String)
 $logado = $false
 $plano = ""
 try {
@@ -208,8 +222,8 @@ if ($logado) {
     if ($Conferir) {
         Nota "(modo conferência — não vou abrir o login)"
     } elseif (Pergunta "Fazer login agora?") {
-        & claude auth login
-        $bruto = (& claude auth status 2>&1 | Out-String)
+        & $claude.Source auth login
+        $bruto = (& $claude.Source auth status 2>&1 | Out-String)
         try { $logado = [bool]($bruto | ConvertFrom-Json).loggedIn } catch { }
         if ($logado) { Ok "Conta conectada" }
         else { Aviso "ainda sem login — o painel vai abrir, mas não vai responder" }
@@ -267,8 +281,9 @@ Passo "instalando o que o aplicativo precisa"
 #    ele faz a máquina do editor puxar a versão mais nova de cada pacote no dia da
 #    instalação — duas instalações no mesmo mês podem não ser o mesmo produto.
 $lock = Join-Path $RAIZ "requirements.lock"
-$fonte = if (Test-Path $lock) { $lock } else { Join-Path $RAIZ "requirements.txt" }
-& $PY -m pip install --quiet -r $fonte
+# ⛔ Sem o lock, PARA (2026-12-24, CAD-2): a lista solta não tem hash, e instalar por ela é aceitar o que vier.
+if (-not (Test-Path $lock)) { Morre "falta o arquivo requirements.lock, e sem ele não dá para conferir o que se baixa. Copie o Ciclo Assist de novo." }
+& $PY -m pip install --quiet --require-hashes -r $lock
 if ($LASTEXITCODE -ne 0) { Morre "não consegui instalar as dependências do Python" }
 Ok "ambiente pronto"
 

@@ -198,12 +198,70 @@ def _clonar_grafo(objs: list[ET.Element], ids: _Ids, mapa: dict) -> list[ET.Elem
     return novos
 
 
+#: o canal NÃO mapeado de um grupo de canais (UINT64_MAX — banco `prproj/estruturas.md` §6)
+NAO_MAPEADO = "18446744073709551615"
+
+
+def _vetores(mc: ET.Element, por: dict) -> list[ET.Element]:
+    """Os `ClipChannelSerializer` do grupo de canais de som de `mc`, um por vetor, em ordem."""
+    g = mc.find("AudioClipChannelGroups")
+    grp = por.get(g.get("ObjectRef")) if g is not None else None
+    out = []
+    for item in (grp.iter("ClipChannelVectorItem") if grp is not None else []):
+        vec = por.get(item.get("ObjectRef") or "")
+        ci = vec.find("./ClipChannels/ClipChannelItem") if vec is not None else None
+        cs = por.get(ci.get("ObjectRef") or "") if ci is not None else None
+        if cs is not None:
+            out.append(cs)
+    return out
+
+
+def clipe_vivo(mc: ET.Element, por: dict) -> tuple[ET.Element | None, int]:
+    """(o AudioClip que o componente de som TOCA, o índice dele em `Clips` = o `OrigChGrp` da trilha).
+
+    ⭐ O componente do canal `k` de um merged sobre WAV POLIFÔNICO carrega os N clipes do WAV (um por `Media` mono,
+    `StreamNumber`) e o grupo em DIAGONAL: só o vetor `k` mapeado (banco `prproj/estruturas.md` §6). O vivo é o clipe
+    do vetor mapeado; pegar o PRIMEIRO tocaria o canal 1 em todas as trilhas. Com um clipe só (OP-Atom), é ele."""
+    clips = [por.get(c.get("ObjectRef") or "") for c in mc.findall("./Clips/Clip")]
+    auds = [(i, c) for i, c in enumerate(clips) if c is not None and c.tag == "AudioClip"]
+    if len(auds) > 1:
+        vivos = {int(s) for cs in _vetores(mc, por)
+                 if (s := cs.findtext("SourceClipIndex")) and s != NAO_MAPEADO and s.isdigit()}
+        if len(vivos) == 1 and (i := vivos.pop()) < len(clips) and clips[i] is not None and clips[i].tag == "AudioClip":
+            return clips[i], i
+    return (auds[0][1], auds[0][0]) if auds else (None, 0)
+
+
+def _diagonal(mc: ET.Element, por: dict, vivo: int) -> None:
+    """Deixa mapeado SÓ o vetor `vivo` do grupo de canais de `mc` (o componente do canal `vivo` de um WAV polifônico)."""
+    for i, cs in enumerate(_vetores(mc, por)):
+        if i == vivo:
+            continue
+        for tag in ("SourceClipIndex", "mSourceChannelIndex"):
+            x = cs.find(tag)
+            if x is None:
+                x = ET.SubElement(cs, tag)
+            x.text = NAO_MAPEADO
+
+
+def _conferir_diagonal(mc: ET.Element, por: dict, vivo: int) -> None:
+    """⛔ A diagonal PEGOU (revisão de 10/12): master sem grupo de canais, ou com menos vetores que o canal, ficava com o
+    mapa de antes e tocava o canal 1 em todas as trilhas, contado como merged e calado. `CartaErro` → `merged_fora`."""
+    if len(_vetores(mc, por)) <= vivo or clipe_vivo(mc, por)[1] != vivo:
+        raise CartaErro(f"o canal {vivo + 1} do som não pôde ser separado no Premiere (vai pela mídia nativa)")
+
+
 def _componente(mc_importado: ET.Element, por: dict, ids: _Ids, nome: str, original: str, trilha: int | None,
-                ini_t: int, dur_t: int) -> list[ET.Element]:
-    """A cópia do MasterClip importado como COMPONENTE do merged (o que o Premiere faz ao mesclar)."""
+                ini_t: int, dur_t: int, vivo: int | None = None) -> list[ET.Element]:
+    """A cópia do MasterClip importado como COMPONENTE do merged (o que o Premiere faz ao mesclar). `vivo`: o canal do
+    WAV polifônico que este componente toca (o grupo de canais vira diagonal); None = o master é de um canal só."""
     objs = _fecho(mc_importado, por)
     novos = _clonar_grafo(objs, ids, {})
     mc = novos[0]
+    if vivo is not None:
+        por_novos = {_chave(e): e for e in novos}
+        _diagonal(mc, por_novos, vivo)
+        _conferir_diagonal(mc, por_novos, vivo)
     node = mc.find("Node")
     if node is None:
         node = ET.Element("Node", {"Version": "1"})
@@ -316,10 +374,13 @@ def _alinhar_e_enquadrar(seq: ET.Element, por: dict, cam: list[ET.Element], dur_
 
 
 def escrever(R: ET.Element, por: dict, m: dict, nome: str, camera_mc: ET.Element, canais_mc: list[ET.Element],
-             img_ini_t: int, som_ini_t: int, dur_t: int, bin_alvo: ET.Element | None = None, piso: int = 0) -> dict:
+             img_ini_t: int, som_ini_t: int, dur_t: int, bin_alvo: ET.Element | None = None, piso: int = 0,
+             vivos: list[int] | None = None) -> dict:
     """Acrescenta a `R` um merged `nome`: a câmera `camera_mc` (o MasterClip importado) a partir de `img_ini_t`, e os
     canais `canais_mc` (um MasterClip importado por canal, em ordem) a partir de `som_ini_t`, por `dur_t` ticks.
-    Devolve {"cpi", "camera": (uid, VideoClip id), "canais": [(uid, AudioClip id)], "novos": [...]}.
+    `vivos`: o canal (índice do clipe) de cada um de `canais_mc` quando eles são o MESMO WAV polifônico — o componente
+    leva os N clipes e o grupo em diagonal, como o merged nativo (banco `prproj/estruturas.md` §6); None = OP-Atom.
+    Devolve {"cpi", "camera": (uid, VideoClip id), "canais": [(uid, AudioClip id, OrigChGrp)], "novos": [...]}.
     ⚠️ Os objetos vão para o fim de `R`; o item entra em `bin_alvo` (ou na raiz)."""
     n = len(canais_mc)
     if n > len(m["canais"]):
@@ -328,7 +389,8 @@ def escrever(R: ET.Element, por: dict, m: dict, nome: str, camera_mc: ET.Element
     nome_molde = m["mc"].findtext("Name")
     # 1. os componentes, das mídias importadas
     cam = _componente(camera_mc, por, ids, nome, camera_mc.findtext("Name") or "", None, img_ini_t, dur_t)
-    sons = [_componente(c, por, ids, nome, c.findtext("Name") or "", k, som_ini_t, dur_t)
+    sons = [_componente(c, por, ids, nome, c.findtext("Name") or "", k, som_ini_t, dur_t,
+                        vivo=vivos[k] if vivos else None)
             for k, c in enumerate(canais_mc)]
     # 2. o par molde ↔ novo de cada componente: o MasterClip e, por clipe, a fonte e os marcadores
     mapa: dict[str, str] = {}
@@ -339,11 +401,19 @@ def escrever(R: ET.Element, por: dict, m: dict, nome: str, camera_mc: ET.Element
         mapa[_chave(velho_mc)] = _chave(novo_mc)
         v_clips = [por[c.get("ObjectRef")] for c in velho_mc.findall("./Clips/Clip")]
         n_clips = [por_novo[c.get("ObjectRef")] for c in novo_mc.findall("./Clips/Clip")]
-        for vc, nc in zip(v_clips, n_clips):
+        # ⭐ por TIPO, e o som pelo clipe VIVO primeiro: a trilha do molde toca o vivo dele, e tem de passar a tocar o
+        #   vivo do novo (o canal k do WAV polifônico, não o 1º clipe); os outros pares só se ainda livres
+        pares = []
+        vv, nv = clipe_vivo(velho_mc, por)[0], clipe_vivo(novo_mc, por_novo)[0]
+        if vv is not None and nv is not None:
+            pares.append((vv, nv))
+        for tag in ("VideoClip", "AudioClip"):
+            pares += list(zip([c for c in v_clips if c.tag == tag], [c for c in n_clips if c.tag == tag]))
+        for vc, nc in pares:
             for caminho in ("./Clip/Source", "./Clip/MarkerOwner/Markers"):
                 a, b = vc.find(caminho), nc.find(caminho)
                 if a is not None and b is not None:
-                    mapa[a.get("ObjectRef")] = b.get("ObjectRef")
+                    mapa.setdefault(a.get("ObjectRef"), b.get("ObjectRef"))
 
     parear(m["camera"], cam)
     for k in range(n):
@@ -401,6 +471,12 @@ def escrever(R: ET.Element, por: dict, m: dict, nome: str, camera_mc: ET.Element
     #     começo, "3:14" fora de sincronia em todo clipe e o Source a 600 %. O merged é o subclipe do Avid: imagem e som
     #     cobrem o MESMO trecho, então toda trilha vai de 0 a `dur_t`, e o quadro é o da câmera.
     _alinhar_e_enquadrar(seq, por_novo, cam, dur_t)
+    # 4c. a trilha de cada canal aponta o clipe VIVO do componente: o `OrigChGrp` do SubClip é o índice dele
+    grupo_de = {_chave(s[0]): clipe_vivo(s[0], {_chave(e): e for e in s})[1] for s in sons}
+    for e in novos:
+        if e.tag == "SubClip" and e.find("MasterClip") is not None \
+                and e.find("MasterClip").get("ObjectURef") in grupo_de and e.find("OrigChGrp") is not None:
+            e.find("OrigChGrp").text = str(grupo_de[e.find("MasterClip").get("ObjectURef")])
     # ⭐ os TRÊS lugares que o Premiere pinta quando o editor troca a cor de um merged (lido no projeto que o autor pintou):
     #   o item da bin (é o que o PAINEL mostra), os clipes do merged e os de cada componente (a câmera e os canais)
     _pintar(mc_m, por_novo)
@@ -486,8 +562,12 @@ def escrever(R: ET.Element, por: dict, m: dict, nome: str, camera_mc: ET.Element
                 return _chave(e)
         return None
 
+    def vivo(lista: list[ET.Element]) -> tuple:
+        ac, i = clipe_vivo(lista[0], {_chave(e): e for e in lista})
+        return _chave(lista[0]), _chave(ac) if ac is not None else None, i
+
     return {"maior": ids.n, "cpi": _chave(cpi), "camera": (_chave(cam[0]), clipe(cam, "VideoClip")),
-            "canais": [(_chave(s[0]), clipe(s, "AudioClip")) for s in sons], "novos": len(todos)}
+            "canais": [vivo(s) for s in sons], "novos": len(todos)}
 
 
 def escrever_subclipe(R: ET.Element, por: dict, nome: str, mc_importado: ET.Element, cpi_importado: ET.Element,
@@ -607,23 +687,29 @@ def merged_existentes(R: ET.Element, por: dict) -> dict[tuple, dict]:
         if cam is None or not canais:
             continue
         cv = _clipe_do(cam, por, "VideoClip")
-        cas = [_clipe_do(c, por, "AudioClip") for c in canais]
+        vivos = [clipe_vivo(c, por) for c in canais]       # ⭐ o VIVO, não o 1º (o WAV polifônico: um por canal)
+        cas = [a for a, _i in vivos]
         ec, es = _entrada(cv), _entrada(cas[0])
         if ec is None or es is None or any(a is None for a in cas):
             continue
-        chave = (_arquivo_de(cv, por), ec[0], tuple(_arquivo_de(a, por) for a in cas), es[0], ec[1])
+        chave = (_arquivo_de(cv, por), ec[0], tuple((_arquivo_de(a, por), i) for a, i in vivos), es[0], ec[1])
         out.setdefault(chave, {"cpi": _chave(cpi), "camera": (_chave(cam), _chave(cv)),
-                               "canais": [(_chave(c), _chave(a)) for c, a in zip(canais, cas)], "reaproveitado": True})
+                               "canais": [(_chave(c), _chave(a), i) for c, (a, i) in zip(canais, vivos)],
+                               "reaproveitado": True})
     return out
 
 
 def assinatura_do_merged(camera_mc: ET.Element, canais_mc: list[ET.Element], por: dict, img_ini_t: int,
-                         som_ini_t: int, dur_t: int) -> tuple:
+                         som_ini_t: int, dur_t: int, vivos: list[int] | None = None) -> tuple:
     """A assinatura (`merged_existentes`) do merged que `escrever` faria com estes argumentos."""
     cv = _clipe_do(camera_mc, por, "VideoClip")
-    cas = [_clipe_do(c, por, "AudioClip") for c in canais_mc]
+    if vivos:
+        cl = [[por.get(x.get("ObjectRef") or "") for x in c.findall("./Clips/Clip")] for c in canais_mc]
+        cas = [(lista[i] if i < len(lista) else None, i) for lista, i in zip(cl, vivos)]
+    else:
+        cas = [clipe_vivo(c, por) for c in canais_mc]
     return (_arquivo_de(cv, por) if cv is not None else "", img_ini_t,
-            tuple(_arquivo_de(a, por) if a is not None else "" for a in cas), som_ini_t, dur_t)
+            tuple((_arquivo_de(a, por) if a is not None else "", i) for a, i in cas), som_ini_t, dur_t)
 
 
 def subclipes_existentes(R: ET.Element, por: dict) -> dict[tuple, dict]:

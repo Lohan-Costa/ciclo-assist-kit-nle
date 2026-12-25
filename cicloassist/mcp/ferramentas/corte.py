@@ -19,7 +19,8 @@ from pathlib import Path
 
 from ...avid import timeline as _timeline
 from ...avid.atributos import copiar_bin   # copy2 + o estado da bin no Mac
-from ...avid.mcapi import TEMPO_DE_ARQUIVO_S, McApiErro, MediaComposer, relativo_ao_projeto
+from ...avid.mcapi import (TEMPO_DE_ARQUIVO_S, McApiErro, McApiFechado, McApiSemResposta, MediaComposer,
+                            relativo_ao_projeto)
 from ...avid.take import TakeErro, resolver
 from ...plano import esquema as _plano
 from ... import nle as _nle
@@ -271,15 +272,18 @@ def montar_corte(bin: str, nome: str, cortes: list,
     if escolhida:
         alvo = Path(escolhida) if Path(escolhida).is_absolute() else raiz / escolhida
         if alvo.suffix.lower() != ".avb":
-            alvo = alvo.with_suffix(".avb")
+            # ⛔ Nunca `with_suffix` (2026-12-24): numa bin `CENA 1.2` ele corta o `.2`, e a sequência ia para a `CENA 1`.
+            alvo = alvo.with_name(alvo.name + ".avb")
     else:
         alvo = raiz / f"{_nome_de_arquivo(plano.nome)}.avb"
     relativo = relativo_ao_projeto(str(alvo), str(raiz)) or str(alvo)   # ver mcapi
 
     acrescentou = False
+    fechou = False
     copia_de_seguranca: Path | None = None
     try:
         if alvo.exists():
+            fechou = True
             # ⛔⛔ **Fechar ANTES de tocar no arquivo, e não é opcional.** Medido no banco
             #    (`protocolos/avb/escrita.md`, 2026-08-16): com a bin ABERTA no Media
             #    Composer, regravá-la preservando o UID dá `FILE_OPEN_FAILURE` — e pior,
@@ -292,6 +296,11 @@ def montar_corte(bin: str, nome: str, cortes: list,
                 with MediaComposer() as mc:
                     mc._chamar("CloseBin", _timeout=TEMPO_DE_ARQUIVO_S,
                                bin_path=relativo)
+            except (McApiFechado, McApiSemResposta) as e:
+                # ⛔ Prazo, diálogo ou MC fechado NÃO é "já estava fechada" (2026-12-24): com a bin aberta, o MC
+                #    gravaria por cima. Nada foi tocado: não há o que devolver nem o que reabrir.
+                return {"erro": f"não consegui confirmar que a bin {alvo.stem} fechou, e por isso não escrevi nada: "
+                                f"{e} Se a bin tiver fechado na tela, é só reabri-la."}
             except McApiErro as e:
                 # Bin fechada já devolve erro — é o caso normal, e não impede nada.
                 log.debug("CloseBin de %s: %s", relativo, e)
@@ -308,10 +317,28 @@ def montar_corte(bin: str, nome: str, cortes: list,
         else:
             _escrever_bin_nova(alvo, plano.nome, entradas, projeto["fps_aprox"],
                                caminho_da_bin, drop, artes)
-    except (ValueError, OSError) as e:
+    except Exception as e:  # noqa: BLE001
+        # ⛔ QUALQUER falha, e a bin volta (2026-12-24, a regra que `editar_timeline` já tem).
+        #    Só `ValueError` e `OSError` eram tratados, e nem esses REABRIAM a bin: ela sumia
+        #    da tela do editor. Um erro inesperado do pyavb ainda subia cru, com a cópia
+        #    esquecida na pasta temporária.
+        log.exception("não consegui escrever %s", relativo)
+        como_ficou = ""
+        if fechou:
+            try:
+                if copia_de_seguranca is not None and copia_de_seguranca.is_file():
+                    copiar_bin(copia_de_seguranca, alvo)
+                como_ficou = f"; a bin {alvo.stem} está como estava"
+            except OSError as e2:
+                # ⛔ Não se apaga a única cópia boa.
+                como_ficou = (f"; e não consegui devolver a bin {alvo.stem} ({e2}): a cópia "
+                              f"dela está em {copia_de_seguranca}")
+                copia_de_seguranca = None
+            _abrir(relativo)
         if copia_de_seguranca is not None:
             shutil.rmtree(copia_de_seguranca.parent, ignore_errors=True)
-        return {"erro": f"não consegui escrever a bin: {e}"}
+        motivo = str(e) if isinstance(e, (ValueError, OSError)) else f"{type(e).__name__}: {e}"
+        return {"erro": f"não consegui escrever a bin: {motivo}{como_ficou}"}
 
     aberta, recusa = _abrir(relativo)
 

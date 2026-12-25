@@ -29,6 +29,8 @@ def _conferir(modo: str = "", diaria: str = "", proxies: str = "", bin: str = ""
                 "(modo 'original'), ou a ALTA entra com o proxy anexado (modo 'proxy_anexado')?")
     if modo not in _d.MODOS:
         return f"Modo {modo!r} não existe: use 'original' ou 'proxy_anexado'."
+    if de_rede := _arrastados.recusa_da_rede(diaria) or _arrastados.recusa_da_rede(proxies):
+        return de_rede                                          # no texto, antes de tocar no disco (2026-12-24)
     d, p = Path(diaria or "."), Path(proxies or ".")
     if not diaria or not d.is_dir():
         return f"'{diaria}' não é uma pasta que eu alcance. Peça ao editor para arrastar a pasta da diária."

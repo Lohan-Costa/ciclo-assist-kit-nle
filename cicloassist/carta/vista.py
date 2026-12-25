@@ -158,7 +158,7 @@ def _carregar_codecs() -> None:
         try:
             import json
             dados = json.loads(_arquivo_dos_codecs().read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             return
         for k, v in (dados or {}).items():
             try:
@@ -211,7 +211,7 @@ def codec(arquivo: str, canais: int = 0) -> str:
     texto = ""
     try:
         r = subprocess.run([_exe("ffprobe"), "-v", "error", "-show_entries",
-                            "stream=codec_type,codec_name,profile,sample_rate,channels,width,height", "-of", "json", arquivo],
+                            "stream=codec_type,codec_name,profile,sample_rate,channels,width,height", "-of", "json", "file:" + os.path.abspath(str(arquivo))],
                            capture_output=True, timeout=15)
         import json
         fluxos = (json.loads(r.stdout.decode("utf-8", "replace") or "{}").get("streams") or [])
@@ -394,8 +394,12 @@ def _relogio(refs: dict, itens_: dict, taxa: Fraction | None):
             elif t == "sincronizado":
                 im = d.get("imagem") or {}
                 tc0, q0, f = parte(im)
-                ini = int(im.get("inicio_q") or 0)
-                dq = d.get("duracao_q") or ((q0 - ini) if q0 else None)
+                # o TC e a duração saem nos quadros da CÂMERA; os do item podem ser de outra grade (a câmera a 59,94
+                # num sincronizado em 29,97 mostrava metade da duração — 2026-12-24)
+                fq = f or taxa
+                fator = Fraction(fq) / _itens.taxa_do_item(d, fq) if fq else 1
+                ini = round(int(im.get("inicio_q") or 0) * fator)
+                dq = round(int(d.get("duracao_q") or 0) * fator) or ((q0 - ini) if q0 else None)
                 r = (tc_mais(tc0, ini, f or taxa), dq, f)
             elif t == "grupo":
                 fontes = d.get("fontes") or []

@@ -29,7 +29,10 @@ def test_o_catalogo_do_premiere_decisoes_e_andamento():
     assert nomes["abrindo_projeto"].so_titulo and nomes["abrindo_projeto"].especial == "andamento"
     for e in cat:
         assert e.foto() is not None and e.foto().shape == (e.altura, e.largura)
-        assert e.especial in ("decisao", "andamento") and e.clique is None      # a vigia NUNCA escolhe por eles
+        if e.nome == "pesquisa_da_adobe":       # a ÚNICA que a vigia clica (Cancel; o autor autorizou em 2026-12-24)
+            assert e.clique and e.acao.startswith("Cancel")
+        else:
+            assert e.especial in ("decisao", "andamento") and e.clique is None      # a vigia NUNCA escolhe por eles
         assert base.reconhecer(e.foto(), e.titulo, cat) is e
 
 

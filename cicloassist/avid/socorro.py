@@ -22,7 +22,7 @@ def _modal() -> tuple[int, tuple[int, int, int, int], str] | None:
     principal = _janela.escolher_principal(janelas, "Avid Media Composer")
     livre = bool(principal) and _janela.habilitada(principal)
     return next(((h, r, t) for h, t, r in janelas
-                 if h != principal and t.strip() != _a.SELECT_PROJECT and _janela.aviso(r) and _janela.habilitada(h) and not _janela.e_popup(h)
+                 if h != principal and t.strip() != _a.SELECT_PROJECT and not _janela.e_painel(t) and _janela.aviso(r) and _janela.habilitada(h) and not _janela.e_popup(h)
                  and (t == _a.AVISO or not livre)), None)
 
 

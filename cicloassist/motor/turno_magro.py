@@ -19,7 +19,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..servico import config as _config
-from .claude import MotorIndisponivel, achar_o_cli, ambiente_do_modelo
+from .claude import (SEM_CONTA, MotorIndisponivel, achar_o_cli, ambiente_do_modelo, frase_do_erro, limite_de_uso,
+                     no_lugar_do_modelo)
 
 log = logging.getLogger("cicloassist.motor.turno_magro")
 
@@ -96,7 +97,7 @@ def chamar(instrucao: str, pedido: str, modelo: str | None = None, prazo: float 
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except subprocess.TimeoutExpired:
         raise TurnoFalhou(f"o modelo não respondeu em {prazo:.0f} s") from None
-    texto, uso, veio = "", {}, False
+    texto, uso, veio, deu_erro = "", {}, False, False
     for linha in r.stdout.splitlines():
         try:
             evento = json.loads(linha)
@@ -105,9 +106,17 @@ def chamar(instrucao: str, pedido: str, modelo: str | None = None, prazo: float 
         if evento.get("type") == "result":
             veio, uso = True, _uso(evento)
             texto = str(evento.get("result") or "")
+            deu_erro = bool(evento.get("is_error"))
     if not veio:
         motivo = " | ".join(r.stderr.strip().splitlines()[-5:]) or f"saiu com código {r.returncode}"
         raise TurnoFalhou(f"o Claude encerrou sem responder: {motivo[-400:]}")
+    # ⛔ MEDIDO em 2026-12-24: sem conta ou no limite de uso, a frase do CLI voltava como RESPOSTA, e o editor lia "o
+    #   modelo não respondeu em JSON" no conselho, no revisor do sync e nos agentes.
+    if do_cli := no_lugar_do_modelo(texto, deu_erro):
+        raise TurnoFalhou(SEM_CONTA if frase_do_erro(do_cli) == SEM_CONTA
+                          else limite_de_uso(do_cli, "Assim que voltar, é só tentar de novo."))
+    if deu_erro:
+        raise TurnoFalhou(f"o Claude não respondeu: {texto[:400] or 'o turno falhou'}")
     return Resposta(texto, uso, round(time.monotonic() - comeco, 1))
 
 

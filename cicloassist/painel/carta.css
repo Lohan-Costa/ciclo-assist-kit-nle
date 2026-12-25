@@ -389,6 +389,13 @@ tbody tr.mais .nm { display: flex; align-items: center; gap: 6px; }
 .aba-corpo dd { margin: 0; color: var(--tinta); overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
 .aba-corpo code { font-family: var(--mono); font-size: 11px; }
 .aba-corpo .txt-err { color: var(--err); }
+/* a aba Transcrição (C2): o TC na coluna da esquerda, a frase ao lado; o rodapé diz quem transcreveu e como sincronizou */
+.bloco-trn + .bloco-trn { margin-top: 14px; }
+.frases-trn { list-style: none; margin: 4px 0 0; padding: 0; font-size: 12px; -webkit-user-select: text; user-select: text; }
+.frases-trn li { display: grid; grid-template-columns: 96px 1fr; gap: 10px; padding: 2px 0; }
+.frases-trn .tc-trn { color: var(--tinta-3); }
+.rodape-trn { margin: 6px 0 0; color: var(--tinta-3); font-size: 11px; }
+.aviso-trn { margin: 4px 0; padding: 4px 8px; border-radius: var(--raio); background: var(--warn-fundo); color: var(--warn); font-size: 12px; }
 .identidade { display: grid; grid-template-columns: minmax(260px, 1.3fr) minmax(200px, 1fr); gap: 0 24px; align-items: start; }
 .aba-corpo.arquivos { padding: 0; display: flex; flex-direction: column; }
 .aba-corpo.arquivos > .falta { padding: 10px 14px; }      /* "Nada selecionado." não cola na borda (pilotado, 29/11) */
@@ -396,6 +403,7 @@ tbody tr.mais .nm { display: flex; align-items: center; gap: 6px; }
 .resumo-arq > * { flex: none; }
 /* ⭐ (autor, 2026-11-29) os chips viraram o menu "Filtro ▾" (caixas de marcar) e abriram espaço para a BUSCA na lista */
 .resumo-arq > .sel-arq { flex: 0 1 auto; min-width: 0; margin-left: auto; color: var(--realce); text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.resumo-arq > .pref-midia { flex: none; display: inline-flex; align-items: center; gap: 6px; color: var(--tinta-2, inherit); white-space: nowrap; }
 .resumo-arq #relinkar, .resumo-arq #adicionarRef, .resumo-arq #indicarArq, .botao.pequeno { padding: 2px 10px; font-size: 12px; }
 .botao.pequeno.ligado { border-color: var(--realce); background: var(--realce-claro); color: var(--realce); }
 .resumo-arq > .busca-arq { flex: 1 1 240px; min-width: 120px; max-width: 380px; height: 24px; padding: 2px 8px; border: 1px solid var(--borda-2); border-radius: var(--raio);
@@ -586,3 +594,35 @@ svg.fav .miolo { stroke: var(--bg-1); }
 .pino-carta:hover { color: #fff; background: #3a3a3a; }
 .pino-carta[aria-pressed="true"], .pino-carta[aria-pressed="true"]:hover { color: #fff; background: #2a7f77; border-color: #2a7f77; }
 .pino-carta + .decidir { margin-left: 8px; }
+
+/* a busca por palavra (C3): a caixa na barra escura; os resultados num quadro claro embaixo dela */
+.busca-carta { flex: none; position: relative; margin-left: auto; }
+.busca-carta + .pino-carta { margin-left: 8px; }
+.busca-carta input { width: 300px; height: 26px; padding: 0 10px; border: 1px solid #5a5a5a; border-radius: 5px; background: #333; color: var(--e-tinta); font: inherit; font-size: 12px; }
+.busca-carta input::placeholder { color: var(--e-tinta-3); }
+.busca-carta input:focus { outline: none; border-color: var(--realce); }
+.resultados-busca { position: absolute; right: 0; top: 32px; z-index: 50; width: 620px; max-height: 70vh; overflow: auto; background: var(--bg-1); color: var(--tinta);
+  border: 1px solid var(--borda-2); border-radius: var(--raio-g); box-shadow: 0 8px 28px rgba(0,0,0,.28); font-size: 12px; }
+.resultados-busca .rb-cabeca { position: sticky; top: 0; padding: 7px 12px; background: var(--bg-2); border-bottom: 1px solid var(--borda-1); color: var(--tinta-2); }
+.resultados-busca .rb-clipe { padding: 7px 12px; border-bottom: 1px solid var(--borda-1); cursor: pointer; }
+.resultados-busca .rb-clipe:hover, .resultados-busca .rb-clipe.ativo { background: var(--sel); }
+.resultados-busca .rb-nome { font-weight: 600; }
+.resultados-busca .rb-onde { color: var(--tinta-3); font-family: var(--mono); font-size: 11px; margin-left: 6px; }
+.resultados-busca .rb-achado { display: grid; grid-template-columns: 52px 96px 1fr; gap: 8px; padding: 2px 0 0; }
+.resultados-busca .rb-camada { color: var(--realce); font-size: 11px; }
+.resultados-busca .rb-tc { color: var(--tinta-3); font-family: var(--mono); font-size: 11px; }
+.resultados-busca .rb-mais, .resultados-busca .falta { color: var(--tinta-3); padding: 6px 12px; margin: 0; }
+
+/* a aba Análise visual (C3) */
+.visual-trn p.desc { margin: 0 0 8px; font-size: 12px; max-width: 900px; -webkit-user-select: text; user-select: text; }
+.etiquetas { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 8px; padding: 0; list-style: none; }
+.etiquetas li { padding: 1px 8px; border-radius: 9px; background: var(--realce-claro); color: var(--realce); font-size: 11px; }
+
+/* C4: o modo da busca e os resultados por imagem (a miniatura do quadro achado) */
+.busca-carta { display: flex; align-items: center; gap: 4px; }
+.modo-busca { height: 26px; padding: 0 9px; border: 1px solid #5a5a5a; border-radius: 5px; background: #333; color: var(--e-tinta-2); font-size: 12px; cursor: pointer; }
+.modo-busca[aria-pressed="true"] { background: var(--realce); border-color: var(--realce); color: #fff; }
+.resultados-busca .rb-img { display: grid; grid-template-columns: 124px 1fr; gap: 10px; align-items: center; }
+.resultados-busca .rb-img img { width: 124px; height: 70px; object-fit: cover; border-radius: 3px; background: var(--bg-3); }
+.resultados-busca .rb-nota { color: var(--tinta-3); font-family: var(--mono); font-size: 11px; }
+.visual-trn #parecidos { margin-top: 8px; }

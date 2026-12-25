@@ -28,12 +28,15 @@ Gravadores de som também escrevem CENA e TOMADA nos metadados do BWF
 
 from __future__ import annotations
 
+import logging
 import re
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
 from . import fftools, safepath, nameconv
+
+log = logging.getLogger(__name__)
 
 
 def _parse_encoded_date(raw: str | None) -> str | None:
@@ -59,6 +62,10 @@ def _parse_encoded_date(raw: str | None) -> str | None:
     return None
 
 
+class _LeituraFalhou(Exception):
+    """O ffprobe não RESPONDEU (disco lento, 30 s estourados) — diferente de responder que não há nada."""
+
+
 def _ffprobe_tags_text(path: str) -> str:
     """
     Tags de formato via ffprobe, como TEXTO CRU — de propósito, não como JSON.
@@ -68,11 +75,11 @@ def _ffprobe_tags_text(path: str) -> str:
     e a última vence, o que apagava justamente o blob com SCENE/TAKE. No texto
     cru as duas sobrevivem.
 
-    Vazio se o ffprobe não estiver disponível — o app segue, só sem o TC do WAV.
+    Sem ffprobe, ou sem resposta dele, `_LeituraFalhou`: o app segue, só sem o TC do WAV (`_sem_resposta`).
     """
     exe = fftools.ffprobe()
     if not exe:
-        return ""
+        raise _LeituraFalhou("sem ffprobe")
     try:
         return subprocess.run(
             # `file:` FIXA o protocolo (nada de http://) e garante que a string
@@ -81,6 +88,8 @@ def _ffprobe_tags_text(path: str) -> str:
              safepath.ff_input(path)],
             capture_output=True, encoding="utf-8", errors="replace", timeout=30, check=True,
         ).stdout
+    except (subprocess.TimeoutExpired, OSError) as e:
+        raise _LeituraFalhou(str(type(e).__name__)) from None
     except Exception:
         return ""
 
@@ -148,13 +157,15 @@ def _ffprobe_stream_timecode(path: str) -> str | None:
     """
     exe = fftools.ffprobe()
     if not exe:
-        return None
+        raise _LeituraFalhou("sem ffprobe")
     try:
         saida = subprocess.run(
             [exe, "-v", "error", "-show_entries", "stream_tags=timecode:format_tags=timecode",
              "-of", "default=nw=1:nk=1", safepath.ff_input(path)],
             capture_output=True, encoding="utf-8", errors="replace", timeout=30, check=True,
         ).stdout
+    except (subprocess.TimeoutExpired, OSError) as e:
+        raise _LeituraFalhou(str(type(e).__name__)) from None
     except Exception:
         return None
     for linha in saida.splitlines():
@@ -296,11 +307,36 @@ def probe(path: str) -> dict:
     from media import probecache
 
     cached = probecache.load(path)
-    if cached is not None:
+    if cached is not None and (_tem_tc(cached) or cached.get(_TC_RESPONDIDO)):
         return cached
+    # ⭐ Entrada SEM TC e sem o carimbo (de antes de 2026-12-24): pode ser um arquivo sem TC, pode ser o ffprobe que
+    # estourou o prazo no disco lento — e nesse caso o "sem timecode" ficava gravado para sempre. Relê-se uma vez.
+    # ⚠️ Só essas, e não um `_SCHEMA` novo: ele faria reler TODA mídia já lida, inclusive a dos HDs lentos.
     meta = _probe_uncached(path)
-    probecache.store(path, meta)
+    if not meta.pop(_FALHOU, False):
+        meta[_TC_RESPONDIDO] = True
+        probecache.store(path, meta)
     return meta
+
+
+#: No cache: o ffprobe respondeu sobre o TC deste arquivo, com ou sem TC.
+_TC_RESPONDIDO = "tc_answered"
+#: Só entre `_probe_uncached` e `probe`: alguma leitura não respondeu, então o resultado não vai para o cache.
+_FALHOU = "_leitura_falhou"
+
+
+def _tem_tc(meta: dict) -> bool:
+    return bool(meta.get("tc_start")) or meta.get("tc_start_sec") is not None
+
+
+def _sem_resposta(result: dict, ler, vazio):
+    """`ler()`, ou `vazio` se o ffprobe não respondeu — anotando que este resultado não é definitivo."""
+    try:
+        return ler()
+    except _LeituraFalhou as e:
+        log.warning("ffprobe não respondeu (%s) em %s: TC em aberto, não vai para o cache", e, result.get("path"))
+        result[_FALHOU] = True
+        return vazio
 
 
 def _probe_uncached(path: str) -> dict:
@@ -402,7 +438,7 @@ def _probe_uncached(path: str) -> dict:
         # entregou nada aproveitável, então o material que já funcionava não paga
         # por isto (e o resultado ainda cai no cache de probe).
         if not tc_start:
-            tc_start = _ffprobe_stream_timecode(str(fp))
+            tc_start = _sem_resposta(result, lambda: _ffprobe_stream_timecode(str(fp)), None)
             if tc_start:
                 drop_frame = ";" in tc_start
                 tc_source = "ffprobe-stream"
@@ -470,7 +506,7 @@ def _probe_uncached(path: str) -> dict:
 
         # Só arquivos de áudio puro: num vídeo, o TC que vale é o do tmcd.
         if not video_track:
-            tags = _ffprobe_tags_text(str(fp))
+            tags = _sem_resposta(result, lambda: _ffprobe_tags_text(str(fp)), "")
             result["tc_start_sec"] = _bwf_start_seconds(tags, sample_rate)
             result["tc_source"] = "bwf-time-reference" if result["tc_start_sec"] is not None else None
             result["scene"], result["take"] = _scene_take(tags)
@@ -488,7 +524,7 @@ def _probe_uncached(path: str) -> dict:
             if result["tc_start_sec"] is None:
                 from sync.tcmatch import tc_to_real_seconds
 
-                tc = _ffprobe_stream_timecode(str(fp))
+                tc = _sem_resposta(result, lambda: _ffprobe_stream_timecode(str(fp)), None)
                 # ⚠️ NÃO usar `comment_Soundroll TC Rate` daqui. Ela PARECE a taxa
                 # do rolo (um material real declara `25` num projeto a 23,976), e
                 # tentei usá-la — deslocava o som em 36 s. O contra-teste: só a taxa

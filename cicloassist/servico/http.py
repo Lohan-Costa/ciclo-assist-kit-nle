@@ -70,6 +70,9 @@ class Pedido:
     #: ⚠️ Nunca entra no casamento de rota — `ROTAS` é caminho EXATO, e por isso `/quadro`
     #: e `/quadro?x=1` são a mesma rota (o `urlparse` já separou os dois).
     consulta: dict[str, str] = field(default_factory=dict)
+    #: A porta em que o SOCKET escuta, nunca a do `Host` (V-PORTAS-1, 2026-12-24): entra na prova de identidade da
+    #: `/saude`. 0 = chamada por dentro, sem socket.
+    porta: int = 0
 
     def json(self) -> Any:
         """O corpo como JSON, ou `CorpoInvalido` com o motivo.
@@ -192,6 +195,32 @@ def cors_para(pedido: Pedido) -> dict[str, str]:
     return {}
 
 
+def host_local(host: str | None) -> bool:
+    """O `Host` é EXATAMENTE `127.0.0.1`, `localhost` ou `[::1]` (com ou sem porta)? Vazio também passa.
+
+    ⛔ CORRIGE (2026-12-12, vermelho × azul das ilhas, H7-1): a 7824 não olhava o `Host`. Com DNS rebinding a página do
+    atacante (`evil.example:7824`) passa a resolver para 127.0.0.1; para o navegador o `fetch` é da MESMA origem, ele
+    manda `Sec-Fetch-Site: same-origin`, e `veio_do_painel` tomava a página dele pela janela: as ~150 rotas do painel
+    (a Carta que escreve, `/conversar`) ficavam abertas a qualquer site. A 7823 e a 7817 já conferiam desde 24/09
+    (`api/portao.py::host_local`); a 7824 nasceu depois e não herdou. A defesa é a igualdade EXATA do nome.
+    Vazio passa: navegador SEMPRE manda `Host` (o rebinding precisa dele); só cliente cru o omite, e cliente cru na
+    máquina está fora do modelo (ADR 0007).
+    """
+    h = (host or "").strip().lower()
+    if not h:
+        return True
+    if h.startswith("["):
+        nome, _, resto = h.partition("]")
+        nome += "]"
+        if resto and not (resto.startswith(":") and resto[1:].isdigit()):
+            return False                 # `[::1].evil.example`: o colchete fecha e o nome continua
+    else:
+        nome, _, porta = h.rpartition(":")
+        if not nome or not porta.isdigit():
+            nome = h
+    return nome in ("127.0.0.1", "localhost", "[::1]")
+
+
 def veio_do_painel(pedido: Pedido) -> bool:
     """Este pedido nasceu dentro do Media Composer?
 
@@ -289,7 +318,15 @@ class Handler(BaseHTTPRequestHandler):
         corpo = self.rfile.read(tamanho) if tamanho else b""
         consulta = {n: v[0] for n, v in
                     parse_qs(urlparse(self.path).query, keep_blank_values=True).items()}
-        pedido = Pedido(metodo, caminho, cabecalhos, corpo, consulta)
+        pedido = Pedido(metodo, caminho, cabecalhos, corpo, consulta, self.server.server_address[1])
+
+        if not host_local(cabecalhos.get("host")):
+            # ⛔ H7-1 (2026-12-12): o nome que o navegador pôs no `Host` não é o desta máquina = DNS rebinding. Vale
+            #   para TODA rota e para o estático, antes de qualquer porteiro (o token não muda isso: quem tem o token
+            #   chama 127.0.0.1).
+            log.warning("recusado %s %s: Host não-local %r (rebinding?)", metodo, caminho, cabecalhos.get("host"))
+            self._responder(Resposta(403, b'{"erro":"host nao-local"}'))
+            return
 
         registro = ROTAS.get((metodo, caminho))
         if registro is None:

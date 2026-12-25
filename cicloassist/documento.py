@@ -27,6 +27,7 @@ import html
 import logging
 import re
 import zipfile
+import zlib
 from pathlib import Path
 
 log = logging.getLogger("cicloassist.documento")
@@ -34,12 +35,16 @@ log = logging.getLogger("cicloassist.documento")
 #: ⚠️ O `.doc` antigo (binário do Word 97) NÃO está aqui: ele não é ZIP, e ler seu formato
 #: exigiria engenharia reversa que não se paga. Quem tiver um `.doc` salva como `.docx`.
 ZIPADOS = {".docx"}
+#: o corpo do `.docx` já aberto. Um roteiro de longa tem de 1 a 3 MB de XML; o ZIP chega a 1.000 para 1
+TETO_DO_CORPO = 64 << 20
 
 _ENTRE_TAGS = re.compile(r">[ \t]*[\r\n]\s*<")
 _PARAGRAFO = re.compile(r"</w:p\s*>", re.I)
-_QUEBRA = re.compile(r"<w:br\b[^>]*/?>", re.I)
-_TABULACAO = re.compile(r"<w:tab\b[^>]*/?>", re.I)
-_ETIQUETA = re.compile(r"<[^>]+>")
+# ⛔ `[^<>]`, e não `[^>]` (2026-12-24): com milhares de `<w:br ` sem fechar, cada um varria até o fim do arquivo (um .docx
+#   de 1 KB segurava 9 s, e o tempo quadruplica quando ele dobra). Em XML válido `<` não aparece dentro de uma etiqueta.
+_QUEBRA = re.compile(r"<w:br\b[^<>]*>", re.I)
+_TABULACAO = re.compile(r"<w:tab\b[^<>]*>", re.I)
+_ETIQUETA = re.compile(r"<[^<>]+>")
 _LINHAS_VAZIAS = re.compile(r"\n{3,}")
 
 
@@ -56,7 +61,11 @@ def ler_docx(caminho: str | Path) -> str:
     alvo = Path(caminho)
     try:
         with zipfile.ZipFile(alvo) as z:
-            bruto = z.read("word/document.xml").decode("utf-8", errors="replace")
+            corpo = z.getinfo("word/document.xml")
+            if corpo.file_size > TETO_DO_CORPO:          # o `read` para no tamanho declarado: mentir nele não adianta
+                raise DocumentoIlegivel(f"{alvo.name} tem {corpo.file_size >> 20} MB de texto por dentro: não parece "
+                                        "um roteiro, e não vou abrir")
+            bruto = z.read(corpo).decode("utf-8", errors="replace")
     except KeyError as e:
         # ⚠️ ZIP que abre mas não tem o documento: é `.docx` no nome e outra coisa por
         #    dentro. Dizer isso é melhor que devolver texto vazio como se o roteiro
@@ -64,7 +73,9 @@ def ler_docx(caminho: str | Path) -> str:
         raise DocumentoIlegivel(
             f"{alvo.name} é um .docx sem corpo de documento dentro"
         ) from e
-    except (zipfile.BadZipFile, OSError) as e:
+    except (zipfile.BadZipFile, zlib.error, NotImplementedError, RuntimeError, OSError) as e:
+        if isinstance(e, DocumentoIlegivel):
+            raise
         raise DocumentoIlegivel(f"não consegui abrir {alvo.name}: {e}") from e
 
     # ⚠️ Espaço em branco ENTRE tags é formatação do XML, não texto. Um `.docx` gravado

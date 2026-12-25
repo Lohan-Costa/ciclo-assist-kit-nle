@@ -38,6 +38,7 @@ decisão do modelo: é mais estrito que o desenho anterior, não menos (ADR 0003
 | o turno acaba | a pendência fica |
 | o painel recarrega | a pendência volta pelo `GET /pendencias` |
 | o serviço reinicia | a pendência volta do disco |
+| o serviço cai com a ação NO MEIO | o cartão volta como `interrompida`: diz para conferir no programa, e nunca se refaz sozinho |
 
 ⚠️ **O recado da execução vira contexto do próximo turno**, não um turno próprio: o modelo
 precisa saber que o corte foi montado — senão ele oferece montar de novo —, mas gastar um
@@ -86,23 +87,30 @@ class Pendencia:
     rotulo: str              # o que o editor lê no cartão
     entrada: dict[str, Any]
     criada_em: float
-    estado: str = "aberta"   # aberta · feita · recusada · falhou
+    #: aberta · executando · feita · recusada · falhou · interrompida (o serviço caiu com ela no meio)
+    estado: str = "aberta"
     resultado: dict[str, Any] = field(default_factory=dict)
     #: O que contar ao modelo no próximo turno. Vazio quando já foi contado.
     recado: str = ""
     #: ⭐ De que conversa veio o pedido — "chat" ou "fluxos" (2026-11-03). O recado volta SÓ para ela:
     #:   a aprovação de um fluxo contada ao chat faria o chat achar que já fez o trabalho.
     conversa: str = "chat"
+    #: ⛔ O programa em que o pedido NASCEU (2026-12-24). O clique pode vir amanhã, com outro turno ou com o serviço
+    #:   reiniciado (que nasce no Avid): um `sincronizar` pedido no Premiere rodava o caminho do Media Composer.
+    #:   Vazio (pendência gravada antes deste campo) = o NLE do momento do clique, como era.
+    nle: str = ""
 
     @property
     def aberta(self) -> bool:
         return self.estado == "aberta"
 
     def para_o_painel(self) -> dict[str, Any]:
+        # ⛔ O que não se vê fica visível (2026-12-24): quem roda é `self.entrada`, intacta.
+        from .legivel import visivel
         return {
             "id": self.id,
-            "ferramenta": self.rotulo,
-            "entrada": self.entrada,
+            "ferramenta": visivel(self.rotulo),
+            "entrada": visivel(self.entrada),
             "criada_em": self.criada_em,
             "estado": self.estado,
         }
@@ -111,6 +119,10 @@ class Pendencia:
 #: Tudo que já foi mostrado, por id. Carregado do disco na primeira consulta.
 _tudo: dict[str, Pendencia] = {}
 _carregado = False
+
+
+#: Os estados em que o cartão ainda é assunto do editor: volta num Reload e fica no disco.
+_NA_TELA = ("aberta", "executando", "interrompida")
 
 
 # ── disco ────────────────────────────────────────────────────────────────────
@@ -130,7 +142,14 @@ def _carregar() -> None:
     try:
         bruto = json.loads(caminho.read_text(encoding="utf-8"))
         for item in bruto.get("pendencias", []):
-            p = Pendencia(**item)
+            p = Pendencia(**{k: v for k, v in item.items() if k in Pendencia.__dataclass_fields__})
+            if p.estado == "executando":
+                # ⛔⛔ O serviço caiu com a ferramenta no meio (2026-12-24). Não dá para saber se ela terminou, então
+                #   ela NUNCA roda de novo sozinha: o cartão volta dizendo isso, e refazer é um pedido novo.
+                p.estado = "interrompida"
+                p.recado = (f"{p.rotulo}: o editor autorizou, mas o serviço caiu no meio. Não se sabe se terminou: "
+                            "confira no programa antes de propor de novo.")
+                log.warning("pendência %s: interrompida pela queda do serviço (%s)", p.id, p.ferramenta)
             _tudo[p.id] = p
     except (OSError, ValueError, TypeError):
         if caminho.exists():
@@ -138,8 +157,8 @@ def _carregar() -> None:
 
 
 def _gravar() -> None:
-    """Guarda só o que ainda importa: o que está aberto, e o recado que falta contar."""
-    vivas = [p for p in _tudo.values() if p.aberta or p.recado]
+    """Guarda só o que ainda importa: o que está na tela do editor, e o recado que falta contar."""
+    vivas = [p for p in _tudo.values() if p.estado in _NA_TELA or p.recado]
     try:
         caminho = arquivo()
         caminho.parent.mkdir(parents=True, exist_ok=True)
@@ -157,8 +176,10 @@ def _gravar() -> None:
 # ── o que o portão usa ───────────────────────────────────────────────────────
 
 
-def _assinatura(ferramenta: str, entrada: dict) -> str:
-    return ferramenta + "|" + json.dumps(entrada, ensure_ascii=False, sort_keys=True)
+def _assinatura(ferramenta: str, entrada: dict, nle: str, conversa: str) -> str:
+    # ⛔ O programa e a conversa fazem parte do pedido (2026-12-24, IA-8): um `sincronizar` igual, pedido no Premiere,
+    #   reusava o cartão do Media Composer e rodava lá.
+    return "|".join((ferramenta, nle, conversa or "chat", json.dumps(entrada, ensure_ascii=False, sort_keys=True)))
 
 
 def abrir(ferramenta: str, rotulo: str, entrada: dict[str, Any], conversa: str = "") -> Pendencia:
@@ -168,19 +189,22 @@ def abrir(ferramenta: str, rotulo: str, entrada: dict[str, Any], conversa: str =
     `montar_corte` quando achou que a primeira tentativa tinha falhado, e o editor ficou
     com dois cartões iguais empilhados, sem saber qual valia. Se a ferramenta e os
     argumentos são os mesmos e o pedido ainda está aberto, ele é o mesmo pedido.
+    ⛔ E o que já está SENDO FEITO também é o mesmo (2026-12-24): um segundo cartão ali faria duas vezes.
     """
+    from .. import nle as _nle
     with _trava:
         _carregar()
-        alvo = _assinatura(ferramenta, entrada)
-        for p in _tudo.values():
-            if p.aberta and _assinatura(p.ferramenta, p.entrada) == alvo:
-                log.info("pedido repetido de %s; reusando %s", ferramenta, p.id)
-                return p
-
         if not conversa:
             from . import turno as _turno
             t = _turno.atual()
             conversa = getattr(t, "conversa", "") or "chat"
+        nle = _nle.atual()
+        alvo = _assinatura(ferramenta, entrada, nle, conversa)
+        for p in _tudo.values():
+            if p.estado in ("aberta", "executando") and _assinatura(p.ferramenta, p.entrada, p.nle, p.conversa) == alvo:
+                log.info("pedido repetido de %s; reusando %s", ferramenta, p.id)
+                return p
+
         p = Pendencia(
             id=uuid.uuid4().hex[:12],
             ferramenta=ferramenta,
@@ -188,6 +212,7 @@ def abrir(ferramenta: str, rotulo: str, entrada: dict[str, Any], conversa: str =
             entrada=entrada,
             criada_em=time.time(),
             conversa=conversa,
+            nle=nle,
         )
         _tudo[p.id] = p
         _gravar()
@@ -199,6 +224,14 @@ def abertas() -> list[Pendencia]:
     with _trava:
         _carregar()
         return sorted((p for p in _tudo.values() if p.aberta), key=lambda p: p.criada_em)
+
+
+def para_mostrar() -> list[Pendencia]:
+    """Os cartões que a tela desenha ao carregar: o que espera o clique, o que está sendo feito, e o que ficou no
+    meio (2026-12-24: um Reload durante a ação trazia o cartão de volta com o "Pode fazer" vivo)."""
+    with _trava:
+        _carregar()
+        return sorted((p for p in _tudo.values() if p.estado in _NA_TELA), key=lambda p: p.criada_em)
 
 
 def buscar(id_: str) -> Pendencia | None:
@@ -308,6 +341,57 @@ def andamento() -> dict[str, Any]:
 # ── o clique ─────────────────────────────────────────────────────────────────
 
 
+@contextlib.contextmanager
+def no_editor(nle: str):
+    """Enquanto dura, `nle.atual()` DESTA thread é `nle`; vazio não muda nada (2026-12-24).
+
+    ⭐ O valor é o da thread, o mesmo do cliente MCP de fora (`nle.do_cliente_de_fora`), e nunca o global: o turno que
+    estiver rodando noutra aba continua dono do seu programa."""
+    from .. import nle as _nle
+    antes = getattr(_nle._de_fora, "valor", None)
+    if nle:
+        _nle._de_fora.valor = nle
+    try:
+        yield
+    finally:
+        _nle._de_fora.valor = antes
+
+
+def _reservar(id_: str, permitido: bool) -> tuple[Pendencia | None, dict[str, Any] | None]:
+    """A decisão, tomada UMA vez só: confere e muda o estado sob a mesma trava. `(pendência, resposta pronta)`.
+
+    ⛔⛔ MEDIDO em 2026-12-24: a conferência era fora da trava e o estado só mudava no FIM, então dois cliques (ou o
+    clique depois de um Reload) executavam a ferramenta duas vezes, e um "Não" no meio dizia "recusada" de uma ação
+    que terminava. ⭐ O `executando` vai ao disco ANTES de a ferramenta começar: é o que deixa a queda do serviço no
+    meio virar `interrompida`, em vez de um cartão novo em folha."""
+    with _trava:
+        _carregar()
+        p = _tudo.get(id_)
+        if p is None:
+            return None, {"ok": False, "motivo": "esse pedido não existe mais"}
+        if p.estado == "interrompida":
+            if permitido:
+                return p, {"ok": False, "estado": p.estado,
+                           "motivo": "o Ciclo Assist fechou no meio deste pedido; confira no programa e peça de novo"}
+            p.estado = "dispensada"      # o editor leu e fechou o cartão; o recado ao modelo continua valendo
+            _gravar()
+            return p, {"ok": True, "estado": p.estado}
+        if p.estado == "executando":
+            return p, {"ok": False, "motivo": "esse pedido já está sendo feito", "estado": p.estado}
+        if not p.aberta:
+            # Clique repetido, ou dois painéis abertos. Não é erro do editor.
+            return p, {"ok": False, "motivo": "esse pedido já foi respondido", "estado": p.estado}
+        if not permitido:
+            p.estado = "recusada"
+            p.recado = f"O editor recusou: {p.rotulo}."
+            _gravar()
+            log.info("pendência %s: NÃO", id_)
+            return p, {"ok": True, "estado": "recusada"}
+        p.estado = "executando"
+        _gravar()
+        return p, None
+
+
 def decidir(id_: str, permitido: bool) -> dict[str, Any]:
     """O editor clicou. Executa a ferramenta, se ele deixou.
 
@@ -315,20 +399,9 @@ def decidir(id_: str, permitido: bool) -> dict[str, Any]:
     de catorze cortes leva segundos, e o `OpenBin` do Avid leva mais). O painel mostra
     "fazendo…" enquanto isso; é a única coisa acontecendo.
     """
-    p = buscar(id_)
-    if p is None:
-        return {"ok": False, "motivo": "esse pedido não existe mais"}
-    if not p.aberta:
-        # Clique repetido, ou dois painéis abertos. Não é erro do editor.
-        return {"ok": False, "motivo": "esse pedido já foi respondido", "estado": p.estado}
-
-    if not permitido:
-        with _trava:
-            p.estado = "recusada"
-            p.recado = f"O editor recusou: {p.rotulo}."
-            _gravar()
-        log.info("pendência %s: NÃO", id_)
-        return {"ok": True, "estado": "recusada"}
+    p, pronta = _reservar(id_, permitido)
+    if pronta is not None or p is None:
+        return pronta or {}
 
     log.info("pendência %s: sim — executando %s", id_, p.ferramenta)
     _executando.pendencia = id_
@@ -338,7 +411,8 @@ def decidir(id_: str, permitido: bool) -> dict[str, Any]:
         registrada = FERRAMENTAS.get(p.ferramenta)
         if registrada is None:
             raise KeyError(p.ferramenta)
-        resultado = registrada.funcao(**p.entrada)
+        with no_editor(p.nle):
+            resultado = registrada.funcao(**p.entrada)
     except Exception as e:
         # ⛔ A falha é do editor saber, não só do log: ele clicou e tem de ver o que deu.
         log.exception("pendência %s falhou ao executar", id_)
@@ -400,6 +474,28 @@ def _recado_de(p: Pendencia) -> str:
 
 
 # ── o que o próximo turno carrega ────────────────────────────────────────────
+
+
+def recados_por_contar(conversa: str = "chat") -> list[tuple[str, str]]:
+    """`[(id, recado)]` daquela conversa, SEM marcar como contado: quem marca é `contados`, quando o turno termina.
+
+    ⛔ MEDIDO em 2026-12-24: o recado era apagado ao montar a pergunta; se o turno falhava (sem conta, sem CLI, Parar),
+    o modelo nunca sabia que o corte já estava montado e oferecia montar de novo."""
+    with _trava:
+        _carregar()
+        return [(p.id, p.recado) for p in _tudo.values() if p.recado and (p.conversa or "chat") == conversa]
+
+
+def contados(colhidos: list[tuple[str, str]]) -> None:
+    """O modelo leu estes recados. ⚠️ Só apaga o que ainda é o MESMO texto: a pendência pode ter ganho outro no meio."""
+    with _trava:
+        mudou = False
+        for id_, texto in colhidos:
+            p = _tudo.get(id_)
+            if p is not None and p.recado == texto:
+                p.recado, mudou = "", True
+        if mudou:
+            _gravar()
 
 
 def recados(conversa: str = "chat") -> list[str]:

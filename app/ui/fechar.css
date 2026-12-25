@@ -1,0 +1,6 @@
+body { height: 100vh; overflow: hidden; }
+main { display: flex; flex-direction: column; min-height: 0; padding: 20px 22px; }
+ul { margin: 8px 0 12px; padding-left: 18px; overflow: auto; min-height: 0; flex: 1; }
+.botoes { display: flex; justify-content: flex-end; gap: 10px; }
+.principal { border-color: var(--verde); }
+.tentar:focus-visible { outline: 2px solid var(--verde); outline-offset: 2px; }

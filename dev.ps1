@@ -111,10 +111,16 @@ if (-not $LANCADOR) {
 # ── 2. O motor: o Claude Code ────────────────────────────────────────────────
 # ⭐ Este é o pré-requisito que nenhum outro app da casa tem. Sem ele o painel sobe,
 #    o editor pergunta, e nada responde — com um erro que só aparece no meio do turno.
-$claude = Get-Command claude -ErrorAction SilentlyContinue
+# ⛔ Só o `claude.exe` serve (2026-12-24): o `claude.cmd` do npm passa pelo cmd.exe, que descarta as travas de segurança
+#    na 1ª quebra de linha. O mesmo critério de `cicloassist/binarios.py`.
+$claude = Get-Command claude.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+if (-not $claude) { $claude = Get-Command (Join-Path $env:USERPROFILE ".local\bin\claude.exe") -ErrorAction SilentlyContinue }
 if ($claude) {
-    $vc = (& claude --version 2>&1 | Select-Object -First 1)
+    $vc = (& $claude.Source --version 2>&1 | Select-Object -First 1)
     Ok "claude $vc"
+} elseif (Get-Command claude -ErrorAction SilentlyContinue) {
+    Aviso "O Claude Code daqui é o do npm (claude.cmd), que o Ciclo Assist recusa — o serviço sobe, mas não responde nada."
+    Nota "Instale pelo instalador: https://claude.com/claude-code"
 } else {
     Aviso "O Claude Code NÃO está no PATH — o serviço sobe, mas não responde nada."
     Nota "Ele é o motor do produto: instale e faça login uma vez."
@@ -159,13 +165,13 @@ if (-not $venvOk) {
 }
 
 # ── 5. dependências ──────────────────────────────────────────────────────────
-$REQ     = Join-Path $RAIZ "requirements.txt"
 $LOCK    = Join-Path $RAIZ "requirements.lock"
 $CARIMBO = Join-Path $VENV ".deps-instaladas"
+# ⛔ Sem o lock, PARA (2026-12-24, CAD-2): o requirements.txt não tem hash, e instalar por ele é aceitar o que vier.
+if (-not (Test-Path $LOCK)) { Morre "falta o requirements.lock, e sem ele não dá para conferir o que se baixa" }
 $precisa = $venvNovo -or (-not (Test-Path $CARIMBO))
 if (-not $precisa) {
-    $fonte = if (Test-Path $LOCK) { $LOCK } else { $REQ }
-    if ((Get-Item $fonte).LastWriteTime -gt (Get-Item $CARIMBO).LastWriteTime) { $precisa = $true }
+    if ((Get-Item $LOCK).LastWriteTime -gt (Get-Item $CARIMBO).LastWriteTime) { $precisa = $true }
 }
 if ($precisa) {
     Info "Instalando dependências Python..."
@@ -177,11 +183,7 @@ if ($precisa) {
     # ⚠️⚠️ Instala pelo LOCK, não pelo requirements.txt: este último é todo `>=`, e
     #    instalar por ele deixa a estação do editor puxar silenciosamente a versão mais
     #    nova de cada pacote no dia da instalação. Regerar: python tools\lock.py
-    if (Test-Path $LOCK) { & $PY -m pip install --quiet -r $LOCK }
-    else {
-        Aviso "sem requirements.lock — instalando com versões soltas"
-        & $PY -m pip install --quiet -r $REQ
-    }
+    & $PY -m pip install --quiet --require-hashes -r $LOCK
     if ($LASTEXITCODE -ne 0) { Morre "pip falhou" }
     New-Item -ItemType File -Path $CARIMBO -Force | Out-Null
     Ok "Dependências OK"

@@ -228,6 +228,10 @@ class Daily:
     # posição de timeline, e o `origin` não pode ser puxado por quem não é desenhado.
     ignored_cameras: list[CameraAngle] = field(default_factory=list)
     ignored_sounds: list[SoundClip] = field(default_factory=list)
+    # Os arquivos que o MOTOR não conseguiu usar, com o motivo (2026-12-24): `{path, name, reason}`. Uma câmera
+    # truncada sumia da diária sem uma palavra. `unreadable` segue na timeline, sem sync; os outros ficam de fora.
+    # ⚠️ Não é o `ignored_*` de cima, que é escolha do usuário.
+    problem_files: list[dict] = field(default_factory=list)
 
     fps: float = 24000 / 1001
     name: str = "DIARIA"

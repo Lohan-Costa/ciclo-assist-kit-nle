@@ -28,6 +28,7 @@ import json
 import re
 import uuid
 from dataclasses import dataclass, field
+from fractions import Fraction
 from pathlib import Path
 
 from . import referencias
@@ -42,7 +43,22 @@ TIPOS = ("recorte", "sincronizado", "grupo", "sequencia")
 #: um grupo/sincronizado OUTRO item (medido 2026-11-12: o G01-GRUPO-SOM lido do Avid e do Premiere, mesmos
 #: deslocamentos 72/240/144/0, virava dois itens porque um tinha o ângulo e o outro não).
 _ESTADO = ("carta_aberta", "id", "nome", "entrou_por", "angulo", "angulo_do_som", "duracao_q",
-           "quadro")   # o quadro do PROJETO do Avid (2026-11-14): a mesma timeline sem ele não vira outra
+           "quadro",   # o quadro do PROJETO do Avid (2026-11-14): a mesma timeline sem ele não vira outra
+           "procedencia")   # COMO se soube (2026-12-24): o mesmo casamento medido de novo duplicava o sincronizado
+
+
+def taxa_do_item(d: dict, padrao: Fraction | None = None) -> Fraction | None:
+    """A taxa em que os QUADROS do item estão contados: a `fps` da timeline, a `quadro_taxa` do sincronizado montado dos
+    brutos, senão `padrao` (a do projeto). ⛔ (2026-12-24) cada leitor contava na do projeto: numa Carta em 24 com o
+    sincronizado em 29,97, a fala caía 2,5 s fora a cada 10 s."""
+    for k in ("fps", "quadro_taxa"):
+        try:
+            f = Fraction(str(d.get(k) or 0))
+        except (ValueError, ZeroDivisionError):
+            continue
+        if f > 0:
+            return f
+    return padrao
 
 
 def _conteudo(d: dict) -> dict:
@@ -53,6 +69,14 @@ def criar(proj: Projeto, pasta: str | Path, nome: str, item: dict, entrou_por: d
           oculta: bool = False) -> tuple[Path, dict, bool]:
     """(caminho, dados, novo?). ⭐ Idempotente pelo CONTEÚDO (o mesmo grupo mandado duas vezes não duplica); as mídias
     citadas têm de existir no projeto (uma referência por mídia antes do item que as junta)."""
+    # um por vez, a mesma trava de quem cria mídia: dois pedidos juntos não achavam o item e criavam dois (2026-12-24)
+    from .anexar import _CRIANDO
+    with _CRIANDO:
+        return _criar(proj, pasta, nome, item, entrou_por, oculta)
+
+
+def _criar(proj: Projeto, pasta: str | Path, nome: str, item: dict, entrou_por: dict,
+           oculta: bool) -> tuple[Path, dict, bool]:
     if item.get("tipo") not in TIPOS:
         raise CartaErro(f"tipo de item desconhecido: {item.get('tipo')!r}")
     ids = {d["id"] for _, d in referencias.todas(proj)}
@@ -66,6 +90,7 @@ def criar(proj: Projeto, pasta: str | Path, nome: str, item: dict, entrou_por: d
     for caminho, d in todos(proj):
         if _conteudo(d) == _conteudo(item):
             _no_fecho(proj, pasta, d, oculta)
+            _seguir_a_procedencia(proj, {d["id"]: (d, item)})
             return caminho, d, False
     from . import bins
     b = bins.resolver(proj, pasta)
@@ -75,6 +100,79 @@ def criar(proj: Projeto, pasta: str | Path, nome: str, item: dict, entrou_por: d
         destino = ed.por(dados["id"] + SUFIXO if oculta else ed.livre(base, SUFIXO), dados, oculta)
     bins.garantir(proj, b, [i for _k, i in partes(dados)])
     return destino, dados, True
+
+
+def criar_varios(proj: Projeto, pasta: str | Path, pedidos: list[tuple[str, dict, dict]]
+                 ) -> tuple[list[tuple[str, dict, bool]], dict[str, str]]:
+    """`criar` de vários itens VISÍVEIS numa bin, numa gravação só: ([(nome, dados, novo?)], {nome: porque recusado}).
+
+    Para o agente que monta a Carta dos brutos (`dos_brutos`): 495 sincronizados um a um eram 990 gravações da mesma
+    bin, e cada uma guarda uma versão dela (`bins.guardar_versao`). As mesmas regras de `criar`: tipo conhecido, as
+    mídias e os itens citados existem, idempotente pelo CONTEÚDO (o que já existe volta com `novo=False`)."""
+    from .anexar import _CRIANDO
+    with _CRIANDO:                           # como em `criar` (2026-12-24)
+        return _criar_varios(proj, pasta, pedidos)
+
+
+def _criar_varios(proj: Projeto, pasta: str | Path, pedidos: list[tuple[str, dict, dict]]
+                  ) -> tuple[list[tuple[str, dict, bool]], dict[str, str]]:
+    from . import bins
+    ids = {d["id"] for _, d in referencias.todas(proj)}
+    existentes: dict[str, dict] = {}
+    ids_itens = set()
+    for _, d in todos(proj):                 # duas iguais (de antes de a procedência sair da identidade): vale a 1ª
+        existentes.setdefault(json.dumps(_conteudo(d), sort_keys=True), d)
+        ids_itens.add(d["id"])
+    b = bins.resolver(proj, pasta)
+    feitos: list[tuple[str, dict, bool]] = []
+    recusados: dict[str, str] = {}
+    novos: list[dict] = []
+    de_novo: dict[str, tuple[dict, dict]] = {}
+    with bins.editar(proj, b) as ed:
+        for nome, item, entrou_por in pedidos:
+            if item.get("tipo") not in TIPOS:
+                recusados[nome] = f"tipo de item desconhecido: {item.get('tipo')!r}"
+                continue
+            if any(m not in ids for m in midias_de(item)) or any(
+                    i not in ids_itens for k, i in partes(item) if k == "item"):
+                recusados[nome] = "usa mídia ou item que o projeto não tem"
+                continue
+            chave = json.dumps(_conteudo(item), sort_keys=True)
+            if chave in existentes:
+                feitos.append((nome, existentes[chave], False))
+                de_novo[existentes[chave]["id"]] = (existentes[chave], item)
+                continue
+            dados = {"carta_aberta": FORMATO, "id": uuid.uuid4().hex, "nome": nome, **item, "entrou_por": entrou_por}
+            ed.por(ed.livre(referencias._nome_de_arquivo(nome), SUFIXO), dados, False)
+            existentes[chave] = dados
+            novos.append(dados)
+            feitos.append((nome, dados, True))
+    if novos:
+        bins.garantir(proj, b, list(dict.fromkeys(i for d in novos for _k, i in partes(d))))
+    _seguir_a_procedencia(proj, de_novo)
+    return feitos, recusados
+
+
+def _seguir_a_procedencia(proj: Projeto, pares: dict[str, tuple[dict, dict]]) -> None:
+    """O item que já existia ({id: (o existente, o que chegou)}) passa a dizer a procedência NOVA, em todas as bins que
+    o carregam. Quem chega sem procedência não apaga a que há. A bin aberta por outra pessoa fica como está."""
+    mudam = {i: novo["procedencia"] for i, (velho, novo) in pares.items()
+             if novo.get("procedencia") and novo["procedencia"] != velho.get("procedencia")}
+    if not mudam:
+        return
+    from . import bins
+    for b in bins.todas(proj):
+        if not any((e.get("dados") or {}).get("id") in mudam for e in (bins.lida(b) or {}).get("entradas", [])):
+            continue
+        try:
+            with bins.editar(proj, b) as ed:
+                for i, proc in mudam.items():
+                    for e in ed.dados["entradas"]:
+                        if (e.get("dados") or {}).get("id") == i and e["dados"].get("procedencia") != proc:
+                            e["dados"]["procedencia"] = proc
+                            ed.mudou = True
+        except (bins.BinDeOutro, bins.CadeadoIlegivel):
+            continue
 
 
 def _no_fecho(proj: Projeto, pasta, d: dict, oculta: bool) -> None:
@@ -117,7 +215,7 @@ def midias_de(item: dict) -> list[str]:
 def ler(caminho: Path) -> dict | None:
     try:
         d = json.loads(Path(caminho).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError, RecursionError):
         return None
     return d if isinstance(d, dict) and d.get("carta_aberta") == FORMATO and d.get("id") else None
 
@@ -173,8 +271,19 @@ def registrar(proj: Projeto, pasta: str | Path, nome: str, item: dict, entrou_po
         if hom and not vitrine.oculta(proj, hom[0]):
             c_hom, d_hom = hom
             if _conteudo(d_hom) == _conteudo(item):
-                conta.repetidas[nome] = (f"já há uma cópia salva desta timeline na Carta, igual "
-                                         f"({onde_esta(proj, c_hom)}): nada foi gravado")
+                # ⭐ (autor, 2026-12-09) mandada IGUAL para OUTRA bin, ela passa a aparecer também ali — o mesmo item
+                #    (o mesmo `id`), nunca uma cópia. Antes era só "nada foi gravado", e numa bin vazia o editor não
+                #    via a timeline que acabou de mandar. Na bin onde ela já está à vista, nada muda.
+                from . import bins as _bins_
+                destino = _bins_.resolver(proj, pasta)
+                ja_aqui = any(not e.get("oculta") and (e.get("dados") or {}).get("id") == d_hom["id"]
+                              for e in (_bins_.lida(destino) or {}).get("entradas", []))
+                if ja_aqui:
+                    conta.repetidas[nome] = "já está nesta bin, igual: nada foi gravado"
+                else:
+                    onde = onde_esta(proj, c_hom)
+                    vitrine.mostrar_na_bin(proj, d_hom, SUFIXO, destino)
+                    conta.repetidas[nome] = f"a mesma timeline que está {onde}, igual: agora aparece também nesta bin"
                 return d_hom
             from . import decidir
             decidir.guardar_timeline(proj, nome, str(pasta), item, entrou_por, c_hom, d_hom)
@@ -555,6 +664,43 @@ def _trocar_chaves(item: dict, refs: dict[str, str]) -> dict:
 _CANAL_OPATOM = re.compile(r"_A(\d+)\.mxf$", re.I)
 
 
+def _canal_do_mxf(caminho: str) -> int | None:
+    """O canal de som de um MXF OP-Atom pelo NOME: `…_A03.mxf` e também o nome do próprio MC (`XA01.E69C….mxf`), pela
+    mesma regra da entrega (`entrega_premiere._rotulo_da_trilha`). ⛔ Só `_A0n` perdia o canal do MXF nomeado pelo MC:
+    todos viravam canal 1 (revisão de 10/12)."""
+    if not str(caminho).lower().endswith(".mxf"):
+        return None
+    m = _CANAL_OPATOM.search(str(caminho))
+    if m:
+        return int(m.group(1))
+    from .entrega_premiere import _rotulo_da_trilha
+    r = _rotulo_da_trilha(str(caminho))
+    return int(r[1:]) if r and r[0] == "A" else None
+
+
+class _PorArquivo(dict):
+    """{caminho: id da mídia} que acha o caminho em qualquer normalização Unicode e com `\\` ou `/`. ⛔ O diário guarda o
+    caminho como chegou (o `rglob` do exFAT no Mac devolve NFD) e o `.prproj` grava NFC: sem isso a timeline inteira ia
+    para "sem referência" (B30 `CENA_AÇÃO`; revisão de 10/12)."""
+
+    @staticmethod
+    def _k(caminho) -> str:
+        import unicodedata
+        return unicodedata.normalize("NFC", str(caminho)).replace("\\", "/")
+
+    def __setitem__(self, k, v):
+        super().__setitem__(self._k(k), v)
+
+    def __getitem__(self, k):
+        return super().__getitem__(self._k(k))
+
+    def __contains__(self, k):
+        return super().__contains__(self._k(k))
+
+    def get(self, k, padrao=None):
+        return super().get(self._k(k), padrao)
+
+
 def _canais_opatom(sons: list[dict], parte) -> list[int]:
     """Os canais do som de um merged feito da OP-Atom: um arquivo por canal (`…_A03.mxf` = canal 3), todos da MESMA mídia.
     ⭐ É a mesma noção do `canais` do subclipe sincronizado do Avid (as trilhas A1…An do master): sem ela, o merged que
@@ -564,8 +710,8 @@ def _canais_opatom(sons: list[dict], parte) -> list[int]:
         return []
     if len({str(parte(t)) for t in sons}) != 1:
         return []
-    ks = [_CANAL_OPATOM.search(str(t["arquivo"])) for t in sons]
-    return sorted({int(m.group(1)) for m in ks}) if all(ks) else []
+    ks = [_canal_do_mxf(str(t["arquivo"])) for t in sons]
+    return sorted(set(ks)) if all(k is not None for k in ks) else []
 
 
 def _leitor_do_prproj(prproj: str | Path):
@@ -686,8 +832,11 @@ def do_premiere(proj: Projeto, pasta: str, prproj: str | Path, nomes: set[str] |
     `.prproj` SALVO viram `.item.json`. O arquivo de cada trilha vira o `id` da referência pelo caminho que o diário
     guarda NESTA máquina."""
     from . import diario
-    por_arquivo = {f["arquivo"]: mid for mid, fs in diario.formas(proj).items() for f in fs
-                   if f.get("maquina") == diario.maquina()}
+    por_arquivo = _PorArquivo()
+    for mid, fs in diario.formas(proj).items():
+        for f in fs:
+            if f.get("maquina") == diario.maquina():
+                por_arquivo[f["arquivo"]] = mid
     p, le, _int = _leitor_do_prproj(prproj)
     multicam = _sequencias_multicam(p)
     conta = ContaItens()
@@ -706,6 +855,7 @@ def do_premiere(proj: Projeto, pasta: str, prproj: str | Path, nomes: set[str] |
         registrar(proj, pasta, nome, item, {"nle": "premiere", "prproj": Path(prproj).name}, conta)
     por_uid = {sq.uid: sq for sq in p.de_tipo("Sequence") if sq.uid}
     feitos: dict[str, str] = {}                 # ObjectUID → id do item (cada camada uma vez por "mandar")
+    dados_de: dict[str, dict] = {}              # ObjectUID → os dados do item (a timeline precisa do lado do merged)
     entrou = {"nle": "premiere", "prproj": Path(prproj).name}
 
     def camada(s, visivel: bool) -> str | None:
@@ -739,7 +889,11 @@ def do_premiere(proj: Projeto, pasta: str, prproj: str | Path, nomes: set[str] |
             if imagem is None or not sons:
                 conta.recusados[nome] = "merged sem imagem ou sem som de outra fonte"
                 return None
-            item = {"tipo": "sincronizado", "duracao_q": None,
+            # a DURAÇÃO do merged (o fim da trilha mais longa dele): a entrega ao Premiere a pede para escrever o merged de
+            #   volta (C3, 2026-12-10 — sem ela a timeline com um merged mandado pelo Premiere caía em `int(None)`).
+            #   ⚠️ `duracao_q` é ESTADO (`_ESTADO`), não identidade: o merged que volta não vira um segundo item
+            dur = max((int(t["fim_q"]) for t in tr), default=0) - min((int(t["inicio_q"]) for t in tr), default=0)
+            item = {"tipo": "sincronizado", "duracao_q": dur or None,
                     "imagem": {**parte(imagem), "inicio_q": imagem["entrada_q"]},
                     "som": {**parte(sons[0]), "inicio_q": sons[0]["entrada_q"]}}
             canais = _canais_opatom(sons, parte)
@@ -771,16 +925,109 @@ def do_premiere(proj: Projeto, pasta: str, prproj: str | Path, nomes: set[str] |
         if dados is None:
             return None
         feitos[s.uid] = dados["id"]
+        dados_de[s.uid] = dados
         return dados["id"]
+
+    def merged_da_timeline(uid: str) -> dict | None:
+        """Os dados do `sincronizado` do merged `uid` — criado OCULTO se ainda não está na Carta (decisão 3 do autor)."""
+        if uid not in dados_de:
+            de_dentro = por_uid.get(uid)
+            if de_dentro is None or camada(de_dentro, False) is None:
+                return None
+        return dados_de.get(uid)
 
     for s in p.de_tipo("Sequence"):
         nome = p.nome_da_sequencia(s)
         if nomes is not None and nome not in nomes:
             continue
         if not (le.eh_merged(s) or le.eh_multicam(s) or s.uid in multicam):
-            continue                                        # a timeline do editor é da C3
+            # ⭐ a TIMELINE do editor (C3, 2026-12-10): só a que ele mandou pelo nome — "mandar tudo" não arrasta cada
+            #   sequência do projeto
+            if nomes is not None:
+                _timeline_do_premiere(proj, pasta, le, s, nome, por_arquivo, merged_da_timeline, entrou, conta)
+            continue
         camada(s, True)
     return conta
+
+
+def _q_do_tc(tc: str, nominal: int) -> int:
+    h, m, s, f = (int(x) for x in re.split(r"[:;]", str(tc)))
+    return ((h * 60 + m) * 60 + s) * nominal + f
+
+
+def _motion_neutro(e: dict) -> bool:
+    """O Motion que não muda nada (escala 1, posição 0, rotação 0): todo plano do Premiere o traz, e guardado ele voltaria
+    como "efeito" no destino (medido na "cena 04", 2026-12-10)."""
+    if e.get("name") != "Motion":
+        return False
+    pr = e.get("params") or {}
+    neutro = {"scale_x": 1.0, "scale_y": 1.0, "pos_x": 0.0, "pos_y": 0.0, "rot_z": 0.0}
+    if not pr or set(pr) - set(neutro):
+        return False
+    try:
+        return all(abs(float(v) - neutro[k]) < 1e-6 for k, v in pr.items())
+    except (TypeError, ValueError):
+        return False
+
+
+def _timeline_do_premiere(proj: Projeto, pasta: str, le, s, nome: str, por_arquivo: dict[str, str], merged_da_timeline,
+                          entrou: dict, conta: "ContaItens") -> dict | None:
+    """A TIMELINE do Premiere → o item `sequencia` com `timeline: true`, no MESMO formato da timeline do Media Composer
+    (C3, plano `docs/plano/2026-12-10-c3-timeline-do-premiere/`). Nenhum leitor novo: o do Conformar
+    (`prproj/leitura.py`, o da rota Premiere → Avid) e o `timeline.trilhas_de_segmentos` (o do MC e do AAF).
+
+    - o arquivo de cada plano vira a referência pelo diário desta máquina; faltando algum, nada é gravado (dito);
+    - o som OP-Atom (um MXF por canal) leva o canal do NOME (`…_A03.mxf` = 3), como o merged (`_canais_opatom`);
+    - o plano que veio de um MERGED aponta o `sincronizado` (`item` + `entrada_no_item_q`, como o subclipe do MC), e o
+      merged que ainda não está na Carta entra junto, oculto (decisões 1 e 3 do autor, 2026-12-10);
+    - guarda tudo o que o leitor lê (decisão 2); só o Motion neutro e o "pillarbox" (regra do leitor para o Resolve) saem."""
+    from . import timeline as _tl
+    r = le.ler(s.uid)
+    nominal = round(float(r["fps"])) or 24
+    segs, faltam = [], set()
+    for sg in r["segmentos"]:
+        sg = dict(sg)
+        caminho = (sg.get("media_ref") or {}).get("local_path") or ""
+        if caminho and not sg.get("is_gap") and not sg.get("is_transition"):
+            if caminho not in por_arquivo:
+                faltam.add(caminho)
+            sg["mob_id"] = caminho
+            k = _canal_do_mxf(caminho) if sg.get("is_audio") else None
+            if k:
+                sg["canal_arquivo"] = k
+        sg["effects"] = [e for e in sg.get("effects") or [] if not _motion_neutro(e)]
+        # ⛔ o leitor marca TODO plano do Premiere como "pillarbox": é a regra dele para o Resolve (Scaling = Fit, a
+        #   geometria relativa ao encaixe), não um gesto do editor — guardada, a volta ao Premiere dizia "enquadramento
+        #   pillarbox fora" em todo plano (medido na "cena 04", 2026-12-10)
+        sg["has_reframe"], sg["reframe_mode"] = False, None
+        segs.append(sg)
+    if faltam:
+        conta.sem_referencia[nome] = sorted(Path(a).name for a in faltam)
+        return None
+    trilhas = _tl.trilhas_de_segmentos(segs, lambda tc: _q_do_tc(tc, nominal), lambda sg: por_arquivo.get(sg["mob_id"]))
+    pelos_arquivos: set[str] = set()
+    for t in trilhas:
+        for c in t["clipes"]:
+            uid = c.pop("merged", None)
+            if not uid:
+                continue
+            d = merged_da_timeline(uid)
+            lado = (d or {}).get("som" if t["tipo"] == "A" else "imagem")
+            if not d or not lado:
+                pelos_arquivos.add(uid)
+                continue
+            c["item"] = d["id"]
+            c["entrada_no_item_q"] = int(c["entrada_q"]) - int(lado.get("inicio_q") or 0)
+    fim = max([int(c["fim_q"]) for t in trilhas for c in t["clipes"]]
+              + [int(x["fim_q"]) for t in trilhas for x in t.get("transicoes") or []] + [0])
+    item = {"tipo": "sequencia", "timeline": True, "fps": _tl._taxa_texto(r["fps"]), "tc_inicio_q": int(r.get("inicio") or 0),
+            "drop_frame": False, "duracao_q": fim, "trilhas": trilhas}
+    avisos = [a["texto"] + (f" ({a['vezes']}×)" if a.get("vezes", 1) > 1 else "") for a in r.get("avisos") or []]
+    if pelos_arquivos:
+        avisos.append(f"{len(pelos_arquivos)} merged não entrou na Carta: os planos dele vão pelos arquivos")
+    if avisos:
+        item["avisos"] = avisos
+    return registrar(proj, pasta, nome, item, {**entrou, "uid": s.uid}, conta)
 
 
 def nomes_de_subclipes(prproj: str | Path) -> set[str]:
@@ -810,6 +1057,15 @@ def arquivos_dos_itens(prproj: str | Path, nomes: set[str]) -> list[str]:
                 descer(por_uid.get(t["sequencia"]))
 
     for s in p.de_tipo("Sequence"):
-        if p.nome_da_sequencia(s) in nomes and (le.eh_merged(s) or le.eh_multicam(s) or s.uid in multicam):
+        if p.nome_da_sequencia(s) not in nomes:
+            continue
+        if le.eh_merged(s) or le.eh_multicam(s) or s.uid in multicam:
             descer(s)
+        else:                                   # a TIMELINE (C3): os arquivos que ela toca e os dos merged de que vem
+            for sg in le.ler(s.uid)["segmentos"]:
+                caminho = (sg.get("media_ref") or {}).get("local_path")
+                if caminho and not sg.get("is_gap") and not sg.get("is_transition"):
+                    out.append(caminho)
+                if (sg.get("merged") or {}).get("uid"):
+                    descer(por_uid.get(sg["merged"]["uid"]))
     return list(dict.fromkeys(out))      # ⛔ A1 e A2 do MESMO WAV: o filtro dentro da compreensão não via o par

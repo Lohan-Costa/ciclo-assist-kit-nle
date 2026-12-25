@@ -43,7 +43,7 @@ def test_impressao():
     assert com != A.impressao(_blg(*ZERO, CDL.replace("3ff051eb", "3ff0a3d7")))
 
 
-ARQ = "/m/B001C008.mov"
+ARQ = os.path.normpath("/m/B001C008.mov")          # o motor devolve com a barra do sistema
 
 
 def test_cortes_do_colorista():
@@ -95,8 +95,8 @@ def test_dividir_xmeml():
     with tempfile.TemporaryDirectory() as d:
         ent, sai = os.path.join(d, "v2.xml"), os.path.join(d, "v2d.xml")
         Path(ent).write_text(XML, encoding="utf-8")
-        feitos = A.dividir_xmeml(ent, sai, {ARQ: [124], "/m/B001C007.mov": [200]})   # 200 fica fora do plano
-        assert feitos == [{"arquivo": ARQ, "fonte": 124, "quadro_timeline": 60}]
+        feitos = A.dividir_xmeml(ent, sai, {ARQ: [124], os.path.normpath("/m/B001C007.mov"): [200]})   # 200 fica fora do plano
+        assert feitos == [{"arquivo": "/m/B001C008.mov", "fonte": 124, "quadro_timeline": 60}]
         itens = ET.parse(sai).getroot().find(".//track").findall("clipitem")
         q = [(i.get("id"), i.findtext("start"), i.findtext("end"), i.findtext("in"), i.findtext("out")) for i in itens]
         assert q == [("c1", "0", "48", "48", "96"), ("c2", "48", "60", "112", "124"), ("c2-c2", "60", "78", "124", "142")]

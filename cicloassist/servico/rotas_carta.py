@@ -8,6 +8,7 @@ ela é aceita depois. A `pasta` de dentro do projeto vem da página, mas é conf
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 from pathlib import Path
@@ -474,7 +475,7 @@ def _clipes_do_avid(mob_ids: list, exigir: bool = True, varrer: bool = True, arr
 @rota("POST", "/carta/entregar", paciente=True)
 def rota_carta_entregar(pedido: Pedido) -> Resposta:
     """PUXAR TIMELINE: a timeline `id` da Carta vai ao NLE aberto (hoje o Premiere: XML de timeline importado numa bin,
-    `carta/entrega_premiere.py`), apontando a forma pedida (padrão a OP-Atom). Devolve o relatório (o que foi, o que
+    `carta/entrega_premiere.py`), apontando a forma pedida (padrão: a mídia preferida do editor, `carta/preferencia.py`). Devolve o relatório (o que foi, o que
     ficou de fora e por quê) e o que o Premiere de fato criou — contado lá, nunca pelo retorno do import."""
     corpo = pedido.json() or {}
     try:
@@ -484,7 +485,7 @@ def rota_carta_entregar(pedido: Pedido) -> Resposta:
         from ..carta import entrega_premiere as _entrega
         from ..nle.premiere import ponte as _ponte_premiere
         import time as _time
-        destino, rel = _entrega.gravar(p, str(corpo.get("id") or ""), str(corpo.get("forma") or "avid"))
+        destino, rel = _entrega.gravar(p, str(corpo.get("id") or ""), str(corpo.get("forma") or _forma_do_premiere()))
         bin_ = str(corpo.get("bin") or "Carta Aberta")
         antes = {s["id"] for s in (_ponte_premiere.chamar("cicloSequencias", bin_) or {}).get("sequencias", [])}
         r = _ponte_premiere.chamar("cicloImportarTimeline", str(destino), bin_, prazo=600.0)
@@ -575,6 +576,55 @@ def rota_carta_anexar(pedido: Pedido) -> Resposta:
     return Resposta.de_json({"ok": True, "pasta": pasta, "conta": _conta(conta)})
 
 
+@rota("POST", "/carta/montar-dos-brutos", paciente=True)
+def rota_carta_montar_dos_brutos(pedido: Pedido) -> Resposta:
+    """O AGENTE monta a Carta a partir dos brutos (C0, plano 2026-12-07): `{carta, brutos, nome, casamento (o JSON ou
+    o caminho dele), confirmado, dias?, fora?}` (`fora`: pastas relativas aos brutos que não entram, ex. o making of). Sem `confirmado`: só a árvore proposta, nada criado. ⛔ Só pela porta (o
+    token): a Carta não aceita mídia posta à mão (autor, 2026-12-07) — não há botão para isto."""
+    from .http import pedido_de_agente
+    if pedido_de_agente() is None:
+        return Resposta.de_json({"ok": False, "motivo": "só um agente monta a Carta dos brutos (pela porta, com o token)"})
+    corpo = pedido.json() or {}
+    try:
+        from ..carta import dos_brutos
+        casamento = corpo.get("casamento") or {}
+        if isinstance(casamento, str):
+            casamento = json.loads(Path(casamento).read_text(encoding="utf-8"))
+        for k in ("carta", "brutos"):
+            if not corpo.get(k):
+                return Resposta.de_json({"ok": False, "motivo": f"falta {k!r}"})
+        if not Path(corpo["carta"]).parent.is_dir():
+            return Resposta.de_json({"ok": False, "motivo": f"a pasta onde a Carta vai morar não existe: "
+                                                            f"{Path(corpo['carta']).parent}"})
+        r = dos_brutos.montar(corpo["carta"], corpo["brutos"], casamento, str(corpo.get("nome") or
+                              Path(corpo["carta"]).parent.name), bool(corpo.get("confirmado")), corpo.get("dias"),
+                              [str(f) for f in (corpo.get("fora") or [])])
+    except Exception as e:  # noqa: BLE001
+        return Resposta.de_json({"ok": False, "motivo": str(e)})
+    return Resposta.de_json({"ok": True, **r})
+
+
+@rota("POST", "/carta/trazer-analise", paciente=True)
+def rota_carta_trazer_analise(pedido: Pedido) -> Resposta:
+    """O AGENTE traz para a Carta a análise que já existe (C1, plano 2026-12-07): `{carta, pastas: [as transcrições e
+    as notas da decupagem], raizes: [onde resolver os caminhos relativos], confirmado}`. Sem `confirmado`: só a conta.
+    Nenhum modelo roda. ⛔ Só pela porta (o token), como o import dos brutos."""
+    from .http import pedido_de_agente
+    if pedido_de_agente() is None:
+        return Resposta.de_json({"ok": False, "motivo": "só um agente traz análise para a Carta (pela porta, com o token)"})
+    corpo = pedido.json() or {}
+    for k in ("carta", "pastas"):
+        if not corpo.get(k):
+            return Resposta.de_json({"ok": False, "motivo": f"falta {k!r}"})
+    try:
+        from ..carta import analise
+        r = analise.trazer(corpo["carta"], list(corpo["pastas"]), list(corpo.get("raizes") or []),
+                           bool(corpo.get("confirmado")))
+    except Exception as e:  # noqa: BLE001
+        return Resposta.de_json({"ok": False, "motivo": str(e)})
+    return Resposta.de_json({"ok": True, **r})
+
+
 # ── a JANELA (C2): a página, a árvore, o conteúdo, nova pasta, mostrar no Finder/Explorer ──────────────────────────
 
 @rota("POST", "/app/carta")
@@ -611,12 +661,14 @@ def rota_carta_pagina(_: Pedido) -> Resposta:
 
 @rota("POST", "/carta/arvore")
 def rota_carta_arvore(pedido: Pedido) -> Resposta:
-    """As pastas do projeto. `abrindo: true` (a janela acabou de abrir o projeto) roda a quarentena e a DIZ."""
+    """As pastas do projeto. `abrindo: true` (a janela acabou de abrir o projeto) roda a quarentena e a DIZ.
+    ⛔ Só a janela: a quarentena MOVE arquivos, e para o agente esta rota é de leitura, sem cartão (2026-12-24)."""
     from ..carta import vista as _vista
+    from .http import pedido_de_agente
     corpo = pedido.json() or {}
     try:
         p = _projeto_do_pedido(corpo)
-        movidos = _projeto.quarentena(p) if corpo.get("abrindo") else []
+        movidos = _projeto.quarentena(p) if corpo.get("abrindo") and pedido_de_agente() is None else []
         pastas = _vista.arvore(p)
     except Exception as e:  # noqa: BLE001 — a rede caiu, a pasta sumiu: a frase vai ao editor
         return Resposta.de_json({"ok": False, "motivo": str(e)})
@@ -780,6 +832,9 @@ def rota_carta_miniatura(pedido: Pedido) -> Resposta:
     try:
         p = _projeto_do_pedido({"raiz": pedido.consulta.get("raiz", "")})
         a = miniatura.alvo(p, pedido.consulta.get("id", ""))
+        q = str(pedido.consulta.get("q", ""))
+        if a and q.isdigit() and a[2] == "video":          # o quadro achado pela busca por frase (C4); só um número
+            a = (a[0], int(q), a[2], a[3])
         dados = miniatura.gerar(*a) if a else None
     except Exception:  # noqa: BLE001 — sem miniatura não é erro
         dados = None
@@ -804,7 +859,7 @@ def rota_carta_premiere_preparar(pedido: Pedido) -> Resposta:
         if item is None:
             return Resposta.de_json({"ok": False, "motivo": "não achei esta timeline no projeto"})
         trilhas = set(corpo["trilhas"]) if isinstance(corpo.get("trilhas"), list) else None
-        arquivos, offline = _ep.arquivos_da_timeline(p, item, str(corpo.get("forma") or "avid"), trilhas)
+        arquivos, offline = _ep.arquivos_da_timeline(p, item, str(corpo.get("forma") or _forma_do_premiere()), trilhas)
         if isinstance(corpo.get("arquivos"), list):  # desenvolvimento: medir com uma lista curta, só dos da timeline
             pedidos = {str(a) for a in corpo["arquivos"]}
             arquivos = [a for a in arquivos if a in pedidos]
@@ -890,7 +945,7 @@ def _premiere_importar(pedido: Pedido) -> Resposta:
         #    o desconhecido avisado — antes o Importar ficava parado num aviso até um prazo da ponte estourar
         with _avisos_pr.vigiando("importar", relatar) as vigia:
             rel = _imp.importar_timeline(p, item, _ponte_premiere.chamar, quadro=quadro,
-                                         forma=str(corpo.get("forma") or "avid"),
+                                         forma=str(corpo.get("forma") or _forma_do_premiere()),
                                          modelo=str(corpo["modelo"]) if corpo.get("modelo") else None,  # desenvolvimento
                                          transcricao=(bool(corpo["transcricao_vazia"])        # desenvolvimento: força
                                                       if "transcricao_vazia" in corpo else None))
@@ -932,6 +987,26 @@ def rota_carta_avid_bins(_: Pedido) -> Resposta:
         return Resposta.de_json({"ok": False, "motivo": str(e)})
 
 
+def _forma_do_premiere() -> str:
+    from ..carta import preferencia as _pref
+    return _pref.forma_do_premiere()
+
+
+@rota("POST", "/carta/preferencia")
+def rota_carta_preferencia(pedido: Pedido) -> Resposta:
+    """A mídia preferida do editor nesta máquina: {"preferir": "convertidos"|"originais"} grava; sem ele, só lê. Devolve
+    a preferência e a ordem das formas de cada destino (`carta/preferencia.py`)."""
+    from ..carta import preferencia as _pref
+    corpo = pedido.json() or {}
+    try:
+        if corpo.get("preferir"):
+            _pref.gravar(str(corpo["preferir"]))
+    except ValueError as e:
+        return Resposta.de_json({"ok": False, "motivo": str(e)})
+    return Resposta.de_json({"ok": True, "preferir": _pref.atual(), "premiere": list(_pref.ordem("premiere")),
+                             "mc": list(_pref.ordem("mc"))})
+
+
 @rota("POST", "/carta/avid/importar")
 def rota_carta_avid_importar(pedido: Pedido) -> Resposta:
     """O "Importar para o Media Composer" de uma TIMELINE (`id`) na bin `bin` (relativa ao projeto) ou numa bin `nova`.
@@ -958,7 +1033,11 @@ def rota_carta_avid_importar(pedido: Pedido) -> Resposta:
                                                for x in mont.get("falhas") or []]})
             return {"nome": item["nome"], "bin": r.get("bin"), "sequencias": r.get("sequencias"),
                     "masters": r.get("masters"), "ocultos": r.get("ocultos"), "offline_a_vista": r.get("offline_a_vista"),
-                    "planos": rel.get("planos"), "fora": rel.get("fora") or {}}
+                    "planos": rel.get("planos"), "fora": rel.get("fora") or {},
+                    # o que a montagem pôs online e por onde (o agente e o teste conferem sem abrir a bin)
+                    "online": mont.get("masters_online"), "pelo_mobid": mont.get("pelo_mobid"),
+                    "offline": mont.get("offline"), "falhas": len(mont.get("falhas") or []),
+                    "no_record": r.get("no_record", mont.get("no_record"))}
 
         t = _imp.comecar(str(p.raiz), item["id"], bin_rel=str(corpo.get("bin") or ""), nova=str(corpo.get("nova") or ""),
                          depois=depois)
@@ -1178,6 +1257,47 @@ def rota_carta_nav_arquivos(pedido: Pedido) -> Resposta:
     from ..carta import navegador as _n
     return _nav(pedido, lambda c: _n.arquivos(str(c.get("caminho") or ""),
                                               [str(i) for i in (c.get("ids") or []) if isinstance(i, str)][:5000]))
+
+
+@rota("POST", "/carta/nav/transcricao")
+def rota_carta_nav_transcricao(pedido: Pedido) -> Resposta:
+    """A aba Transcrição (C2): a fala da linha `ids[0]` da bin `caminho` — a do som, ou a herdada pelo sincronizado,
+    no TC da câmera. Só leitura."""
+    from ..carta import fala
+    return _nav(pedido, lambda c: fala.da_selecao(str(c.get("caminho") or ""),
+                                                  [str(i) for i in (c.get("ids") or []) if isinstance(i, str)][:2]))
+
+
+@rota("POST", "/carta/nav/visual")
+def rota_carta_nav_visual(pedido: Pedido) -> Resposta:
+    """A aba Análise visual (C3): a nota da decupagem da linha `ids[0]` (no sincronizado, a da imagem dele)."""
+    from ..carta import procura
+    return _nav(pedido, lambda c: procura.da_selecao(str(c.get("caminho") or ""),
+                                                     [str(i) for i in (c.get("ids") or []) if isinstance(i, str)][:2]))
+
+
+@rota("POST", "/carta/procurar")
+def rota_carta_procurar(pedido: Pedido) -> Resposta:
+    """A busca por PALAVRA (C3): `{caminho (qualquer pasta ou bin da Carta), busca}` → os clipes cuja fala ou nota
+    visual tem todos os termos, com o trecho e o TC. Sem modelo; só leitura."""
+    from ..carta import procura
+    return _nav(pedido, lambda c: procura.procurar_na_carta(str(c.get("caminho") or ""), str(c.get("busca") or "")[:200]))
+
+
+@rota("POST", "/carta/procurar-frase", paciente=True)
+def rota_carta_procurar_frase(pedido: Pedido) -> Resposta:
+    """A busca por FRASE na imagem (C4): `{caminho, frase}` → os clipes mais parecidos pelo SigLIP, o melhor quadro de
+    cada um com o TC. A frase vira vetor no servidor SigLIP do Mac; as imagens já estão na Carta. Só leitura."""
+    from ..carta import vetores
+    return _nav(pedido, lambda c: vetores.procurar_frase_na_carta(str(c.get("caminho") or ""), str(c.get("frase") or "")[:400]))
+
+
+@rota("POST", "/carta/procurar-parecidos")
+def rota_carta_procurar_parecidos(pedido: Pedido) -> Resposta:
+    """"Parecidos com esta imagem" (C4.1): `{caminho, id}` → os clipes cuja imagem mais se parece com a da linha, pelos
+    vetores já na Carta. Sem modelo nenhum; só leitura."""
+    from ..carta import vetores
+    return _nav(pedido, lambda c: vetores.procurar_parecidos_na_carta(str(c.get("caminho") or ""), str(c.get("id") or "")))
 
 
 @rota("POST", "/carta/relink", paciente=True)

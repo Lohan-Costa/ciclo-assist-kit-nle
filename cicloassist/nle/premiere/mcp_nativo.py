@@ -520,6 +520,10 @@ def organizar(operacoes: list[dict[str, Any]]) -> dict[str, Any]:
 
     ⭐ Cada operação é UM passo do Desfazer nativo (as ações são atômicas). As referências valem
     como na CEP: id, caminho "A/B" ou nome — nessa ordem.
+
+    ⛔⛔ Depois da PRIMEIRA escrita enviada, a queda do servidor não sobe (2026-12-24): quem chama cairia para a ponte
+    CEP e refaria o plano do começo — bins duplicadas, itens já movidos dados como "não achei". Devolve o que foi
+    feito, diz que a operação interrompida é incerta e que as seguintes não foram tentadas.
     """
     p = projeto_ativo()
     if not p:
@@ -538,10 +542,18 @@ def organizar(operacoes: list[dict[str, Any]]) -> dict[str, Any]:
                 or next((i for i in lista if i.get("name") == ref and i.get("type") != "bin"), None)
                 or (next((i for i in lista if i.get("name") == ref), None) if so_bin else None))
 
-    feitos = []
-    for op in operacoes:
+    escritas = {"mandadas": 0, "respondidas": 0}
+
+    def escrever(acao_mcp: str, args: dict[str, Any]) -> None:
+        escritas["mandadas"] += 1
+        chamar(acao_mcp, args)
+        escritas["respondidas"] += 1
+
+    feitos: list[dict[str, Any]] = []
+    for n, op in enumerate(operacoes):
         acao = str(op.get("acao") or "")
         r: dict[str, Any] = {"acao": acao}
+        antes = dict(escritas)
         try:
             if acao == "criar_bin":
                 dentro = str(op.get("dentro_de") or "")
@@ -552,7 +564,7 @@ def organizar(operacoes: list[dict[str, Any]]) -> dict[str, Any]:
                     args: dict[str, Any] = {"agentProjectId": pid, "names": [str(op.get("nome") or "")]}
                     if mae:
                         args["parentId"] = mae["itemId"]
-                    chamar("createBins", args)
+                    escrever("createBins", args)
                     r.update(nome=op.get("nome"), dentro_de=dentro or "(raiz)")
             elif acao == "mover":
                 item, para = achar(str(op.get("item") or "")), str(op.get("para") or "")
@@ -567,7 +579,7 @@ def organizar(operacoes: list[dict[str, Any]]) -> dict[str, Any]:
                     if not destino:
                         r["erro"] = "mover para a raiz do projeto ainda não é feito por esta via"
                     else:
-                        chamar("moveOrCopyProjectItems", {"agentProjectId": pid, "items": [
+                        escrever("moveOrCopyProjectItems", {"agentProjectId": pid, "items": [
                             {"itemId": item["itemId"], "parentId": destino["itemId"]}]})
                         r.update(nome=item.get("name"), de=_mae(str(item.get("path") or "")) or "(raiz)", para=para)
             elif acao == "renomear":
@@ -575,7 +587,7 @@ def organizar(operacoes: list[dict[str, Any]]) -> dict[str, Any]:
                 if not item:
                     r["erro"] = f"não achei o item {op.get('item')}"
                 else:
-                    chamar("renameProjectItems", {"agentProjectId": pid, "items": [
+                    escrever("renameProjectItems", {"agentProjectId": pid, "items": [
                         {"itemId": item["itemId"], "name": str(op.get("nome") or "")}]})
                     novo = next((i for i in ler() if i["itemId"] == item["itemId"]), {})
                     r.update(de=item.get("name"), para=op.get("nome"), ficou=novo.get("name"))
@@ -588,11 +600,28 @@ def organizar(operacoes: list[dict[str, Any]]) -> dict[str, Any]:
                     if filhos:
                         r["erro"] = f"a bin {alvo.get('path')} não está vazia ({len(filhos)})"
                     else:
-                        chamar("deleteProjectItems", {"agentProjectId": pid, "itemIds": [alvo["itemId"]]})
+                        escrever("deleteProjectItems", {"agentProjectId": pid, "itemIds": [alvo["itemId"]]})
                         r["nome"] = alvo.get("name")
             else:
                 r["erro"] = f"ação desconhecida: {acao}"
         except McpFalhou as e:
+            escritas["respondidas"] = escritas["mandadas"]      # recusou é resposta: nada ficou em dúvida
             r["erro"] = str(e)
+        except (McpIndisponivel, _SessaoPerdida, KeyError, TypeError, ValueError) as e:
+            motivo = str(e) or "a sessão com o Premiere caiu"
+            if not escritas["mandadas"]:
+                raise McpIndisponivel(motivo) from e            # nada foi mandado: a outra via pode fazer tudo
+            alvo = op.get("nome") or op.get("item")
+            if escritas["respondidas"] > antes["respondidas"]:
+                r.update(nome=alvo, aviso=f"feita, mas não consegui reler depois ({motivo})")
+            elif escritas["mandadas"] > antes["mandadas"]:
+                r["erro"] = f"não sei se {acao} de {alvo!r} foi feita: o Premiere parou de responder ({motivo})"
+            else:
+                r["erro"] = f"{acao} de {alvo!r} não foi feita: o Premiere parou de responder ({motivo})"
+            feitos.append(r)
+            feitos += [{"acao": str(o.get("acao") or ""), "erro": f"{o.get('acao')} de "
+                        f"{o.get('nome') or o.get('item')!r} não foi tentada: o Premiere parou de responder antes"}
+                       for o in operacoes[n + 1:]]
+            return {"feitos": feitos}
         feitos.append(r)
     return {"feitos": feitos}

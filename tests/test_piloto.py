@@ -318,3 +318,38 @@ def test_barra_presa_atras_da_select_project_nao_e_aviso(monkeypatch):
     assert not abrir._barra_presa(janelas)
     # Sem Select Project (o MC carregando um projeto), a barra é barra de carregar: o laço espera.
     assert not abrir._barra_presa([j for j in janelas if j[0] != 1])
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="janelas do MC: só Windows")
+def test_barra_esquecida_com_o_projeto_aberto_nao_segura_o_abrir(monkeypatch):
+    """⛔⛔ MEDIDO (2026-12-24, MC 21.12.10): a barra vazia ficou na tela com o projeto aberto e a API respondendo, e o
+    abrir esperava os 300 s. As janelas são as da medida."""
+    from cicloassist.avid import abrir
+    barra = (8522052, "AvidMediaComposer", (759, 457, 1161, 582))
+    janelas = [barra, (2492412, "Composer", (0, 0, 1919, 1014)), (3212416, "Bins", (1, 41, 943, 532)),
+               (5899518, "Avid Media Composer Ultimate  - TESTE SIMULADO MC", (-9, -9, 1929, 1029))]
+    api = {"projeto": "TESTE SIMULADO MC"}
+    monkeypatch.setattr(abrir._janela, "e_popup", lambda h: False)
+    monkeypatch.setattr(abrir._janela, "habilitada", lambda h: True)
+    monkeypatch.setattr(abrir, "_projeto_pela_api", lambda: api["projeto"])
+    assert abrir._barra_esquecida(janelas, "TESTE SIMULADO MC")
+    # o laço inteiro devolve "aberto" em vez de esperar o prazo
+    relogio = [1000.0]
+    monkeypatch.setattr(abrir.time, "monotonic", lambda: relogio[0])
+    monkeypatch.setattr(abrir.time, "sleep", lambda s: relogio.__setitem__(0, relogio[0] + s))
+    monkeypatch.setattr(abrir._janela, "janelas", lambda exe: janelas)
+    monkeypatch.setattr(abrir, "aberto", lambda: True)
+    aberturas = iter([""])                       # nenhum projeto ao começar; depois, o do título
+    monkeypatch.setattr(abrir, "projeto_aberto", lambda: next(aberturas, "TESTE SIMULADO MC"))
+    monkeypatch.setattr(abrir._conhecidos, "resolver", lambda *a: [])
+    monkeypatch.setattr(abrir._socorro, "inesperada", lambda: False)
+    monkeypatch.setattr(abrir.maos, "freio", lambda: None)
+    r = abrir._abrir("TESTE SIMULADO MC", relatar=lambda *a: None, prazo=300.0)
+    assert r["como"] == "aberto" and r["segundos"] < 60
+    # aviso de teclado (outra forma), API muda ou modal na frente: continua esperando
+    assert not abrir._barra_esquecida([(1, "AvidMediaComposer", (700, 400, 1218, 590)), *janelas[1:]], "TESTE SIMULADO MC")
+    api["projeto"] = ""
+    assert not abrir._barra_esquecida(janelas, "TESTE SIMULADO MC")
+    api["projeto"] = "TESTE SIMULADO MC"
+    monkeypatch.setattr(abrir._janela, "habilitada", lambda h: h != 5899518)
+    assert not abrir._barra_esquecida(janelas, "TESTE SIMULADO MC")

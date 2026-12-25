@@ -84,13 +84,15 @@ nenhuma das cartelas do roteiro.
 
 ## 5. Antes de escrever, CONFIRA — e não é com os olhos
 
-⛔⛔ **`conferir_o_mapa` antes de `montar_corte`. Sempre, em cena com roteiro.**
+⛔⛔ **Se `conferir_o_mapa` está entre as suas ferramentas: ela antes de `montar_corte`,
+sempre, em cena com roteiro.** Se não está, não a chame: confira você mesmo os pontos abaixo,
+corte por corte, contra o roteiro numerado e a transcrição do take que o corte aponta.
 
 Monte a lista inteira primeiro — corte por corte, com o número da fala do roteiro, o take,
-`inicio_no_take_frames` e `duracao_frames` — e passe nela. Escrever enquanto decide produz
+`inicio_no_take_frames` e `duracao_frames` — e confira a lista. Escrever enquanto decide produz
 sequência que ninguém consegue revisar.
 
-O que ela pega, e que ler de novo não pega:
+O que a conferência pega, e que ler de novo não pega:
 
 - diálogo fora da ordem do roteiro, e fala que entra duas vezes;
 - fala do roteiro esquecida (sacrificar é legítimo; esquecer calado não é);

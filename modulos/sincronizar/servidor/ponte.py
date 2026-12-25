@@ -61,6 +61,9 @@ def _nucleo(metodo: str, rota: str, corpo: Optional[dict] = None, prazo: float =
         tok = (pasta_do_ciclo() / TOKEN_DO_NUCLEO).read_text(encoding="utf-8").strip()
     except OSError:
         raise RuntimeError("o Ciclo Assist não está no ar (sem o token do núcleo) — é ele que fala com o Premiere")
+    import prova_do_nucleo
+    if not prova_do_nucleo.nucleo_provado(tok, PORTA_DO_NUCLEO):
+        raise RuntimeError(prova_do_nucleo.NAO_PROVOU.format(porta=PORTA_DO_NUCLEO))
     dados = json.dumps(corpo).encode() if corpo is not None else None
     req = urllib.request.Request(f"http://127.0.0.1:{PORTA_DO_NUCLEO}{rota}", data=dados, method=metodo,
                                  headers={"Content-Type": "application/json", HEADER_DO_NUCLEO: tok})

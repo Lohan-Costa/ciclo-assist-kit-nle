@@ -18,10 +18,12 @@ from __future__ import annotations
 import datetime
 import os
 import shutil
+from contextlib import ExitStack
 from pathlib import Path
 
 from . import itens as _itens
 from . import referencias as _refs
+from ..troca import trocar
 from .projeto import QUARENTENA, CartaErro, Projeto
 from . import bins as _bins
 from .vista import pasta_do_projeto
@@ -76,9 +78,14 @@ def esconder(proj: Projeto, caminho: Path, dados: dict, sufixo: str) -> Path:
 
 def mostrar_na_bin(proj: Projeto, dados: dict, sufixo: str, pasta) -> Path:
     """Passa a ser VISTA na bin `pasta`: sai do fecho dela, se estava lá; senão entra como uma entrada nova (a cópia
-    oculta de outras bins fica — elas continuam completas)."""
+    oculta de outras bins fica — elas continuam completas).
+
+    ⛔ O fecho vai ANTES (2026-12-24): o item entrava sozinho, e tirada a bin de origem o sincronizado ficava sem a
+    imagem e o som dele. Também quando ele já está à vista aqui: a bin pode ser de antes desta regra."""
     b = _bins.resolver(proj, pasta)
     base = _refs._nome_de_arquivo(dados.get("nome") or dados["id"])
+    if dados.get("carta_aberta") == _itens.FORMATO:
+        _bins.garantir(proj, b, [i for _k, i in _itens.partes(dados)])
     with _bins.editar(proj, b) as ed:
         ed.tirar(dados["id"] + sufixo, True)
         for e in ed.dados["entradas"]:
@@ -105,25 +112,52 @@ def remover(proj: Projeto, ids: list[str]) -> dict:
 
 def mover(proj: Projeto, ids: list[str], pasta: str) -> dict:
     """Leva as referências/itens para a bin `pasta` (do fecho também: aí passam a ser vistos). Na bin de onde saem
-    fica a cópia oculta se um item dela ainda os usa. Pede o cadeado das duas. {movidos, ja_estavam}."""
+    fica a cópia oculta se um item dela ainda os usa. Pede o cadeado das duas. {movidos, ja_estavam}.
+
+    ⛔ Tudo ou nada (2026-12-24): os cadeados das bins de ORIGEM são pegos antes de gravar no destino. Antes, com a
+    origem aberta por outra pessoa, o item já estava no destino quando o gesto era recusado, e ficava nas duas. As
+    origens só gravam (ao sair do `with`) depois do destino: uma falha no meio deixa o item à vista a mais, nunca a menos."""
     destino = _bins.resolver(proj, pasta)
-    todos = _todos(proj)
-    movidos, ja = [], []
-    for i in ids:
-        if i not in todos:
-            continue
-        c, d, suf = todos[i]
-        origem, arq, era_oculta = _bins.do_lugar(c)
-        if origem.resolve() == destino and not era_oculta:
-            ja.append(d.get("nome") or i)
-            continue
-        mostrar_na_bin(proj, d, suf, destino)
-        if origem.resolve() != destino:
-            with _bins.editar(proj, origem) as ed:
-                e = ed.tirar(arq, era_oculta)
-                if e is not None and _usada_na_bin(ed, i) and not ed.achar(i + suf, True):
-                    ed.por(i + suf, e["dados"], oculta=True)
-        movidos.append(d.get("nome") or i)
+
+    def onde() -> tuple[dict, list[Path]]:
+        t = _todos(proj)
+        return t, sorted({b for i in ids if i in t for b in [_bins.do_lugar(t[i][0])[0].resolve()] if b != destino})
+
+    _t, origens = onde()
+    for _ in range(5):
+        with _bins.travar(destino, *origens):
+            todos, agora = onde()              # relido com as bins presas: outro gesto pode tê-los mudado de lugar
+            if set(agora) <= set(origens):
+                return _mover_presas(proj, ids, destino, todos, agora)
+        origens = agora
+    raise CartaErro("estes itens estão sendo movidos por outro gesto agora: nada foi movido, tente de novo")
+
+
+def _mover_presas(proj: Projeto, ids: list[str], destino: Path, todos: dict, origens: list[Path]) -> dict:
+    movidos, ja, sair = [], [], []
+    with ExitStack() as pilha:
+        eds = {}
+        for b in origens:
+            gesto = _bins.editar(proj, b)
+            eds[b] = pilha.enter_context(gesto)
+            if gesto.perdida:
+                raise _bins.BinDeOutro(f"a Carta {_bins.nome_da_bin(b)} não está mais com você: nada foi movido")
+        for i in dict.fromkeys(ids):
+            if i not in todos:
+                continue
+            c, d, suf = todos[i]
+            origem, arq, era_oculta = _bins.do_lugar(c)
+            if origem.resolve() == destino and not era_oculta:
+                ja.append(d.get("nome") or i)
+                continue
+            mostrar_na_bin(proj, d, suf, destino)
+            if origem.resolve() != destino:
+                sair.append((eds[origem.resolve()], i, arq, era_oculta, suf))
+            movidos.append(d.get("nome") or i)
+        for ed, i, arq, era_oculta, suf in sair:
+            e = ed.tirar(arq, era_oculta)
+            if e is not None and _usada_na_bin(ed, i) and not ed.achar(i + suf, True):
+                ed.por(i + suf, e["dados"], oculta=True)
     return {"movidos": movidos, "ja_estavam": ja}
 
 
@@ -133,7 +167,8 @@ def _travas(proj: Projeto, alvo: Path) -> None:
     """Antes de renomear, mover ou remover uma pasta ou uma bin: nenhuma bin ali dentro pode estar aberta por OUTRO."""
     bins_ = [alvo] if _bins.e_bin(alvo) else [b for b in _bins.todas(proj) if alvo in b.resolve().parents]
     for b in bins_:
-        e = _bins.estado(b)
+        with _bins.travar(b):      # o cadeado de um instante de outro gesto MEU não é "outra pessoa" (2026-12-24)
+            e = _bins.estado(b)
         if e["estado"] in ("de_outro", "parado"):
             raise _bins.BinDeOutro(f"a Carta {_bins.nome_da_bin(b)} está aberta por {e.get('quem') or 'outra pessoa'}: "
                                    "espere ela fechar")
@@ -145,12 +180,12 @@ def _novo_nome(alvo: Path, nome: str) -> str:
 
 def _levar(antes: Path, depois: Path) -> None:
     """Renomeia (a bin leva o cadeado junto) e avisa os cadeados deste processo do caminho novo."""
-    os.replace(antes, depois)
+    trocar(antes, depois)
     if _bins.e_bin(antes):
         from . import cadeado
         lck = cadeado.do_arquivo(antes)
         if lck.exists():
-            os.replace(lck, cadeado.do_arquivo(depois))
+            trocar(lck, cadeado.do_arquivo(depois))
     _bins.relocar(antes, depois)
 
 

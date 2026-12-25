@@ -21,7 +21,9 @@ O destino é o que o EDITOR disse (decisão do autor: perguntar no pedido) — s
 from __future__ import annotations
 
 import datetime
+import re
 import json
+import os
 import subprocess
 from pathlib import Path
 from typing import Any, Callable
@@ -53,19 +55,45 @@ def _taxa(fr: str | None) -> float:
         return 0.0
 
 
+def tc_com_o_modo_do_xml_sony(arquivo: Path, tc: str | None) -> str | None:
+    """O TC com o separador (`;` drop-frame, `:` non-drop) que a CÂMERA gravou no XML Sony ao lado (`<nome>M01.XML`).
+
+    ⛔ MEDIDO no PRODUCAO-P (FX3, XAVC S .MP4, 390 clipes, 2026-12-06): o ffprobe lê o TC do trilho `rtmd` SEM a flag
+    de drop-frame (sempre `:`), e o Resolve renderiza o proxy em `;` — o certo, pelo XML. No `LtcChange` o byte de
+    quadros vem primeiro, e o bit 0x40 é a flag DF do SMPTE 12M. Sem XML, ou XML ilegível, o TC fica como veio.
+    """
+    if not tc or len(tc) < 9:
+        return tc
+    for nome in (arquivo.stem + "M01.XML", arquivo.stem + "M01.xml"):
+        xml = arquivo.with_name(nome)
+        if not xml.is_file():
+            continue
+        try:
+            texto = xml.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return tc
+        m = re.search(r'<LtcChange\b[^>]*\bvalue="([0-9A-Fa-f]{1,8})"', texto)
+        if not m:
+            return tc
+        df = int(m.group(1).zfill(8)[:2], 16) & 0x40
+        return tc[:8] + (";" if df else ":") + tc[9:]
+    return tc
+
+
 def sondar(arquivo: Path) -> dict[str, Any]:
     """O que importa para comparar original e proxy: taxa, tamanho, quadros, TC, canais, codec."""
     from .binarios import achar
     p = subprocess.run([achar("ffprobe") or "ffprobe", "-v", "error", "-show_entries",
                         "stream=codec_type,codec_name,profile,r_frame_rate,width,height,nb_frames,channels"
                         ":stream_tags=timecode:format=duration:format_tags=timecode",
-                        "-of", "json", str(arquivo)],
+                        "-of", "json", "file:" + os.path.abspath(str(arquivo))],
                        capture_output=True, text=True, encoding="utf-8", stdin=subprocess.DEVNULL, timeout=60)
     d = json.loads(p.stdout or "{}")
     sts = d.get("streams") or []
     v = next((s for s in sts if s.get("codec_type") == "video"), {})
     tc = next((s.get("tags", {}).get("timecode") for s in sts if (s.get("tags") or {}).get("timecode")), None)
     tc = tc or (d.get("format") or {}).get("tags", {}).get("timecode")
+    tc = tc_com_o_modo_do_xml_sony(Path(arquivo), tc)
     quadros = int(v["nb_frames"]) if str(v.get("nb_frames", "")).isdigit() else None
     if quadros is None and v.get("r_frame_rate"):
         try:

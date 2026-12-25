@@ -33,7 +33,8 @@ from ...avid import take as _take
 from ...midia import voz as _voz
 from ...avid import timeline as _timeline
 from ...avid.atributos import copiar_bin
-from ...avid.mcapi import TEMPO_DE_ARQUIVO_S, McApiErro, MediaComposer, relativo_ao_projeto
+from ...avid.mcapi import (TEMPO_DE_ARQUIVO_S, McApiErro, McApiFechado, McApiSemResposta, MediaComposer,
+                            relativo_ao_projeto)
 from ...avid.take import TakeErro, com_extensao_de_bin
 from ...midia import cache as _cache
 from ...plano import falas as _falas
@@ -509,6 +510,10 @@ def _acrescentar(destino: Path, timelines, fps: float, base: str, drop: bool, ra
     try:
         with MediaComposer() as mc:
             mc._chamar("CloseBin", _timeout=TEMPO_DE_ARQUIVO_S, bin_path=relativo)
+    except (McApiFechado, McApiSemResposta) as e:
+        # ⛔ Prazo, diálogo ou MC fechado NÃO é "já estava fechada" (2026-12-24), e o arquivo ainda não foi tocado
+        return None, False, (f"não consegui confirmar que a bin {destino.stem} fechou, e por isso não escrevi nada: {e} "
+                             f"Se a bin tiver fechado na tela, é só reabri-la.")
     except McApiErro as e:
         log.debug("CloseBin de %s: %s", relativo, e)   # bin fechada também responde erro
 

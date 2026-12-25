@@ -2399,6 +2399,17 @@ def _emit(f, tracks, rate, comp_mobs, seqname, fix_leaks, inicio=None):
     f.content.uid = random.getrandbits(63)
     return c, nleak
 
+def comprimento_da_trilha(componente) -> int:
+    """O comprimento de uma trilha de master (o que o CLAMP do OUT usa): a soma da `Sequence` ou, sem ela, o do próprio
+    componente. ⛔ A trilha pode ser um SourceClip DIRETO (o room tone .wav da PRODA_CORTE, 1 de 109 masters, MC 24.6 e
+    21.12, 2026-12-01): somar `components` dava 0, o clamp aparava cada clipe a 1 quadro e empurrava o resto da trilha
+    com filler (A6/A7 terminando em 70 606 em vez de 38 150; o MC 24.6 o escondia, o 21.12 mostrou)."""
+    partes = componente.property_data.get("components")
+    if partes is None:
+        return int(componente.property_data.get("length", 0) or 0)
+    return sum(int(c.property_data.get("length", 0) or 0) for c in partes)
+
+
 def build_avb(segments, timeline_fps, media_bin, out, seqname,
               aaf_path=None, remap=None, media_map=None, rate=None, fix_leaks=True, origem=None, mob_hex=None,
               inicio=None):
@@ -2440,8 +2451,7 @@ def build_avb(segments, timeline_fps, media_bin, out, seqname,
             for t in m.property_data.get("tracks") or []:
                 seq = t.property_data.get("component")
                 if seq is not None:
-                    L = max(L, sum((c.property_data.get("length", 0) or 0)
-                                   for c in (seq.property_data.get("components") or [])))
+                    L = max(L, comprimento_da_trilha(seq))
                     try:
                         if getattr(seq, "media_kind", None) == "sound":
                             som.setdefault(m.mob_id.bytes_le.hex(), []).append(int(t.property_data.get("index")))

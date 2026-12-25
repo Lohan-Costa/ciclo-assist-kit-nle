@@ -255,7 +255,18 @@ def test_barra_de_carregar_nao_gasta_foto(monkeypatch):
     assert not A._aviso_resolvido(A._Piloto(lambda *a: None))
 
 
-def test_fechar_na_select_project_vai_pelo_quit(monkeypatch):
+def test_janela_desabilitada_do_arranque_nao_gasta_foto(monkeypatch):
+    """MEDIDO 2026-12-24: 318×247, título do aviso, desabilitada, some sozinha; o abrir parou nela com o login vencido."""
+    A = _sem_espera(monkeypatch)
+    monkeypatch.setattr(A, "_avisos", lambda: [(9, (151, 122, 469, 369))])
+    monkeypatch.setattr(A._janela, "habilitada", lambda h: False)
+    monkeypatch.setattr(A._Piloto, "achar_varios", lambda *a: pytest.fail("não devia perguntar ao modelo"))
+    assert not A._aviso_resolvido(A._Piloto(lambda *a: None))
+
+
+@pytest.mark.parametrize("veio_a_pergunta, espera", [(True, []), (False, ["Quit"])])
+def test_fechar_na_select_project(monkeypatch, veio_a_pergunta, espera):
+    """2026-12-24: o WM_CLOSE na Select Project faz a pergunta do Quit, sem modelo; o Quit pela foto é só a reserva."""
     A = _sem_espera(monkeypatch)
     feito = []
     monkeypatch.setattr(A, "aberto", lambda: True)
@@ -267,8 +278,12 @@ def test_fechar_na_select_project_vai_pelo_quit(monkeypatch):
     monkeypatch.setattr(A._janela, "existe_aviso", lambda *a: False)
     monkeypatch.setattr(A._janela, "janelas", lambda *a: [])
     monkeypatch.setattr(A, "sys", SimpleNamespace(platform="win32"))
-    monkeypatch.setattr(A._Piloto, "achar_varios", lambda s, alvos, regiao=None: dict.fromkeys(alvos, object()))
+    monkeypatch.setattr(A._Piloto, "achar_varios", lambda s, alvos, regiao=None: dict.fromkeys(alvos, object()) if not veio_a_pergunta else pytest.fail("não devia perguntar ao modelo"))
     monkeypatch.setattr(A._Piloto, "clicar_em", lambda s, a, rotulo, espera=0: feito.append(rotulo))
     monkeypatch.setattr(A._Piloto, "no_menu", lambda *a: pytest.fail("sem projeto o menu File não abre"))
+    pedidos, leaves = [], iter([veio_a_pergunta, True])
+    monkeypatch.setattr(A._janela, "habilitada", lambda h: True)
+    monkeypatch.setattr(A, "_pedir_para_sair", lambda h: pedidos.append(h) or True)
+    monkeypatch.setattr(A, "_dar_o_leave", lambda p, antes: next(leaves))
     A._fechar()
-    assert feito == ["Quit"]
+    assert feito == espera and pedidos == [5]

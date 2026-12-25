@@ -1646,9 +1646,24 @@
   // faixas se encadeiam: o sync ocupa 0-90% da barra e a montagem os 10% finais.
   var FAIXA_SYNC = [0, 0.9], FAIXA_MONTAGEM = [0.9, 1];
 
+  // ⛔ O PEDIDO É DO CLIQUE (2026-12-24): o sync leva minutos, e lido no fim o editor já podia ter trocado de projeto ou de
+  // programa, ou tirado uma câmera da lista — a sequência ia para o projeto errado, com as trilhas misturadas.
+  function pedidoDoClique() {
+    var rots = rotulos(), pathCamera = {}, doMc = false;
+    fontes.forEach(function (f, i) {
+      (f.files || []).forEach(function (c) { pathCamera[c] = rots[i]; if (mobIds && mobIds[c]) doMc = true; });
+    });
+    var premiereAqui = CASCA_APP && modoNle === "premiere";
+    return { premiere: premiereAqui, pathCamera: pathCamera, formato: formatoDaTimeline(),
+             nome: ($("seqNome").value || "").trim() || t("panel.seqNameDefault"),
+             projeto: premiereAqui ? (estadoPremiere || "").split("\t")[1] || "" : (doMc && nomeDoProjeto) || "",
+             mobIds: Object.assign({}, mobIds), mobLengths: Object.assign({}, mobLengths) };
+  }
+
   $("btSync").addEventListener("click", function () {
     if (fontes.length < 2) { dizer(t("panel.needTwo"), false); return; }
-    if (formatoDaTimeline() === false) { dizer(t("panel.timelineInvalid"), false); return; }
+    var pedido = pedidoDoClique();
+    if (pedido.formato === false) { dizer(t("panel.timelineInvalid"), false); return; }
     var bt = $("btSync"), original = bt.textContent;
     bt.disabled = true; bt.textContent = t("panel.syncing");
     dizer("", true);
@@ -1663,8 +1678,8 @@
       { clips: clipesDasFontes(), method: $("metodo").value },
       FAIXA_SYNC,
       function (result) {
-        if (CASCA_APP && modoNle === "premiere") { montarNoPremiere(result, bt, original); }
-        else { montar(result, bt, original); }
+        if (pedido.premiere) { montarNoPremiere(result, bt, original, pedido); }
+        else { montar(result, bt, original, pedido); }
       },
       falhou);
   });
@@ -1737,7 +1752,7 @@
   // ── montar a bin no Media Composer ──────────────────────────────────────────
   // O app autora uma `.avb` e a abre: a timeline sai ONLINE e o `Find in Bin` leva ao
   // clipe na bin original. É o mesmo caminho do botão da janela, não um segundo.
-  function montar(result, bt, textoOriginal) {
+  function montar(result, bt, textoOriginal, pedido) {
     bt.textContent = t("panel.building");
 
     function encerrar() {
@@ -1749,21 +1764,24 @@
     comJob("/avid/montar",
       {
         result: result,
-        name: ($("seqNome").value || "").trim() || t("panel.seqNameDefault"),
+        name: pedido.nome,
+        projeto: pedido.projeto,
         // ⭐ SEMPRE com o áudio das câmeras. A timeline de sync existe para ter tudo
         // à mão — o editor apaga o que não quiser, e isso é barato. Descartar por
         // padrão seria decidir por ele, e o que se perde não volta sem re-sincronizar.
         // A escolha de manter ou descartar vai fazer sentido em subclipes e merged
         // clips, onde o resultado é um objeto enxuto de propósito; aqui, não.
         include_camera_audio: true,
-        mob_ids: mobIds,
-        mob_lengths: mobLengths
+        mob_ids: pedido.mobIds,
+        mob_lengths: pedido.mobLengths
       },
       FAIXA_MONTAGEM,
       function (res) {
         encerrar();
         res = res || {};
-        dizer(t("panel.built", { n: res.count == null ? 1 : res.count }), true);
+        var avisos = avisosDoSync(result);
+        if (res.failed) avisos.push(res.failed);
+        dizer([t("panel.built", { n: res.count == null ? 1 : res.count })].concat(avisos).join(" "), !avisos.length);
       },
       function (e) {
         encerrar();
@@ -3402,13 +3420,18 @@
     return !isNaN(maior) && maior < 25 ? "2023" : "25";
   }
 
-  var subNomeDaSequencia = "";
+  // ⛔ O projeto de onde veio a leitura na tela (2026-12-24): gerar e renomear recusam escrever em outro.
+  var subNomeDaSequencia = "", subProjeto = "", renProjeto = "";
 
   // `nodeId` vazio = a sequência ATIVA; com nodeId = a sequência arrastada da bin.
   function lerMergedPremiere(nodeId) {
     if (modoNle !== "premiere") { dizer(t("app.premiereOffline"), false); return; }
     dizer(t("subclip.reading"), true);
-    premiere("sincGetSequenceForMerged", [nodeId || ""], 60000).then(function (raw) {
+    var lidoDe = "";
+    premiere("sincProjectPath", [], 15000).then(function (p) {
+      lidoDe = String(p || "");
+      return premiere("sincGetSequenceForMerged", [nodeId || ""], 60000);
+    }).then(function (raw) {
       raw = String(raw || "");
       if (raw.indexOf("err|") === 0) {
         throw new Error(raw.slice(4) === "nosequence" ? t("subclip.prNoSequence") : raw.slice(4));
@@ -3422,6 +3445,7 @@
         .then(function (j) { return { nome: nome, j: j }; });
     }).then(function (x) {
       subNomeDaSequencia = x.nome || "";
+      subProjeto = lidoDe;
       $("subBinEscolhida").hidden = !subNomeDaSequencia;
       $("subBinEscolhida").textContent = subNomeDaSequencia;
       nleDasLeituras = "premiere";
@@ -3433,15 +3457,17 @@
     if (!subLeituraId || !caixaSubclipar) { return; }
     $("btSubclipes").disabled = true;
     var nomeBin = (subNomeDaSequencia || "SEQUENCIA") + " MERGED";
-    var alvo = "25";
+    var alvo = "25", projeto = subProjeto;
     dizer(t("subclip.writing"), true);
     progresso({ fraction: 0, state: "waiting", elapsed_ms: 0, eta: true });
-    premiere("sincAppVersion", [], 15000).then(function (v) {
+    conferirProjeto(projeto).then(function () { return premiere("sincAppVersion", [], 15000); }).then(function (v) {
       alvo = alvoDaVersao(v);
       return new Promise(function (ok, falha) {
         comJob("/premiere/merged/gerar", { leitura_id: subLeituraId, padrao: caixaSubclipar.valor(), bin: nomeBin,
                                            premiere_alvo: alvo }, [0, 0.8], ok, falha);
       });
+    }).then(function (res) {
+      return conferirProjeto(projeto).then(function () { return res; });
     }).then(function (res) {
       res = res || {};
       dizer(t("subclip.prImporting"), true);
@@ -3486,6 +3512,7 @@
   function lerParaRenomearPremiere() {
     if (modoNle !== "premiere") { dizer(t("app.premiereOffline"), false); return; }
     dizer(t("app.readingSelection"), true);
+    var lidoDe = "";
     premiere("sincRenameScan", [], 60000).then(function (raw) {
       raw = String(raw || "");
       if (raw.indexOf("err|") === 0) throw new Error(raw.slice(4));
@@ -3497,9 +3524,11 @@
                         xmp: { scene: c[4], take: c[5], bext: c[6] } });
       });
       if (!enviados.length) throw new Error(t("rename.nothing"));
+      lidoDe = projeto;
       return postJson("/premiere/renomear/ler", { projeto: projeto, itens: enviados });
     }).then(function (j) {
       nleDasLeituras = "premiere";
+      renProjeto = lidoDe;
       receberRenomear({ itens: j.itens, catalogo: j.catalogo, levantamento_id: j.levantamento_id });
       $("renBlocoDesfazer").hidden = false;
       $("renUltimoLote").textContent = t("rename.prUndoInfo");
@@ -3531,7 +3560,7 @@
     var bt = $("btRenomear"), undo = "";
     bt.disabled = true;
     dizer(t("rename.applying"), true);
-    premiere("sincAppVersion", [], 15000).then(function (versao) {
+    conferirProjeto(renProjeto).then(function () { return premiere("sincAppVersion", [], 15000); }).then(function (versao) {
       return postJson("/premiere/renomear/plano", {
         levantamento_id: renameId, padrao: caixaRenomear.valor(),
         indices: renameItens.map(function (_, i) { return i; }), versao: versao });
@@ -3649,18 +3678,56 @@
   // ele continua para o painel antigo; aqui é o mesmo plano, com a ponte no lugar do
   // `evalScript` direto. REGRA DO PREMIERE: `overwriteClip` põe vídeo E áudio no MESMO
   // índice de track — a track de vídeo de cada câmera é a 1ª do bloco de áudio dela.
+  // ⭐ O quadro n vai em `n/fps + 1 µs`, com 7 casas (2026-12-24; o +1 µs é o medido no banco, api-extendscript.md: `n/fps`
+  //   exato erra o quadro, 48 → 47). Com 4 casas o arredondamento caía ANTES do quadro em metade dos inícios a 23,976.
+  // ⚠️ E a taxa é a EXATA: o motor manda 23.976, e 24000/1001 é 1 ppm maior — depois de ~11 h de TC isso é um quadro.
+  function taxaExata(fps) {
+    var cheia = Math.round(fps), ntsc = cheia * 1000 / 1001;
+    return Math.abs(fps - ntsc) < 0.005 ? ntsc : fps;
+  }
+  function segundosDoQuadro(s) { return (s + 1e-6).toFixed(7); }
+  // Acima disto a montagem avisa com o número (2026-12-24). ⚠️ Não é o limite do Premiere, que não foi medido.
+  var TRILHAS_SEM_AVISO = 99;
+
+  // Os motivos do motor em que o clipe TEM posição e ela pode estar errada. Quem ficou sem som não entra: isso se vê.
+  var DUVIDAS = ["ambiguous", "unverified", "weak_match", "tc_only", "chronology_locked", "anchor_window_impossible",
+                 "overlap_pushed", "overlap_unresolved"];
+
+  // O que o sync deixou para o editor conferir, em frases com os NOMES: posição incerta e arquivo que não se leu.
+  // Serve às duas montagens (Media Composer e Premiere), porque no Media Composer não há marcador que diga.
+  function avisosDoSync(map) {
+    function nome(p) { return String(p || "").split(/[\\/]/).pop(); }
+    function lista(l) { return l.slice(0, 6).join(", ") + (l.length > 6 ? "…" : ""); }
+    var duvidas = [], ruins = [], avisos = [], faltaram = [];
+    ((map && map.groups) || []).forEach(function (d) {
+      if (!d) return;
+      if (d.error) faltaram.push((d.name || "?") + " (" + d.error + ")");
+      (d.camera_groups || []).forEach(function (g) {
+        (g.cameras || []).forEach(function (c) {
+          if (c.flagged && DUVIDAS.indexOf(c.flag_reason) >= 0) duvidas.push(nome(c.path));
+        });
+      });
+      (d.problem_files || []).forEach(function (p) { ruins.push(p.name || nome(p.path)); });
+    });
+    if (faltaram.length) avisos.push(t("app.dailiesFailed", { n: faltaram.length, names: lista(faltaram) }));
+    if (duvidas.length) avisos.push(t("app.doubtCount", { n: duvidas.length, names: lista(duvidas) }));
+    if (ruins.length) avisos.push(t("app.unreadCount", { n: ruins.length, names: lista(ruins) }));
+    return avisos;
+  }
+
   function planoDoPremiere(map, pathCamera) {
     var video = [], audio = [], vistoSom = {}, revisar = [];
     ((map && map.groups) || []).forEach(function (daily) {
-      var fps = daily.fps || 24;
+      var fps = taxaExata(daily.fps || 24);
       (daily.camera_groups || []).forEach(function (cg) {
         (cg.cameras || []).forEach(function (cam) {
           video.push({ path: cam.path, start: (cam.timeline_start_frames || 0) / fps,
                        dur: (cam.duration_frames || 0) / fps, ch: cam.audio_channels || 0 });
           // a tomada seguinte da mesma câmera ficou no TC dela, por cima do fim desta
           // (decisão do autor, 2026-10-21): um marcador para o editor revisar o corte
-          if (cam.flagged && cam.flag_reason === "overlap_cut") {
-            revisar.push({ start: (cam.timeline_start_frames || 0) / fps,
+          // ⛔ E a POSIÇÃO INCERTA também (2026-12-24): o motor marcava e a tela calava, com o clipe fora do lugar.
+          if (cam.flagged && (cam.flag_reason === "overlap_cut" || DUVIDAS.indexOf(cam.flag_reason) >= 0)) {
+            revisar.push({ start: (cam.timeline_start_frames || 0) / fps, motivo: cam.flag_reason,
                            nome: String(cam.path).split(/[\\/]/).pop() });
           }
         });
@@ -3705,30 +3772,41 @@
     // ⭐ As trilhas de som direto são os canais do arquivo mais largo OU a pilha (um take mono é um canal por trilha).
     var somCh = Math.max(1, base);
     audio.forEach(function (a) { somCh = Math.max(somCh, a.ch || 2); });
-    var cams = [], camCh = {};
+    // ⛔⛔ NENHUM clipe de câmera fica por baixo de outro (autor, 2026-12-23: "as timelines de sync devem ter todos os
+    //   clipes de câmera e áudio; se o TC sobrescrever outro clipe, jogue pra track superior"). Medido no PRODUCAO-P: com
+    //   uma trilha só por câmera, o TC repetido (relógio zerado, cartão em choque) escondeu ~70 min e 8 clipes inteiros.
+    //   Agora a câmera é EMPILHADA como o som: cada sobreposição abre uma faixa a mais da MESMA câmera, acima, com o
+    //   bloco de áudio dela (o `overwriteClip` põe vídeo e áudio no mesmo índice). O TC continua vencendo na POSIÇÃO.
+    var cams = [], camCh = {}, porCam = {}, faixasDaCam = {};
     video.forEach(function (v) {
       var c = camDe(v.path);
-      if (cams.indexOf(c) < 0) cams.push(c);
+      if (cams.indexOf(c) < 0) { cams.push(c); porCam[c] = []; }
+      porCam[c].push(v);
       camCh[c] = Math.max(camCh[c] || 1, v.ch || 2);
     });
-    var nomesA = [], trackDaCam = {}, nomeDaV = {}, cursor = somCh, ultima = -1;
+    cams.forEach(function (c) { faixasDaCam[c] = empilhar(porCam[c]); });
+    var nomesA = [], trackDaFaixa = {}, nomeDaV = {}, cursor = somCh, ultima = -1;
     for (var s = 0; s < somCh; s++) nomesA.push("SOM DIRETO");
     cams.forEach(function (c) {
-      trackDaCam[c] = cursor; nomeDaV[cursor] = c; ultima = cursor;
       var n = camCh[c] || 2;
-      for (var k = 0; k < n; k++) nomesA.push(c);
-      cursor += n;
+      for (var f = 0; f < faixasDaCam[c]; f++) {
+        trackDaFaixa[c + "\t" + f] = cursor; nomeDaV[cursor] = f ? c + " (" + (f + 1) + ")" : c; ultima = cursor;
+        for (var k = 0; k < n; k++) nomesA.push(c);
+        cursor += n;
+      }
     });
     var numV = ultima + 1, nomesV = [];
     for (var tr = 0; tr < numV; tr++) nomesV.push(nomeDaV[tr] || "");
 
     var regV = video.map(function (it) {
-      return "V\t" + it.path + "\t" + it.start.toFixed(4) + "\t" + trackDaCam[camDe(it.path)];
+      return "V\t" + it.path + "\t" + segundosDoQuadro(it.start) + "\t" + trackDaFaixa[camDe(it.path) + "\t" + it.local];
     });
     var regA = audio.map(function (it) {
-      return "A\t" + it.path + "\t" + it.start.toFixed(4) + "\t" + it.track;
+      return "A\t" + it.path + "\t" + segundosDoQuadro(it.start) + "\t" + it.track;
     });
+    var maisTrilhas = Math.max(numV, nomesA.length);
     return { numV: numV, totalAudio: nomesA.length, nomesV: nomesV, nomesA: nomesA,
+             trilhasDemais: maisTrilhas > TRILHAS_SEM_AVISO ? maisTrilhas : 0,
              registros: regV.concat(regA).join("\n"), revisar: revisar };
   }
 
@@ -3741,9 +3819,27 @@
     return f;
   }
 
+  // ⛔ O pedido diz em que projeto nasceu, e só se monta nele (2026-12-24): o ativo pode ter mudado enquanto o sync rodava
+  // ou o pedido esperava na fila. Pergunta ao Premiere NA HORA (o `estadoPremiere` é da batida passada). Sem o campo: segue.
+  function mesmoProjeto(a, b) {
+    function norma(p) {
+      return String(p || "").replace(/^\\\\\?\\/, "").replace(/\\/g, "/").normalize("NFC").toLowerCase();
+    }
+    return norma(a) === norma(b);
+  }
+  function conferirProjeto(projeto) {
+    if (!projeto) return Promise.resolve();
+    return premiere("sincEstado", [], 15000).then(function (r) {
+      var ativo = String(r || "").split("\t")[1] || "";
+      if (mesmoProjeto(projeto, ativo)) return;
+      throw new Error(t("app.otherProject", { pedido: nomeDoArquivoDeProjeto(projeto),
+                                              ativo: ativo ? nomeDoArquivoDeProjeto(ativo) : "—" }));
+    });
+  }
+
   // Importa o que falta, monta a sequência e marca o que revisar — o caminho do botão Sincronizar E o do pedido que
   // vem do Ciclo Assist (`executarTrabalho`). Devolve o texto do `sincBuildSequence` (`ok|…` ou `err|…`).
-  function montarPeloPlano(plano, pathCamera, nome, formato) {
+  function montarPeloPlano(plano, pathCamera, nome, formato, projeto) {
     progresso({ fraction: 0.9, stage: t("app.importing"), elapsed_ms: 0 });
     var caminhos = [], visto = {};
     plano.registros.split("\n").forEach(function (l) {
@@ -3753,9 +3849,15 @@
     var rotulosDosCaminhos = caminhos.map(function (c) { return c + "\t" + (pathCamera[c] || ""); });
     // O material pode nem estar no projeto (veio do Explorer): sem ProjectItem não há
     // o que posicionar, e a montagem falharia inteira. Importa o que falta primeiro.
-    return premiere("sincImportMissing", [caminhos.join("\n"), nome, rotulosDosCaminhos.join("\n")], 300000)
+    return conferirProjeto(projeto)
+      .then(function () {
+        return premiere("sincImportMissing", [caminhos.join("\n"), nome, rotulosDosCaminhos.join("\n")], 300000);
+      })
       .then(function (res) {
         if (String(res).indexOf("err|") === 0) throw new Error(String(res).slice(4));
+        return conferirProjeto(projeto);         // importar leva minutos: o editor pode ter trocado nesse meio
+      })
+      .then(function () {
         progresso({ fraction: 0.95, stage: t("app.building"), elapsed_ms: 0 });
         return premiere("sincBuildSequence",
           [plano.registros, nome, plano.numV, plano.totalAudio,
@@ -3764,18 +3866,20 @@
       })
       .then(function (res) {
         res = String(res || "");
-        if (res.indexOf("err|") === 0 || !plano.revisar.length) return res;
+        if (res.indexOf("err|") === 0) return res;
+        if (plano.trilhasDemais) res += "|trilhas=" + plano.trilhasDemais;     // o Ciclo Assist lê o resumo e avisa
+        if (!plano.revisar.length) return res;
         var linhas = plano.revisar.map(function (r) {
-          return r.start.toFixed(4) + "\t" + t("app.reviewMarker") + "\t" + t("app.reviewComment", { name: r.nome });
+          var corte = !r.motivo || r.motivo === "overlap_cut";
+          return segundosDoQuadro(r.start) + "\t" + t(corte ? "app.reviewMarker" : "app.doubtMarker") + "\t"
+            + t(corte ? "app.reviewComment" : "app.doubt_" + r.motivo, { name: r.nome });
         });
         return premiere("sincMarcadores", [linhas.join("\n")], 60000).then(function () { return res; });
       });
   }
 
-  function montarNoPremiere(result, bt, textoOriginal) {
-    var nome = ($("seqNome").value || "").trim() || t("panel.seqNameDefault");
-    var rots = rotulos(), pathCamera = {};
-    fontes.forEach(function (f, i) { (f.files || []).forEach(function (c) { pathCamera[c] = rots[i]; }); });
+  function montarNoPremiere(result, bt, textoOriginal, pedido) {
+    var nome = pedido.nome, pathCamera = pedido.pathCamera;
     function encerrar() { montando = false; progresso(null); bt.textContent = textoOriginal; bt.disabled = false; }
 
     var plano = planoDoPremiere(result, pathCamera);
@@ -3789,15 +3893,18 @@
     }
     montando = true;
     bt.textContent = t("app.building");
-    var formato = formatoDaTimeline();
-    montarPeloPlano(plano, pathCamera, nome, formato)
+    var formato = pedido.formato;
+    montarPeloPlano(plano, pathCamera, nome, formato, pedido.projeto)
       .then(function (res) {
         encerrar();
         res = String(res || "");
         if (res.indexOf("err|") === 0) throw new Error(res.slice(4));
         var f = camposDoResultado(res), avisos = [];
         if (formato && f.placed && (f.escala || 0) < f.placed) avisos.push(t("app.buildNoScale", { n: f.placed - (f.escala || 0) }));
-        if (plano.revisar.length) avisos.push(t("app.reviewCount", { n: plano.revisar.length }));
+        var cortes = plano.revisar.filter(function (r) { return r.motivo === "overlap_cut"; }).length;
+        if (cortes) avisos.push(t("app.reviewCount", { n: cortes }));
+        avisos = avisos.concat(avisosDoSync(result));
+        if (plano.trilhasDemais) avisos.push(t("app.manyTracks", { n: plano.trilhasDemais }));
         if (f.missing) avisos.push(t("app.buildMissing", { n: f.missing }));
         if (f.failed) avisos.push(t("app.buildFailed", { n: f.failed }));
         dizer([t("app.built", { name: nome, placed: f.placed || 0, audio: f.audio || 0 })]
@@ -3845,7 +3952,8 @@
     if (merged) {
       dizer(t("app.mergedImporting", { name: nome }), true);
       progresso({ fraction: 0.5, stage: t("app.mergedImporting", { name: nome }), elapsed_ms: 0 });
-      premiere("sincImportMerged", [job.arquivo || "", ""], 300000)
+      conferirProjeto(job.projeto)
+        .then(function () { return premiere("sincImportMerged", [job.arquivo || "", ""], 300000); })
         .then(function (txt) {
           var r = {};
           String(txt || "").split("\n").forEach(function (l) {
@@ -3863,12 +3971,14 @@
     var plano = planoDoPremiere(job.map, pathCamera);
     if (!plano) { fim(false, "err|" + t("app.emptyMap"), t("app.emptyMap")); return; }
     dizer(t("app.jobReceived", { name: nome }), true);
-    montarPeloPlano(plano, pathCamera, nome)
+    montarPeloPlano(plano, pathCamera, nome, null, job.projeto)
       .then(function (res) {
         res = String(res || "");
         if (res.indexOf("err|") === 0) { fim(false, res, t("app.jobFailed", { msg: res.slice(4) })); return; }
         var f = camposDoResultado(res);
-        fim(true, res, t("app.built", { name: nome, placed: f.placed || 0, audio: f.audio || 0 }));
+        fim(true, res, t("app.built", { name: nome, placed: f.placed || 0, audio: f.audio || 0 })
+            + (plano.trilhasDemais ? " " + t("app.manyTracks", { n: plano.trilhasDemais }) : "")
+            + avisosDoSync(job.map).map(function (a) { return " " + a; }).join(""));
       })
       .catch(falhou);
   }

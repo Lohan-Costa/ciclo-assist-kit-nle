@@ -27,3 +27,5 @@ Assist pega os arquivos da bin que o editor nomeou, o **Órbita** agrupa em câm
   perde um sync por causa da montagem.
 - ⛔ **E o mapa não viaja daqui para lá:** vai o `job_id` do sync que o próprio Órbita rodou.
   O formato do job do painel é assunto dele, e a ponte não quebra quando ele mudar.
+
+- ⛔ **Som curto com confiança 99 não se troca pelo de razão medida** (24/12): na régua real a troca errou um par certo (D04, `A009_03190932_C014`). Fica só a marca `weak_match`.

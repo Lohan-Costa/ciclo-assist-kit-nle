@@ -41,6 +41,9 @@ TETO_DE_FEITOS = 30
 RESPIRO_S = 2.0
 
 _trava = threading.Lock()
+#: ⛔ Quantas vezes a conversa foi esquecida (2026-12-24, IF-09). O Limpar no meio de uma resposta apagava o arquivo, e
+#: o turno cancelado o regravava ao terminar: o turno apagado voltava no próximo Reload. Registro de antes não grava.
+_vez = 0
 
 
 def _arquivo():
@@ -102,7 +105,9 @@ def feitos() -> list[dict]:
 
 
 def esquecer() -> None:
+    global _vez
     with _trava:
+        _vez += 1
         try:
             _arquivo().unlink()
         except OSError:
@@ -118,10 +123,13 @@ class Registro:
                            "estado": "correndo", "em": time.time()}
         self._gravado_em = 0.0
         self._depois_de_ferramenta = False
+        self._vez = _vez
         self.gravar()
 
     def gravar(self) -> None:
         with _trava:
+            if self._vez != _vez:
+                return
             turnos = [t for t in ler() if t.get("id") != self.dado["id"]]
             turnos.append(dict(self.dado))
             _gravar(turnos=turnos)

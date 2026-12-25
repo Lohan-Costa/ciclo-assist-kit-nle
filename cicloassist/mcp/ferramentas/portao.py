@@ -74,15 +74,44 @@ def _plano_da_receita(curto: str, entrada: dict[str, Any]) -> dict[str, Any]:
     (2026-11-04): o cartão mostrava `PARAMETROS {"pasta":"C:\\\\Users…"}` em JSON cru — o editor
     aprovaria um fluxo sem ler os passos. Vira `{plano, receita_de}`, a mesma forma do botão da receita
     na janela, e o `executar_fluxo` aceita as duas. Receita que não monta fica como veio (a ferramenta
-    recusa com o motivo)."""
-    if curto != "executar_fluxo" or not entrada.get("receita") or entrada.get("plano"):
+    recusa com o motivo).
+    ⛔ Sem plano não há cartão (2026-12-24, IA-1): `plano` e `receita` juntos, ou receita que não monta, levantam."""
+    if curto != "executar_fluxo" or not entrada.get("receita"):
         return entrada
     from . import fluxo as _ferramenta_fluxo
-    try:
-        plano = _ferramenta_fluxo._plano_de(None, str(entrada["receita"]), entrada.get("parametros") or {})
-    except Exception:  # noqa: BLE001 — sem plano, o cartão mostra o pedido como chegou
-        return entrada
+    plano = _ferramenta_fluxo._plano_de(entrada.get("plano"), str(entrada["receita"]), entrada.get("parametros") or {})
     return {"plano": plano, "receita_de": str(entrada["receita"])}
+
+
+#: ⛔ Argumentos que só o PRODUTO escreve (2026-12-24, IA-7/IA-8). Vindos do modelo eles fariam o cartão dizer uma
+#: receita que não é, ou apontar outro passo.
+SO_DO_PRODUTO = {"executar_fluxo": ("receita_de",), "continuar_fluxo": ("alvo",)}
+
+
+def _com_o_alvo(curto: str, entrada: dict[str, Any]) -> dict[str, Any]:
+    """⭐ O cartão de `continuar_fluxo` diz de que passo fala, com os valores que troca, e só vale para ele (IA-8)."""
+    if curto != "continuar_fluxo":
+        return entrada
+    from ...servico import fluxo as _fluxo
+    f = _fluxo.em_aberto()
+    if f is None:
+        return entrada
+    alvo = _fluxo.alvo_da_decisao(f)
+    mudancas = _fluxo.mudancas(f, entrada.get("args"))
+    if mudancas:
+        alvo["o_que_muda"] = mudancas
+    return {**entrada, "alvo": alvo}
+
+
+def _corrige_argumentos(curto: str, entrada: dict[str, Any]) -> bool:
+    """⛔ Trocar argumento de um passo é outro plano, e o editor aprovou o de antes: pede o clique até no automático
+    (autor, 2026-12-24; o conselho da janela já fazia assim). Tentar de novo igual, pular e cancelar seguem sozinhos."""
+    return curto == "continuar_fluxo" and bool(entrada.get("args"))
+
+
+def _registradas() -> dict[str, Any]:
+    from ..registro import FERRAMENTAS
+    return FERRAMENTAS
 
 
 def rotulo(ferramenta_nome: str) -> str:
@@ -149,6 +178,9 @@ def pedir_confirmacao(**pedido: Any) -> dict[str, Any]:
     nome = str(pedido.get("tool_name") or "")
     entrada = pedido.get("input") or {}
     curto = nome.removeprefix("mcp__ciclo__")
+    if not isinstance(entrada, dict):
+        return {"behavior": "deny", "message": NAO_MOSTRADO.format(motivo="os argumentos têm de ser um objeto")}
+    entrada = {k: v for k, v in entrada.items() if k not in SO_DO_PRODUTO.get(curto, ())}
 
     # ⛔⛔ **Só as ferramentas do PRODUTO passam por aqui.** MEDIDO no CLI 2.1.270
     #    (`spikes/o_que_o_restricted_deixa.py`): o `--restricted` deixa 29 ferramentas do
@@ -156,9 +188,17 @@ def pedir_confirmacao(**pedido: Any) -> dict[str, Any]:
     #    nome — o modelo gravaria em caminho que ninguém arrastou, sem cartão. O motor já
     #    sobe com `--tools ""`; isto é a segunda tranca, para o dia em que alguém tirar a
     #    flag. E nem cartão: a pendência só sabe executar ferramenta NOSSA.
-    if not nome.startswith("mcp__ciclo__"):
+    if not nome.startswith("mcp__ciclo__") or curto not in _registradas():
         log.warning("portão recusou ferramenta fora do produto: %s", nome)
         return {"behavior": "deny", "message": FORA_DO_PRODUTO}
+
+    # ⛔ O papel e o programa da conversa valem para o que se PEDE, não só para o que se chama (2026-12-24, IA-7); e o
+    #   caminho de rede se recusa no texto, antes de a conferência da ferramenta tocar no disco (IA-4).
+    from ...servico import arrastados as _arrastados
+    from .. import servidor as _servidor
+    motivo = _servidor.recusa_para_esta_conversa(curto) or _arrastados.rede_nos_argumentos(entrada)
+    if motivo:
+        return {"behavior": "deny", "message": motivo}
 
     # ⭐ Antes do automático E antes do cartão: nos dois caminhos, um pedido que a
     #   ferramenta recusaria não deve rodar nem ser mostrado.
@@ -177,7 +217,8 @@ def pedir_confirmacao(**pedido: Any) -> dict[str, Any]:
     from ..registro import FERRAMENTAS
 
     registrada = FERRAMENTAS.get(curto)
-    if _config.ler().get("auto") and not (registrada and registrada.sempre_pergunta):
+    if (_config.ler().get("auto") and not (registrada and registrada.sempre_pergunta)
+            and not _corrige_argumentos(curto, entrada)):
         log.info("modo automático: %s liberada sem perguntar", curto)
         turno = _turno.atual()
         if turno is not None:
@@ -186,7 +227,10 @@ def pedir_confirmacao(**pedido: Any) -> dict[str, Any]:
             turno.emitir("automatico", {"ferramenta": rotulo(nome), "entrada": entrada})
         return {"behavior": "allow", "updatedInput": entrada}
 
-    entrada = _plano_da_receita(curto, entrada)
+    try:
+        entrada = _com_o_alvo(curto, _plano_da_receita(curto, entrada))
+    except Exception as e:  # noqa: BLE001 — sem saber o que vai rodar não há o que mostrar
+        return {"behavior": "deny", "message": NAO_MOSTRADO.format(motivo=str(e))}
     pendencia = _pendencias.abrir(curto, rotulo(nome), entrada)
 
     # O cartão aparece na hora se houver um turno no ar. Se não houver — painel fechado,
@@ -194,11 +238,8 @@ def pedir_confirmacao(**pedido: Any) -> dict[str, Any]:
     # gravada, e é o `GET /pendencias` que a traz de volta.
     turno = _turno.atual()
     if turno is not None:
-        turno.emitir("aprovacao", {
-            "id": pendencia.id,
-            "ferramenta": pendencia.rotulo,
-            "entrada": entrada,
-        })
+        mostrada = pendencia.para_o_painel()
+        turno.emitir("aprovacao", {k: mostrada[k] for k in ("id", "ferramenta", "entrada")})
     else:
         log.info("pendência %s aberta sem turno vivo; espera o painel", pendencia.id)
 

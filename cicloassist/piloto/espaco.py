@@ -101,7 +101,8 @@ def tela_livre(texto: str = "") -> Iterator[list[tuple[int, bool]]]:
     if sys.platform != "win32":
         yield []
         return
-    from . import borda as _borda
+    from . import borda as _borda, cursor as _cursor
+    _cursor.aquecer()                # pronto antes do 1º clique (nascendo na hora, chegava depois dele)
     with _borda.acesa(texto or _borda.PADRAO), _tela_livre() as janelas:
         yield janelas
 

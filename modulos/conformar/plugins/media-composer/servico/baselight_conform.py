@@ -29,7 +29,7 @@ def _inicio_na_timeline(seg: dict, leitura: dict) -> int:
     from baselight.entrega import _rate, _tc_quadros
 
     base, _ = _rate(float(leitura.get("timeline_fps") or 25.0))
-    return _tc_quadros(seg["timeline_tc_in"], base, bool(leitura.get("timeline_drop_frame")))
+    return _tc_quadros(seg["timeline_tc_in"], base, False)
 
 
 def _pasta_offline() -> str:
@@ -135,7 +135,7 @@ def da_carta(resultado: dict, segs: list, casados: list, preferir: dict, sinais:
     decisao: dict[str, dict | None] = {}
     notas: list[tuple[int, str]] = []
     for i, s in enumerate(segs):
-        if s.get("is_audio") or s.get("is_gap") or s.get("is_transition") or s.get("referencia"):
+        if s.get("is_audio") or s.get("is_gap") or s.get("is_transition") or s.get("referencia") or s.get("disabled"):
             continue
         c = por_indice.get(i) or {}
         m = c.get("matched_path") if not (c.get("offline") or c.get("rejected")) else None

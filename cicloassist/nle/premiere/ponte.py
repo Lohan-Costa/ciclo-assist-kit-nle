@@ -125,6 +125,41 @@ def painel_vivo() -> bool:
         return time.monotonic() - _ultima_batida < PAINEL_VIVO_S
 
 
+#: Por que a ponte não se conectou (CAD-1, 2026-12-24): motivo → a frase do editor. Lista fechada.
+RECUSAS = {
+    "token": "A ponte do Premiere achou o Ciclo Assist, mas não conseguiu ler o arquivo que prova que é ele "
+             "(plugin-token, na pasta de dados do app), e por isso não se conectou. Feche e abra o Ciclo Assist; se "
+             "repetir, avise o suporte com o código {codigo}.",
+    "prova": "A ponte do Premiere não se conectou: quem respondeu não provou ser o Ciclo Assist. Feche e abra o "
+             "Ciclo Assist; se repetir, outro programa pode estar usando a porta dele.",
+}
+#: A ponte repete a tentativa a cada 3 s; aviso mais velho que isto é de um Premiere que já fechou.
+RECUSA_VALE_S = 30.0
+_recusa: tuple[str, int, float] | None = None
+
+
+def recusou(motivo: Any, codigo: Any = 0) -> bool:
+    """A ponte avisou que não se conectou. `False` = motivo fora da lista (nada se guarda)."""
+    global _recusa
+    if not isinstance(motivo, str) or motivo not in RECUSAS:
+        return False
+    codigo = codigo if type(codigo) is int and -99 <= codigo <= 999 else 0
+    with _trava:
+        nova = _recusa is None or _recusa[:2] != (motivo, codigo)
+        _recusa = (motivo, codigo, time.monotonic())
+    if nova:                                    # uma linha por motivo, não uma a cada 3 s
+        log.warning("a ponte do Premiere não se conectou: %s (código %d)", motivo, codigo)
+    return True
+
+
+def recusa() -> str:
+    """A frase do porquê, enquanto a ponte segue sem se conectar; vazia se ela bateu depois ou não avisou."""
+    with _trava:
+        if _recusa is None or _ultima_batida > _recusa[2] or time.monotonic() - _recusa[2] > RECUSA_VALE_S:
+            return ""
+        return RECUSAS[_recusa[0]].format(codigo=_recusa[1])
+
+
 def bateu_desde(instante: float) -> bool:
     """Houve batida do painel DEPOIS de `instante` (relógio `time.monotonic`)?
 
@@ -148,7 +183,7 @@ def chamar_cru(funcao: str, *args: Any, prazo: float = PRAZO_S) -> str:
     (`/nucleo/premiere/chamar`): as funções `sinc*`/`dlpc*` devolvem texto (`ok|…`, `err|…`, uma versão)."""
     if not painel_vivo():
         raise PremiereIndisponivel(
-            "A ponte do Ciclo Assist no Premiere não respondeu (ela é invisível e sobe sozinha com o "
+            recusa() or "A ponte do Ciclo Assist no Premiere não respondeu (ela é invisível e sobe sozinha com o "
             "Premiere). Peça ao editor para fechar e abrir o Premiere; se não voltar, ⚙ › Integrações › "
             "instalar a ponte.")
     pedido = _Pedido(id=str(next(_contador)), expr=expressao(funcao, *args),
@@ -210,10 +245,11 @@ def _ler(funcao: str, texto: str) -> Any:
 
 def proximo(espera: float = ESPERA_DO_PAINEL_S) -> dict[str, str]:
     """O próximo pedido para o painel, ou `{}` depois de `espera` sem nenhum."""
-    global _ultima_batida
+    global _ultima_batida, _recusa
     limite = time.monotonic() + espera
     with _trava:
         _ultima_batida = time.monotonic()
+        _recusa = None             # a ponte bateu: por ordem, não por hora (o relógio do Windows anda de 15 em 15 ms)
         while not _fila:
             resta = limite - time.monotonic()
             if resta <= 0:
@@ -227,9 +263,10 @@ def proximo(espera: float = ESPERA_DO_PAINEL_S) -> dict[str, str]:
 
 def responder(id_: str, resposta: Any) -> bool:
     """O painel devolveu. Devolve se havia alguém esperando (atrasado não tem)."""
-    global _ultima_batida
+    global _ultima_batida, _recusa
     with _trava:
         _ultima_batida = time.monotonic()
+        _recusa = None
         pedido = _esperando.get(str(id_))
     if pedido is None:
         log.info("resposta %s chegou sem ninguém esperando (prazo vencido?)", id_)
@@ -241,7 +278,8 @@ def responder(id_: str, resposta: Any) -> bool:
 
 def esquecer() -> None:
     """Estado limpo (testes)."""
-    global _ultima_batida
+    global _ultima_batida, _recusa
+    _recusa = None
     with _trava:
         _fila.clear()
         _esperando.clear()

@@ -17,13 +17,18 @@ from ..registro import ferramenta
 
 
 def _conferir(pasta: str = "", bin: str = "", **_) -> str:
+    if de_rede := _arrastados.recusa_da_rede(pasta):      # no texto, antes de tocar no disco (2026-12-24)
+        return de_rede
     p = Path(pasta)
     if not pasta or not p.is_dir():
         return f"'{pasta}' não é uma pasta que eu alcance. Peça ao editor para arrastá-la para o chat."
     if not (_arrastados.autorizado(p) or _lab.na_saida(p)):
         return _arrastados.recusa(p)
-    if not _som.audios_da_pasta(p):
+    audios = _som.audios_da_pasta(p)
+    if not audios:
         return f"Não há áudio (.wav/.aif) em {p} (pastas que começam com _ ficam de fora)."
+    if repetidos := _som.homonimos(audios):
+        return repetidos
     if not bin.strip() or any(c in bin for c in '\\/:*?"<>|'):
         return "Diga o nome da bin NOVA (sem barra nem caracteres de arquivo)."
     if _som.raiz_do_dlpc() is None:
@@ -81,20 +86,30 @@ from .opatom import _mxf_de  # noqa: E402
 
 
 def _previa(pasta: str = "", **_) -> str:
+    if de_rede := _arrastados.recusa_da_rede(pasta):      # no texto, antes de tocar no disco (2026-12-24)
+        return de_rede
     p = Path(pasta)
     if not pasta or not p.is_dir():
         return f"'{pasta}' não é uma pasta que eu alcance."
-    return "" if _som.audios_da_pasta(p) else f"Não há áudio (.wav/.aif) em {p} (pastas que começam com _ ficam de fora)."
+    audios = _som.audios_da_pasta(p)
+    if not audios:
+        return f"Não há áudio (.wav/.aif) em {p} (pastas que começam com _ ficam de fora)."
+    return _som.homonimos(audios, por_nome_sem_extensao=True)
 
 
 def _conferir_gerenciado(pasta: str = "", bin: str = "", **_) -> str:
+    if de_rede := _arrastados.recusa_da_rede(pasta):      # no texto, antes de tocar no disco (2026-12-24)
+        return de_rede
     p = Path(pasta)
     if not pasta or not p.is_dir():
         return f"'{pasta}' não é uma pasta que eu alcance. Peça ao editor para arrastá-la para o chat."
     if not (_arrastados.autorizado(p) or _lab.na_saida(p)):
         return _arrastados.recusa(p)
-    if not _som.audios_da_pasta(p):
+    audios = _som.audios_da_pasta(p)
+    if not audios:
         return f"Não há áudio (.wav/.aif) em {p} (pastas que começam com _ ficam de fora)."
+    if repetidos := _som.homonimos(audios, por_nome_sem_extensao=True):
+        return repetidos
     if not bin.strip() or any(c in bin for c in '\\/:*?"<>|'):
         return "Diga o nome da bin (sem barra nem caracteres de arquivo)."
     if _mxf_de(p) is None:

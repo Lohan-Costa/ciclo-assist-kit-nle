@@ -11,6 +11,7 @@ mesmo lugar.
 from __future__ import annotations
 
 import logging
+import os
 import subprocess
 from fractions import Fraction
 from pathlib import Path
@@ -91,7 +92,13 @@ def mixar(arquivos: list[str | Path], destino: Path) -> Path:
         "-c:a", "pcm_s16le",
         str(destino),
     ]
-    r = subprocess.run(comando, capture_output=True, timeout=900)
+    try:
+        r = subprocess.run(comando, capture_output=True, timeout=900)
+    except subprocess.TimeoutExpired as e:
+        # ⛔ 2026-12-24: `TimeoutExpired` não é `OSError` nem `RuntimeError`. Subia crua até
+        #    a tarefa, e uma mídia num volume lento parava a fila inteira.
+        raise ExtracaoFalhou(
+            f"não consegui montar o áudio: o ffmpeg passou de {e.timeout:.0f} s") from e
     if r.returncode != 0 or not destino.is_file():
         erro = (r.stderr or b"").decode("utf-8", "replace").strip()
         raise ExtracaoFalhou(f"não consegui montar o áudio: {erro[:400]}")
@@ -114,7 +121,7 @@ def _pistas_de_audio(arquivo: str | Path) -> int:
     try:
         r = subprocess.run(
             [ffprobe, "-v", "error", "-select_streams", "a",
-             "-show_entries", "stream=index", "-of", "csv=p=0", str(arquivo)],
+             "-show_entries", "stream=index", "-of", "csv=p=0", "file:" + os.path.abspath(str(arquivo))],
             capture_output=True, text=True, timeout=60,
         )
     except (OSError, subprocess.SubprocessError):

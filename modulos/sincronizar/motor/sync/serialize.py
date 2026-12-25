@@ -86,6 +86,8 @@ def daily_to_dict(daily: Daily) -> dict:
         "orphan_paths": [str(c.path) for c in daily.orphan_cameras],
         # Sons sem câmera correspondente — mostrados no seu TC, nunca descartados.
         "orphan_sounds": [_sound_to_dict(s) for s in daily.orphan_sounds],
+        # O que o motor não conseguiu ler ou usar: a tela e a conversa dizem os NOMES (2026-12-24).
+        "problem_files": [dict(p) for p in daily.problem_files],
         "days": [
             {"id": d.id, "name": d.name, "paths": list(d.paths)}
             for d in daily.days

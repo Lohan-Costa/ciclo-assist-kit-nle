@@ -318,6 +318,10 @@ def _linkar_falso(monkeypatch, tmp_path, leituras):
     monkeypatch.setattr(janela, "focar", lambda h: True)
     monkeypatch.setattr(aro, "_titulo_ativo", lambda: "Source Browser")
     monkeypatch.setattr(aro, "_clicar", lambda x, y: None)
+    monkeypatch.setattr(aro, "_sob_o_ponto_e_do_mc", lambda x, y: True)
+    import contextlib
+    from cicloassist.piloto import espaco
+    monkeypatch.setattr(espaco, "tela_livre", lambda *a: contextlib.nullcontext([]))
     monkeypatch.setattr(aro, "_mobid_do_objeto", lambda i: MP4_URN)
     monkeypatch.setattr("time.sleep", lambda s: None)
     rets = {"TextViewHeader_m_header": {"top": 270, "bottom": 295, "left": 880, "right": 1310},
@@ -353,3 +357,53 @@ def test_linkar_acusa_o_arquivo_errado(monkeypatch, tmp_path):
     caminho = _linkar_falso(monkeypatch, tmp_path, [{}, {}, {7: "B02_24_MOV-PRORES"}])
     with pytest.raises(RuntimeError, match="não A001C001"):
         aro.linkar(caminho, "BIN_MIDIAS")
+
+
+def test_linkar_recusa_com_outra_janela_por_cima(monkeypatch, tmp_path):
+    """Medido em 2026-12-01 (Importar da C04 no MC 2021): a Carta FIXADA no topo cobria o Source Browser e o clique
+    sintético na 1ª linha caía nela. Coberto o ponto, recusa com o motivo — e sem clicar."""
+    caminho = _linkar_falso(monkeypatch, tmp_path, [{}, {}, {7: "A001C001"}])
+    cliques = []
+    monkeypatch.setattr(aro, "_clicar", lambda x, y: cliques.append((x, y)))
+    monkeypatch.setattr(aro, "_sob_o_ponto_e_do_mc", lambda x, y: False)
+    with pytest.raises(RuntimeError, match="outra janela cobre o Source Browser"):
+        aro.linkar(caminho, "BIN_MIDIAS")
+    assert cliques == []
+
+
+def _respondedor_do_record(mob: int | None, nome: str = "BL01 CORTE"):
+    """O ARO do MC 2021 respondendo o caminho Composer → Record → mob (medido em 2026-12-02, 21.12.10)."""
+    def responder(linha: str) -> str:
+        p = linha.split(" ")
+        if p[1:3] == ["MediaComposerApp", "ComposerWindow"]:
+            return 'OUT[12] obj "objectID" = 7\nEND\n'
+        if p[1:3] == ["ComposerWindow", "GetRecMon"]:
+            return 'OUT[12] obj "objectID" = 9\nEND\n'
+        if p[1:3] == ["MonPane", "GetMob"]:
+            return f'OUT[12] obj "mob" = {mob}\nEND\n' if mob else "OUT[16] FIM\nEND\n"
+        if p[0] == "MOBID":
+            return "MOB " + "060a2b340101010501010f1013000000384091ab13768306987a04bf1b65d319" + "\nEND\n"
+        if p[1:3] == ["AComponent", "GetName"]:
+            return f'OUT[10] str "name" = "{nome}"\nEND\n'
+        return "ERR\nEND\n"
+    return responder
+
+
+def test_sequencia_no_record(monkeypatch):
+    """O `GetViewerMobs` que o 2021 não tem: o "Carregar a sequência aberta" do Conformar."""
+    monkeypatch.setattr(aro, "_comando", lambda linha, *a, **k: _respondedor_do_record(650)(linha))
+    r = aro.sequencia_no_record()
+    assert r["nome"] == "BL01 CORTE" and r["urn"].startswith("urn:smpte:umid:060a2b34")
+    monkeypatch.setattr(aro, "_comando", lambda linha, *a, **k: _respondedor_do_record(None)(linha))
+    assert aro.sequencia_no_record() is None
+
+
+def test_nome_do_mob_sem_bin_salva_vem_do_record(monkeypatch, tmp_path):
+    """Sequência recém-importada, carregada no Record e ainda não salva: o nome vem do monitor (antes: "o Media Composer
+    não conhece esse mob" no Conformar, 2026-12-02). Outro mob continua sem nome — nada inventado."""
+    monkeypatch.setattr(aro, "caminho_do_projeto", lambda: tmp_path / "P.avp")
+    monkeypatch.setattr(aro, "mobs_nas_bins", lambda pasta, urns, teto=400: {})
+    monkeypatch.setattr(aro, "_comando", lambda linha, *a, **k: _respondedor_do_record(650)(linha))
+    urn = aro.sequencia_no_record()["urn"]
+    assert aro.nome_do_mob(urn) == "BL01 CORTE"
+    assert aro.nome_do_mob(urn.replace("1b65d319", "00000000")) is None

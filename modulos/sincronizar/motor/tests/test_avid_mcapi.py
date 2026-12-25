@@ -285,7 +285,8 @@ class TestMcMaisAntigoSemGetListOfWindows:
         assert mc.perguntadas == ["/p/PROJ/CAM A.avb", "/p/PROJ/CAM B.avb"], (
             "sem saber quais estão abertas, TODAS as bins têm de ser perguntadas"
         )
-        assert ids == {"clipe.mov": "abc"} and not faltam
+        # O caminho é a chave; o nome continua no mapa como reserva, porque aqui ele é de um arquivo só (2026-12-24).
+        assert ids == {"/midia/clipe.mov": "abc", "clipe.mov": "abc"} and not faltam
         assert duracoes == {"abc": 10}
 
     def test_com_o_rpc_disponivel_a_bin_ABERTA_e_perguntada_primeiro(self):
@@ -317,7 +318,8 @@ class TestMcMaisAntigoSemGetListOfWindows:
         assert mc.perguntadas == ["/p/PROJ/CAM B.avb"], (
             "a bin aberta resolveu tudo; a fechada não devia ser aberta à toa"
         )
-        assert ids == {"clipe.mov": "abc"} and not faltam
+        # O caminho é a chave; o nome continua no mapa como reserva, porque aqui ele é de um arquivo só (2026-12-24).
+        assert ids == {"/midia/clipe.mov": "abc", "clipe.mov": "abc"} and not faltam
 
     def test_um_rpc_que_falta_nao_e_erro_generico(self):
         """`UNIMPLEMENTED` tem de virar `McApiNaoImplementado`, e não um

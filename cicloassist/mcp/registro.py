@@ -40,6 +40,11 @@ class Ferramenta:
             "name": self.nome,
             "description": self.descricao,
             "inputSchema": self.esquema,
+            # ⭐ (2026-12-12, vermelho × azul, H10-1) o `escreve` dito ao CLIENTE também: o Claude Code do editor, pelo
+            #   `ciclo-carta`, não passa pelo nosso portão — quem segura a escrita lá é a permissão dele, e a anotação é o
+            #   que um modo automático lê para não tratar `carta_fazer` como leitura.
+            "annotations": {"readOnlyHint": not self.escreve, "destructiveHint": bool(self.escreve),
+                            "openWorldHint": False},
         }
 
 

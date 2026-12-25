@@ -111,3 +111,22 @@ def test_ferramenta_recusa_pasta_nao_arrastada(tmp_path, monkeypatch):
     monkeypatch.setattr(F._arrastados, "autorizado", lambda p: False)
     monkeypatch.setattr(F._lab, "na_saida", lambda p: False)
     assert F._conferir(projeto="P", pasta=str(tmp_path), destino=str(tmp_path / "px"))
+
+
+@pytest.mark.parametrize("valor, esperado", [
+    ("40533006", "06:30:53;00"),   # FX3 do PRODUCAO-P: bit 0x40 do byte de quadros = drop-frame
+    ("00533006", "06:30:53:00"),   # sem a flag = non-drop
+])
+def test_o_modo_do_tc_vem_do_xml_sony_e_nao_do_ffprobe(tmp_path, valor, esperado):
+    mp4 = tmp_path / "B003C001_261007YK.MP4"; mp4.write_bytes(b"")
+    (tmp_path / "B003C001_261007YKM01.XML").write_text(
+        f'<NonRealTimeMeta><LtcChangeTable tcFps="30"><LtcChange frameCount="0" value="{valor}" status="increment"/>'
+        '</LtcChangeTable></NonRealTimeMeta>')
+    assert P.tc_com_o_modo_do_xml_sony(mp4, "06:30:53:00") == esperado
+    assert P.tc_com_o_modo_do_xml_sony(mp4, "06:30:53;00") == esperado
+
+
+def test_sem_xml_sony_o_tc_fica_como_veio(tmp_path):
+    mov = tmp_path / "A.mov"; mov.write_bytes(b"")
+    assert P.tc_com_o_modo_do_xml_sony(mov, "01:00:00;00") == "01:00:00;00"
+    assert P.tc_com_o_modo_do_xml_sony(mov, None) is None

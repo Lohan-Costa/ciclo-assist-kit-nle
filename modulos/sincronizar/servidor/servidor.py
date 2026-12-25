@@ -116,14 +116,43 @@ def media_composer_no_ar() -> bool:
                 return True
         except OSError:
             continue
-    return False
+    return _mc_2021_aberto()
+
+
+_MC_2021: dict = {}
+
+
+def _mc_2021_aberto() -> bool:
+    """⭐ O MC 2021 (2026-12-01) não abre a 9100 — não tem a API gRPC; o motor fala com ele pelo núcleo do Ciclo Assist
+    (`motor/avid/mc2021.py`). Aberto = o processo vivo com a versão maior < 23 no executável (guardado por 15 s)."""
+    import subprocess
+    import sys
+    import time
+
+    if sys.platform != "win32":
+        return False
+    quando, valor = _MC_2021.get("v", (0.0, False))
+    if time.monotonic() - quando < 15.0:
+        return valor
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-Command",
+                            "(Get-Process AvidMediaComposer -ErrorAction SilentlyContinue | Select-Object -First 1)"
+                            ".MainModule.FileVersionInfo.FileMajorPart"],
+                           capture_output=True, text=True, timeout=15, creationflags=0x08000000)
+        v = (r.stdout or "").strip()
+        valor = v.isdigit() and int(v) < 23
+    except (OSError, subprocess.SubprocessError):
+        valor = False
+    _MC_2021["v"] = (time.monotonic(), valor)
+    return valor
 
 
 # ── o pedido ────────────────────────────────────────────────────────────────────────────────────────────────────
 
 class Pedido:
-    def __init__(self, metodo: str, url: str, corpo: bytes):
+    def __init__(self, metodo: str, url: str, corpo: bytes, porta: int = 0):
         self.metodo, self.url, self._corpo = metodo, url, corpo
+        self.porta = porta            # a do SOCKET, nunca a do `Host`: entra na prova do `/health` (2026-12-24)
         self.rota = url.split("?", 1)[0]
 
     def texto(self) -> Optional[str]:
@@ -241,10 +270,13 @@ def montar_avid_params(entrada: Any) -> Optional[dict]:
     elif tc_dado:
         projeto["start_tc_frames"] = e["start_tc_frames"]
     inc = e.get("include_camera_audio")
+    origem = _texto(e, "projeto").strip()
     params = {"result": projeto, "options": {"include_camera_audio": inc if isinstance(inc, bool) else False}}
     for chave in ("mob_ids", "mob_lengths"):
         if chave in e:
             params[chave] = e[chave]
+    if origem:
+        params["projeto"] = origem
     return params
 
 
@@ -335,6 +367,14 @@ def api_info() -> Resposta:
     })
 
 
+def motivo_do_sync(resultado: Any) -> str:
+    """Por que o sync não deu em NENHUMA diária; vazio se ao menos uma saiu. O motor devolve o motivo dentro do grupo,
+    e quem seguia para a montagem sem olhar trocava o motivo por um erro sem sentido (2026-12-24)."""
+    gs = [g for g in _lista(_obj(resultado), "groups") or [] if isinstance(g, dict)]
+    erros = [str(g["error"]) for g in gs if g.get("error")]
+    return " · ".join(erros) if erros and len(erros) == len(gs) else ""
+
+
 def api_enfileirar_montagem(entrada: Any) -> Resposta:
     e = _obj(entrada)
     job_id = _texto(e, "job_id").strip()
@@ -350,6 +390,9 @@ def api_enfileirar_montagem(entrada: Any) -> Resposta:
     if erro:
         return erro
     r = _obj(resultado)
+    motivo = motivo_do_sync(r)
+    if motivo:
+        return json_resp(422, {"error": f"esse sync falhou, não há o que montar: {motivo}"})
     if isinstance(r.get("groups"), list):
         mapa = {"groups": json.loads(json.dumps(r["groups"]))}
     else:
@@ -369,9 +412,16 @@ def api_enfileirar_montagem(entrada: Any) -> Resposta:
     job: dict = {"id": mid, "name": nome, "map": mapa}
     if isinstance(e.get("labels"), dict):
         job["labels"] = e["labels"]
+    # ⛔ O projeto em que o pedido nasceu (2026-12-24): a página recusa montar em outro. Sem ele, monta no ativo.
+    if _texto(e, "projeto"):
+        job["projeto"] = _texto(e, "projeto")
     tb.registrar_montagem(mid, alvo, nome)
     tb.enfileirar_nle([job], alvo)
-    return json_resp(200, {"montagem_id": mid, "nome": nome, "nle": alvo})
+    # As que saíram montam; as que falharam são ditas pelo nome (2026-12-24).
+    faltaram = [{"nome": g.get("name") or "", "motivo": str(g["error"])}
+                for g in mapa["groups"] if isinstance(g, dict) and g.get("error")]
+    return json_resp(200, {"montagem_id": mid, "nome": nome, "nle": alvo,
+                           **({"diarias_que_faltaram": faltaram} if faltaram else {})})
 
 
 def api_enfileirar_merged(entrada: Any, escrever: Callable[[dict], Any]) -> Resposta:
@@ -408,7 +458,10 @@ def api_enfileirar_merged(entrada: Any, escrever: Callable[[dict], Any]) -> Resp
     caminho = escrito["arquivo"] if isinstance(escrito.get("arquivo"), str) else arquivo
     mid = f"ponte-{tb.proximo_numero()}"
     tb.registrar_montagem(mid, "premiere", nome)
-    tb.enfileirar_nle([{"id": mid, "tipo": "merged", "name": nome, "arquivo": caminho}], "premiere")
+    job = {"id": mid, "tipo": "merged", "name": nome, "arquivo": caminho}
+    if _texto(e, "projeto"):
+        job["projeto"] = _texto(e, "projeto")       # como na montagem: a página recusa importar em outro
+    tb.enfileirar_nle([job], "premiere")
     r = dict(escrito)
     r["montagem_id"], r["nome"] = mid, nome
     return json_resp(200, r)
@@ -497,6 +550,9 @@ def api_avid_sincronizar(entrada: Any) -> Resposta:
         if params is None:
             raise RuntimeError("as bins não têm clipe com arquivo")
         mapa = motor.chamar("sync", params, tb.sink_na_faixa(jid, 0.2, 0.9))
+        erro = motivo_do_sync(mapa)
+        if erro:
+            raise RuntimeError(erro)
         tb.etapa(jid, 0.9, "montando a bin no Media Composer…")
         if nome:
             nome_final = nome
@@ -508,6 +564,8 @@ def api_avid_sincronizar(entrada: Any) -> Resposta:
         for chave in ("mob_ids", "mob_lengths"):
             if chave in sel:
                 pedido[chave] = sel[chave]
+        if isinstance(sel.get("name"), str):
+            pedido["projeto"] = sel["name"]       # o projeto de onde os clipes vieram: a montagem recusa outro
         p = montar_avid_params(pedido)
         if p is None:
             raise RuntimeError("o sync não devolveu resultado")
@@ -704,7 +762,14 @@ def rotear(p: Pedido) -> Resposta:  # noqa: C901 — é a tabela de rotas
         quem = query_param(p.url, "nle")
         if quem is not None:
             tb.marcar_presenca(quem)
-        return json_resp(200, {"ok": True, "app": "sincronizar", "version": VERSAO, "busy": tb.em_curso() is not None})
+        corpo = {"ok": True, "app": "sincronizar", "version": VERSAO, "busy": tb.em_curso() is not None}
+        desafio = query_param(p.url, "desafio") or ""
+        if 16 <= len(desafio) <= 128 and all(c in "0123456789abcdef" for c in desafio) and segredo.token() and p.porta:
+            # ⭐ P1 (vermelho × azul de 12/12): a prova de que este é o servidor do Ciclo Assist (a janela confere
+            #   antes de adotar a porta; o serviço, antes de mandar o token)
+            import prova_do_nucleo
+            corpo["prova"] = prova_do_nucleo.prova(segredo.token(), desafio, p.porta)
+        return json_resp(200, corpo)
     if get and r == "/nlejob":
         job = tb.pegar_job(query_param(p.url, "nle") or "premiere")
         return json_resp(200, {"job": job} if job is not None else {})
@@ -974,7 +1039,7 @@ class _Atendente(BaseHTTPRequestHandler):
             return self._enviar(r)
         corpo = self.rfile.read(n) if n else b""
         try:
-            resposta = rotear(Pedido(self.command, url, corpo))
+            resposta = rotear(Pedido(self.command, url, corpo, self.server.server_address[1]))
         except Exception:
             log.exception("pânico ao tratar %s %s", self.command, rota)
             resposta = json_resp(500, {"error": "erro interno"})

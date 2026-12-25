@@ -92,7 +92,9 @@ class Receita:
                     continue
                 # ⭐ Vários = lista (vazia quando opcional e nada escolhido); um = o texto.
                 params[nome] = lista if spec.get("multiplos") else (lista[0] if lista else "")
-                params[f"{nome}_nome"] = Path(lista[0]).stem if lista else ""
+                # ⛔ Pasta não tem extensão (2026-12-24): o `.stem` fazia da pasta `EP 1.2` um projeto `EP 1`.
+                p = Path(lista[0]) if lista else None
+                params[f"{nome}_nome"] = "" if p is None else p.name if spec["tipo"] == "pasta" else p.stem
                 continue
             if v in (None, "") and not spec.get("opcional"):
                 faltam.append(spec.get("rotulo") or nome)
@@ -132,7 +134,7 @@ def _secao(corpo: str, titulo: str) -> str:
 def ler_texto(texto: str, origem: str = "casa", arquivo: str = "") -> Receita:
     campos, corpo = _cabecalho(texto.replace("\r\n", "\n"))
     nome = campos.get("name", "")
-    if not _NOME.match(nome):
+    if not _NOME.fullmatch(nome):
         raise ReceitaInvalida(f"name inválido: {nome!r} (minúsculas, dígitos e -)")
     try:
         params = json.loads(campos.get("parametros") or "{}")
@@ -252,6 +254,10 @@ def distintivos(receitas: list[Receita]) -> dict[str, str]:
 def texto_de(nome: str, descricao: str, parametros: dict[str, Any], passos: list[dict[str, Any]],
              titulo: str = "", condicoes: str = "") -> str:
     """O arquivo `.md` de uma receita, no MESMO formato das da casa (o leitor é um só)."""
+    if not _NOME.fullmatch(str(nome)):
+        # ⛔ O nome CRU, antes de montar o texto (2026-12-24, IA-3): com quebras de linha ele trazia outro cabeçalho e
+        #   outros passos, e a receita gravada não era a do cartão.
+        raise ReceitaInvalida(f"name inválido: {nome!r} (minúsculas, dígitos e -)")
     linhas = ["---", f"name: {nome}"]
     if titulo:
         linhas.append(f"titulo: {' '.join(str(titulo).split())}")

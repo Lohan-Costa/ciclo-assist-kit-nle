@@ -18,7 +18,7 @@ só com uma janela do MC na frente. Tudo o que se sabe da tela vem do banco
 
 - ⭐⭐ **Projeto que já existe abre pelo TECLADO, sem foto nem modelo** (`_abrir_pelo_teclado`, medido em 2026-11-09). A foto fica para criar projeto e para quando o teclado não andar.
 
-⬜ macOS: `pendente` (o piloto do Assist é só Windows).
+⭐ macOS (2026-12-08): `abrir_mac.py` — o trial, a Select Project e o Quit/Leave do MC 25.12, medidos.
 """
 
 from __future__ import annotations
@@ -159,6 +159,23 @@ def _barra_presa(janelas) -> bool:
             and not any(_janela.habilitada(h) for h in pequenas))
 
 
+#: Quanto a barra vazia fica na tela, com o projeto já no título, antes de se perguntar à API se ele abriu.
+BARRA_PARADA_S = 30.0
+
+
+def _barra_esquecida(janelas, projeto: str) -> bool:
+    """O projeto JÁ abriu e só sobrou a barra de carregar, vazia, por cima?
+
+    ⛔⛔ MEDIDO (2026-12-24, MC 21.12.10, layout livre): a barra (402×125, sem texto, HABILITADA) ficou na tela mais de
+    3 min com o projeto aberto, o MC ocioso e a API respondendo; o abrir esperava os 300 s e dizia que não abriu.
+    ⇒ Só com as três provas: toda pequena tem forma de barra, a principal está habilitada (nada modal) e a API confirma
+    o projeto. Quem chama só pergunta depois de `BARRA_PARADA_S`."""
+    pequenas = [r for h, t, r in janelas if t == AVISO and _janela.aviso(r) and not _janela.e_popup(h)]
+    principal = [h for h, t, _r in janelas if t.startswith("Avid Media Composer") and t.endswith(f" - {projeto}")]
+    return (bool(pequenas) and all(_forma_de_barra(r) for r in pequenas)
+            and bool(principal) and _janela.habilitada(principal[0]) and _projeto_pela_api() == projeto)
+
+
 def _avisos() -> list[tuple[int, tuple[int, int, int, int]]]:
     """As janelas pequenas "AvidMediaComposer", a HABILITADA primeiro.
 
@@ -219,6 +236,8 @@ class _Piloto:
         self.custo = 0.0
         self.passos: list[str] = []
         self.aviso_sem_teclado = False
+        #: a Location que ESTE abrir escolheu na tela (o `MCState` só muda quando um projeto abre)
+        self.pasta: Path | None = None
 
     def achar(self, alvo: str) -> tuple[int, int]:
         hwnd = _frente_do_mc()
@@ -379,10 +398,64 @@ def _location_do_mcstate() -> Path | None:
     return None
 
 
+def _locations_do_registro() -> list[Path]:
+    """As pastas da lista Location, na ordem dela: a 1ª é a que a Select Project MOSTRA.
+
+    ⛔ MEDIDO (2026-12-24, MC 24.6, Windows): a Location trocada na tela sobrevive ao fechamento sem projeto nenhum aberto, e o
+    `MCState` continua com a pasta do último projeto. Quem lê só ele digita o nome na lista ERRADA."""
+    if sys.platform != "win32":
+        return []
+    import winreg  # noqa: PLC0415 — só existe no Windows
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Avid\MediaComposer\Select_Project_Window") as k:
+            valor, _tipo = winreg.QueryValueEx(k, "_SELPROJ_DIR_HISTORY")
+    except OSError:
+        return []
+    return [Path(x) for x in valor if isinstance(x, str) and x.strip()] if isinstance(valor, list) else []
+
+
 def pasta_de_projetos() -> Path:
-    """A Location da Select Project: a do `MCState` (a última usada) e, sem ela, a padrão (medida:
-    `C:\\Users\\<eu>\\Documents\\Avid Projects\\`)."""
+    """A Location da Select Project: a do registro (a que a tela mostra); sem ela, a do `MCState` (o último projeto) e a
+    padrão (medida: `C:\\Users\\<eu>\\Documents\\Avid Projects\\`)."""
+    do_registro = next(iter(_locations_do_registro()), None)
+    if do_registro and do_registro.is_dir():
+        return do_registro
     return _location_do_mcstate() or Path.home() / "Documents" / "Avid Projects"
+
+
+def _onde_mora(projeto: str) -> Path | None:
+    """A pasta onde o projeto EXISTE: a Location atual, as outras da lista do MC e as duas que ele sempre oferece."""
+    publico = Path(os.environ.get("PUBLIC", r"C:\Users\Public"))
+    for pasta in (pasta_de_projetos(), *_locations_do_registro(), Path.home() / "Documents" / "Avid Projects",
+                  publico / "Documents" / "Shared Avid Projects"):
+        if (pasta / projeto).is_dir():
+            return pasta
+    return None
+
+
+def _trocar_location(p: "_Piloto", pasta: Path) -> None:
+    """Escolhe `pasta` na lista Location e CONFERE antes de devolver.
+
+    ⛔ MEDIDO (2026-12-24, MC 24.6): com o projeto fora da Location, o abrir pedia o formato para CRIAR um que já existia.
+    Abrir pelo `.avp` não resolve: o MC ignora o arquivo e mostra a Select Project da pasta antiga.
+    ⛔ Sem a prova da troca não se digita: a lista antiga tem um projeto selecionado, e o Enter o abriria."""
+    p.relatar("trocando a pasta de projetos no Media Composer", None, str(pasta))
+    regiao = _regiao_select_project()
+    a = p.achar_varios({"location": "a lista suspensa Location (o campo com o caminho da pasta dos projetos, logo abaixo "
+                                    "de User Profile)"}, regiao)
+    lista = p.abrir_lista(a["location"], "lista Location")
+    if lista is None:
+        raise McNaoAbre(f"o projeto está em {pasta}, e a lista Location do Media Composer não abriu")
+    g = p.achar_varios({"pasta": f"o item '{pasta}\\' na lista suspensa Location que está aberta"}, lista)
+    if not isinstance(g["pasta"], localizador.Achado):
+        raise McNaoAbre(f"o projeto está em {pasta}, e essa pasta não apareceu na lista Location do Media Composer: "
+                        "escolha-a lá e peça de novo")
+    p.clicar_em(g["pasta"], f"Location: {pasta}", espera=0.8)
+    c = p.achar_varios({"prova": f"o campo Location, fechado, mostrando exatamente a pasta '{pasta}\\' (outra pasta = não achei)"},
+                       regiao)
+    if not isinstance(c["prova"], localizador.Achado):
+        raise McNaoAbre(f"não consegui confirmar a troca da Location para {pasta}")
+    p.pasta = pasta
 
 
 def _regiao_select_project() -> tuple[int, int, int, int] | None:
@@ -432,6 +505,7 @@ def _na_select_project(p: _Piloto, projeto: str, formato: str) -> bool:
 
     ⭐ Uma pergunta por tela (autor, 2026-11-01: "as outras ações podem ter uns 3 a 5 s"): a mesma
     foto diz em que aba se está, onde está o projeto, o Open e a aba New Project."""
+    pasta = p.pasta or pasta_de_projetos()
     regiao = _regiao_select_project()
     a = p.achar_varios({
         "lista": "o nome de um projeto qualquer na coluna Name da LISTA de projetos (o primeiro visível)",
@@ -440,7 +514,7 @@ def _na_select_project(p: _Piloto, projeto: str, formato: str) -> bool:
         "nome": "o campo de texto Project name (só existe com a aba New Project à mostra)",
     }, regiao)
     if isinstance(a["nome"], localizador.Achado):          # a aba New Project já está à mostra
-        if (pasta_de_projetos() / projeto).is_dir():
+        if (pasta / projeto).is_dir():
             # ⛔ O projeto já existe: criar de novo dá o aviso de nome repetido, em laço.
             aba = p.achar_varios({"aba": "a aba Projects no alto da janela (ao lado da aba New Project)"}, _regiao_select_project())
             p.clicar_em(aba["aba"], "aba Projects", espera=0.5)
@@ -454,7 +528,7 @@ def _na_select_project(p: _Piloto, projeto: str, formato: str) -> bool:
     #    (2026-11-01): procurar o nome pela FOTO falhava duas vezes — a lista em ordem decrescente
     #    escondia o projeto abaixo da área visível, e a coluna Name corta "CICLO TESTE …" (dois
     #    iguais), sem como conferir. A prova de que abriu o CERTO é o título da janela (`_abrir`).
-    if (pasta_de_projetos() / projeto).is_dir():
+    if (pasta / projeto).is_dir():
         p.clicar_em(a["lista"], "uma linha da lista", espera=0.2)
         maos.digitar(_frente_do_mc(), projeto)
         p.passos.append(f"'{projeto}' digitado na lista")
@@ -525,7 +599,9 @@ def _aviso_resolvido(p: _Piloto) -> bool:
     if not avisos:
         return False
     h, regiao = avisos[0]
-    if _forma_de_barra(regiao):
+    # ⛔ MEDIDO (2026-12-24): no arranque nasce uma "AvidMediaComposer" de 318×247, DESABILITADA, que some sozinha. Aviso que
+    #   espera resposta é habilitado (`_barra_presa`): desabilitada não se pergunta ao modelo, espera-se.
+    if _forma_de_barra(regiao) or not _janela.habilitada(h):
         return False
     if _aviso_na_tela() == h and _aviso_pelo_teclado(p, h):
         return True
@@ -538,14 +614,26 @@ def _aviso_resolvido(p: _Piloto) -> bool:
 
 
 def abrir(projeto: str, formato: str = "", relatar: Relatar | None = None,
-          prazo: float = PRAZO_DE_ABRIR_S) -> dict[str, Any]:
+          prazo: float = PRAZO_DE_ABRIR_S, resposta_ao_aviso: str = "") -> dict[str, Any]:
     """Abre o MC e o projeto (ver `_abrir`) — com a janela do app FORA da frente (`piloto/espaco`)."""
+    if sys.platform == "darwin":
+        from . import abrir_mac  # noqa: PLC0415 — o par do Mac (2026-12-08): trial, Select Project, criar
+        try:
+            return abrir_mac.abrir(projeto, formato, relatar, max(prazo, abrir_mac.PRAZO_DE_ABRIR_S), resposta_ao_aviso)
+        except abrir_mac.McNaoAbreMac as e:
+            raise McNaoAbre(str(e)) from e
     with espaco.tela_livre():
         return _socorro.com_agente(f"abrir o projeto '{projeto}' no Media Composer", lambda: _abrir(projeto, formato, relatar, prazo), McNaoAbre, relatar)
 
 
 def fechar(relatar: Relatar | None = None, prazo: float = PRAZO_DE_SAIR_S) -> dict[str, Any]:
     """Fecha o MC (ver `_fechar`) — com a janela do app FORA da frente (`piloto/espaco`)."""
+    if sys.platform == "darwin":
+        from . import abrir_mac  # noqa: PLC0415
+        try:
+            return abrir_mac.fechar(relatar)
+        except abrir_mac.McNaoAbreMac as e:
+            raise McNaoAbre(str(e)) from e
     with espaco.tela_livre():
         return _socorro.com_agente("fechar o Media Composer (File, Exit, Leave)", lambda: _fechar(relatar, prazo), McNaoAbre, relatar)
 
@@ -595,7 +683,8 @@ def _abrir(projeto: str, formato: str = "", relatar: Relatar | None = None,
     agiu_na_select = tentativas_de_teclado = 0
     enviou_teclado = False
     ultimo_aviso = aviso_desde = quieto_desde = outro_desde = 0.0
-    estranho_desde = 0.0
+    estranho_desde = barra_perguntada = 0.0
+    barra_esquecida = False
     avisos_sem_botao = 0
     fim = comeco + prazo
     # ⭐⭐ O ESTADO SAI DOS TÍTULOS DAS JANELAS, de graça, a cada meio segundo (autor, 2026-11-01:
@@ -618,6 +707,16 @@ def _abrir(projeto: str, formato: str = "", relatar: Relatar | None = None,
             aviso = any(t == AVISO and _janela.aviso(r) and not _janela.e_popup(h) for h, t, r in janelas)
             select = any(t.strip() == SELECT_PROJECT for _h, t, _r in janelas)
             if aviso and _barra_presa(janelas):
+                aviso = False
+            agora = time.monotonic()
+            if (aviso and not barra_esquecida and aviso_desde and agora - aviso_desde > BARRA_PARADA_S
+                    and projeto_aberto() == projeto and agora - barra_perguntada > 5.0):
+                barra_perguntada = agora
+                barra_esquecida = _barra_esquecida(janelas, projeto)
+                if barra_esquecida:
+                    log.info("a barra de carregar ficou na tela, mas o projeto '%s' está aberto (API)", projeto)
+            if aviso and barra_esquecida and all(_forma_de_barra(r) for h, t, r in janelas
+                                                 if t == AVISO and _janela.aviso(r) and not _janela.e_popup(h)):
                 aviso = False
             # ⛔ MEDIDO (2026-11-01): a barra de carregar aparece, some e VOLTA — pronto num vão
             #   entre duas barras devolveu o MC ainda carregando. Pronto = o título E nenhuma
@@ -685,7 +784,10 @@ def _abrir(projeto: str, formato: str = "", relatar: Relatar | None = None,
                     # isto escondeu por 5 min o foco recusado na principal (2026-11-02)
                     log.info("aviso na tela, ainda sem agir: %s", e)
             if select and not aviso:
-                if not enviou_teclado and tentativas_de_teclado < 3 and (pasta_de_projetos() / projeto).is_dir():
+                # ⚠️ Depois de trocar a Location o foco fica NELA, e digitar ali não busca na lista: nesse caso só o caminho
+                #   que clica numa linha antes (`_na_select_project`).
+                na_location = (pasta_de_projetos() / projeto).is_dir()
+                if p.pasta is None and not enviou_teclado and tentativas_de_teclado < 3 and na_location:
                     tentativas_de_teclado += 1
                     enviou_teclado = _abrir_pelo_teclado(p, projeto)
                     limite = time.monotonic() + (3.0 if enviou_teclado else 0.0)
@@ -696,6 +798,9 @@ def _abrir(projeto: str, formato: str = "", relatar: Relatar | None = None,
                     raise McPreso("a Select Project continua na tela depois de 4 tentativas "
                                     f"(passos: {', '.join(p.passos)})")
                 try:
+                    if p.pasta is None and not na_location and (outra := _onde_mora(projeto)):
+                        _trocar_location(p, outra)
+                        continue
                     criou = _na_select_project(p, projeto, formato) or criou
                 except McNaoAbre as e:
                     if "não deixou" in str(e) or "tomou a frente" in str(e):
@@ -744,6 +849,13 @@ def _fechar(relatar: Relatar | None = None, prazo: float = PRAZO_DE_SAIR_S) -> d
             _aviso_resolvido(p)
         relatar("fechando o Media Composer", None, projeto)
         antes = {h for h, _t, _r in _janela.janelas(EXE)}
+        select = _janela_com_titulo(SELECT_PROJECT)
+        if select and _janela.habilitada(select) and _pedir_para_sair(select):
+            # ⭐ MEDIDO (2026-12-24, MC 24.6): WM_CLOSE na própria Select Project = o Quit. A pergunta nasce em 0,1 s e o MC sai
+            #   em 8 s, sem modelo nem coordenada (com o login do Claude vencido, o fechar parava aqui).
+            p.passos.append("pedido de sair (WM_CLOSE na Select Project)")
+            if _dar_o_leave(p, antes):
+                return _esperar_sair(relatar, comeco, projeto, p.custo, p.passos, "o Media Composer está saindo")
         if _janela_com_titulo(SELECT_PROJECT):
             # ⛔ MEDIDO (2026-11-09): sem projeto aberto a principal fica desabilitada, e o menu File não abre. Daqui se sai pelo Quit, que faz a mesma pergunta do Exit.
             a = p.achar_varios({"quit": "o botão Quit no rodapé da janela Select Project"}, _regiao_select_project())

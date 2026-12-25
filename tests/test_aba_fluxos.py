@@ -232,10 +232,10 @@ def test_executar_por_receita_chega_ao_cartao_como_o_plano_inteiro(tmp_path):
     assert e["receita_de"] == "preparar-diaria-no-mc"
     assert e["plano"]["nome"] == "Preparar a diária D09 no Media Composer"
     assert len(e["plano"]["passos"]) == 8
-    # o que não é receita, ou não monta, fica como veio
+    # o que não é receita fica como veio; a que não monta não chega ao cartão (2026-12-24, IA-1)
     assert portao._plano_da_receita("montar_corte", pedido) is pedido
-    ruim = {"receita": "nao-existe", "parametros": {}}
-    assert portao._plano_da_receita("executar_fluxo", ruim) is ruim
+    with pytest.raises(receitas.ReceitaInvalida):
+        portao._plano_da_receita("executar_fluxo", {"receita": "nao-existe", "parametros": {}})
 
 
 def test_a_aba_fluxos_saiu_e_o_menu_carrega_na_conversa():

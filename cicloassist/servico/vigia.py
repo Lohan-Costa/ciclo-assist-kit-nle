@@ -268,6 +268,11 @@ def _despachar(_premiere) -> None:
         from . import rotas
         resposta = rotas.analisar({"estagio": estagio, "chaves": [c for _, c in alvos],
                                    "motivo": "vigia"}, _nle.PREMIERE)
+        if resposta.status == 409:
+            # ⛔ Outra tarefa começou entre a conferência lá em cima e aqui (2026-12-24): nada foi tentado. Marcar como
+            #   tentado tirava o clipe recém-importado da vigia para sempre, sem análise e sem aviso.
+            log.info("vigia: %s em %d arquivo(s) espera a vez (outra tarefa correndo)", estagio, len(alvos))
+            return
         with _v.trava:
             _v.tentados |= {(a, estagio) for a, _ in alvos}
             if resposta.status == 200:

@@ -504,7 +504,7 @@ def _uso_da_midia(proj: Projeto, midia: str) -> dict:
     taxa_proj = _taxa(getattr(proj, "taxa", "")) or 24.0
     fim, canal, onde = 0.0, 0, ""
     for _c, d in _itens.todos(proj):
-        taxa = _taxa(d.get("fps")) or taxa_proj
+        taxa = float(_itens.taxa_do_item(d) or taxa_proj)
         t = d.get("tipo")
         usos: list[tuple[dict, float]] = []          # (o lugar que aponta a mídia, até onde ele vai em quadros)
         if t == "recorte" and d.get("midia") == midia:

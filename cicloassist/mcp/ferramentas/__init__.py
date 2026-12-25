@@ -5,6 +5,7 @@ importa simplesmente não existe, sem erro — por isso a lista abaixo é explí
 varrer de diretório: um `import *` mágico esconde exatamente esse tipo de ausência.
 """
 
+from . import anexos  # noqa: F401  (o que foi arrastado ao chat do app do Claude, 2026-12-08)
 from . import arquivos  # noqa: F401
 from . import carta  # noqa: F401  (a Carta Aberta para agentes, 2026-11-29)
 from . import avid  # noqa: F401

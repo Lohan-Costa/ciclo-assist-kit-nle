@@ -146,7 +146,7 @@ def ler_resposta(dados: dict[str, Any]) -> dict[str, Any]:
     """Texto do modelo é entrada não confiável: ação fora da lista vira `esperar`."""
     acao = str(dados.get("acao") or "")
     args = dados.get("args") if isinstance(dados.get("args"), dict) else {}
-    explicacao = str(dados.get("explicacao") or "").strip()[:800]
+    explicacao = str(dados.get("explicacao") or "").strip()      # inteira (2026-12-24): o corte em 800 era calado
     if acao not in ACOES:
         explicacao = (explicacao + f" (o conselho veio com uma ação que não existe: {acao!r})").strip()
         acao = "esperar"

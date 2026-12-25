@@ -51,3 +51,22 @@ def test_escalar_mantem_a_ponta_no_lugar():
     menor = C.escalar(img, 0.5)
     assert menor[C.PONTA[1] + 2, C.PONTA[0] + 1, 3] > 100        # a ponta continua onde aponta
     assert menor[..., 3].sum() < img[..., 3].sum() * 0.5
+
+
+def test_o_gesto_que_passou_nao_toca_depois(monkeypatch):
+    """Autor, 2026-12-24: o cursor aparecia indo clicar quando a tela já era outra. O clique saiu sem ele: descarta."""
+    monkeypatch.setattr(C, "ligado", lambda: True)
+    monkeypatch.setattr(C, "_subir", lambda: None)            # um cursor que ainda está nascendo
+    monkeypatch.setattr(C, "ESPERA_S", 0.01)
+    fila = C.queue.Queue()
+    monkeypatch.setattr(C, "_fila", fila)
+    C.clicar(10, 10)
+    assert fila.get_nowait()[5].is_set()
+
+
+def test_a_parte_cara_do_desenho_e_feita_uma_vez():
+    C.desenhar(None, 0)
+    antes = C._camadas.cache_info().misses
+    for k in range(9):
+        C.desenhar(None, k / 8)
+    assert C._camadas.cache_info().misses == antes

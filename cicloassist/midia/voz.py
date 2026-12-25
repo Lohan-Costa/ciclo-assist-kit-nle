@@ -103,6 +103,11 @@ def lapelas_por_correlacao(envs: dict[int, np.ndarray]) -> list[int]:
     if len(chaves) < 2:
         return []
     n = min(len(envs[c]) for c in chaves)
+    # ⛔ Canal parado (pista de reserva em silêncio digital) não tem variância: a correlação dele é NaN, e o `argmin`
+    #    escolhe o NaN — com um canal mudo entre as lapelas, a resposta era "não há lapelas" (2026-12-24).
+    chaves = [c for c in chaves if n and np.ptp(_db(np.asarray(envs[c][:n], float))) > 0]
+    if len(chaves) < 2:
+        return []
     m = np.corrcoef(np.stack([_db(envs[c][:n]) for c in chaves]))
     np.fill_diagonal(m, 2.0)
     # ⛔ Canais iguais são cópias da mistura (medido: correlação 1,00); sem tirá-los o par sai mistura + lapela.

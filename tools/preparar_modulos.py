@@ -21,8 +21,8 @@ from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parents[1]
 
-#: módulo → a lista de pacotes com versões exatas, relativa à pasta dele.
-MODULOS = {"sincronizar": "motor/requirements.txt", "conformar": "requirements.lock"}
+#: módulo → o lock (versões exatas e SHA-256, `tools/lock.py --modulos`), relativo à pasta dele.
+MODULOS = {"sincronizar": "motor/requirements.lock", "conformar": "requirements.lock"}
 CARIMBO = ".deps-instaladas"
 
 
@@ -58,7 +58,8 @@ def preparar(modulo: Path, lista_relativa: str, limpo: bool = False) -> bool:
     """Deixa a venv do módulo pronta. Devolve se precisou mexer nela."""
     lista, venv = modulo / lista_relativa, pasta_da_venv(modulo)
     if not lista.is_file():
-        raise Falhou(f"{modulo.name}: não achei a lista de pacotes {lista}")
+        raise Falhou(f"{modulo.name}: não achei a lista de pacotes {lista}. Sem ela não dá para conferir o que se "
+                     "baixa, e nada foi instalado; copie o Ciclo Assist de novo")
     py = python_da(venv)
     nova = limpo or not funciona(py)
     if nova:
@@ -70,7 +71,10 @@ def preparar(modulo: Path, lista_relativa: str, limpo: bool = False) -> bool:
     if not (nova or precisa_instalar(venv, lista)):
         return False
     print(f"  {modulo.name}: instalando os pacotes (a primeira vez demora)", flush=True)
-    if _rodar([str(py), "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "-r", str(lista)]) != 0:
+    # ⛔ Conferindo o SHA-256 de cada pacote (2026-12-24, CAD-2). E só RODA pronta: instalar um sdist executa o
+    #    `setup.py` dele e baixa as ferramentas de build, que não passam pela conferência.
+    if _rodar([str(py), "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "--require-hashes",
+               "--only-binary=:all:", "-r", str(lista)]) != 0:
         raise Falhou(f"{modulo.name}: o pip falhou ao instalar {lista.name}")
     (venv / CARIMBO).touch()
     return True

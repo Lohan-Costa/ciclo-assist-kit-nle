@@ -83,9 +83,11 @@ def modelo_no_lugar(modelo: Path, destino: Path, midia: Path | None = None) -> d
     import gzip
     import re
     from xml.sax.saxutils import escape
+
+    from ..descompactar import gunzip
     pasta = Path(midia) if midia else MIDIA_DO_MODELO
     dados = Path(modelo).read_bytes()
-    xml = (gzip.decompress(dados) if dados[:2] == b"\x1f\x8b" else dados).decode("utf-8")
+    xml = (gunzip(dados) if dados[:2] == b"\x1f\x8b" else dados).decode("utf-8")
     trocados, faltam = 0, set()
 
     def trocar(m: re.Match) -> str:

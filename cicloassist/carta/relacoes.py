@@ -29,7 +29,7 @@ import json
 import os
 from pathlib import Path
 
-from . import diario, referencias
+from . import diario, rede, referencias
 from .projeto import Projeto
 
 FORMATO = "ciclo-conversao/1"
@@ -127,7 +127,7 @@ def ler_manifesto(pasta: str | Path) -> dict | None:
     p = Path(pasta) / ARQUIVO
     try:
         d = json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
     if not isinstance(d, dict) or d.get("formato") != FORMATO or not isinstance(d.get("pares"), list):
         return None
@@ -166,8 +166,16 @@ def registrar_do_manifesto(proj: Projeto, pasta: str | Path, forma: str, conta=N
             por_arquivo[_anexar._nfc(os.path.abspath(f.get("arquivo") or ""))] = midia
     feitos = []
     for par in m["pares"]:
-        conv = _absoluto(pasta, str((par.get("convertido") or {}).get("arquivo") or ""))
+        if not isinstance(par, dict) or not all(isinstance(par.get(k) or {}, dict) for k in ("convertido", "original")):
+            continue
+        dito = str((par.get("convertido") or {}).get("arquivo") or "")
         orig = str((par.get("original") or {}).get("arquivo") or "")
+        # ⛔ (2026-12-24) o manifesto vem com a pasta dos convertidos: caminho de rede só dentro dela mesma (`rede.py`)
+        if not rede.aceito(dito, [pasta]) or not rede.aceito(orig, [pasta, proj.raiz]):
+            if conta is not None:
+                conta.sem_par.append(f"{dito or orig}: o manifesto aponta para a rede, fora desta pasta")
+            continue
+        conv = _absoluto(pasta, dito)
         if not conv.is_file():
             continue
         imp = (par.get("convertido") or {}).get("impressao")

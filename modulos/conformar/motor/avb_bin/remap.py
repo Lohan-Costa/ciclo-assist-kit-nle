@@ -26,19 +26,81 @@ from .percurso import e_master, por_mob_id, source_clips, timeline, track_de
 log = logging.getLogger("delapraca.avb_bin.remap")
 
 
-def repontar(f, mapa: dict[str, object], alvo=None) -> dict:
+def _taxa(track) -> float | None:
+    """O `edit_rate` da trilha de um master (a unidade do `start_time` de quem aponta para ela), ou None."""
+    try:
+        return float(getattr(getattr(track, "component", None), "edit_rate", None) or 0) or None
+    except (TypeError, ValueError):
+        return None
+
+
+def _br(taxa: float | None) -> str:
+    return f"{taxa:.3f}".replace(".", ",") if taxa else "sem taxa"
+
+
+def recusados(f, mapa: dict[str, object], alvo=None, trechos: dict[str, dict] | None = None,
+              confirmados=()) -> dict[str, str]:
+    """`{chave do master velho: motivo}` do que NÃO se pode repontar com certeza de mostrar o mesmo quadro. Roda antes
+    de `repontar`, com os masters novos já na bin; quem chama tira do mapa e conta ao editor.
+
+    ⛔ (revisão de 2026-12-24) O `start_time` é contado na taxa do MASTER. Trocar só o MobID entre masters de taxas
+    diferentes mantém o número e muda o quadro, calado: o `start` 120 de um daily a 23,976 (5 s) passava a ser 2 s num
+    original a 59,94. A IMAGEM de outra taxa só passa se o editor confirmou (`confirmados`).
+    `trechos` = `{chave: {desloc_s…}}` (`prproj.originais._trecho`): o master velho é um trecho do original, e o In anda
+    com ele. Aí a conta não admite dúvida: as duas taxas conhecidas e iguais, e o trecho cabendo no master novo."""
+    alvo = alvo if alvo is not None else timeline(f)
+    trechos = trechos or {}
+    fora: dict[str, str] = {}
+    if alvo is None:
+        return fora
+    por_id = por_mob_id(f)
+    for sc in source_clips(alvo):
+        velho = por_id.get(str(sc.mob_id))
+        if velho is None or not e_master(velho):
+            continue
+        chave = chave_mob(velho.mob_id)
+        novo = por_id.get(str(mapa.get(chave)))
+        if novo is None or chave in fora:
+            continue
+        onde = (getattr(sc, "track_id", None), getattr(sc, "media_kind", None))
+        tr_velha, tr_nova = track_de(velho, *onde), track_de(novo, *onde)
+        a, b = _taxa(tr_velha), _taxa(tr_nova)
+        trecho = trechos.get(chave)
+        if trecho:
+            if not (a and b) or abs(a - b) > 0.01:
+                fora[chave] = (f"é um trecho do original, mas as taxas não batem (a timeline conta em {_br(a)}, o "
+                               f"original em {_br(b)}): o ponto de entrada não pode ser deslocado com certeza")
+                continue
+            fim = int(getattr(sc, "start_time", 0) or 0) + quadros_do_trecho(trecho, a) + int(sc.length or 0)
+            limite = getattr(getattr(tr_nova, "component", None), "length", None)
+            if limite and fim > int(limite):
+                fora[chave] = f"é um trecho do original, mas passa {fim - int(limite)} quadro(s) do fim dele"
+        elif (a and b and abs(a - b) > 0.01 and chave not in confirmados
+              and "picture" in str(getattr(sc, "media_kind", "")).lower()):
+            fora[chave] = (f"taxa diferente: a timeline conta em {_br(a)}, o arquivo em {_br(b)} — o corte mostraria "
+                           f"outro quadro; confirme na revisão")
+    return fora
+
+
+def quadros_do_trecho(trecho: dict, taxa: float) -> int:
+    return int(float(trecho["desloc_s"]) * taxa + 0.5)
+
+
+def repontar(f, mapa: dict[str, object], alvo=None, trechos: dict[str, dict] | None = None) -> dict:
     """Troca o `mob_id` dos `SourceClip` da timeline conforme `mapa`.
 
     Args:
         mapa: `{chave_mob do master VELHO → MobID novo}`. A chave é a forma normalizada
             de `aaf.masters.chave_mob` (32 bytes em hex), a mesma do resto do motor.
+        trechos: `{chave: trecho}` dos masters que são um TRECHO do original (o render da cor): o `start_time` anda o
+            deslocamento; a duração e o lugar na timeline não mudam. Passe antes por `recusados`.
 
     Returns:
-        `{"repontados": n, "sem_destino": n, "masters_trocados": n}`
+        `{"repontados": n, "sem_destino": n, "masters_trocados": n, "deslocados": n}`
     """
     alvo = alvo if alvo is not None else timeline(f)
     if alvo is None:
-        return {"repontados": 0, "sem_destino": 0, "masters_trocados": 0}
+        return {"repontados": 0, "sem_destino": 0, "masters_trocados": 0, "deslocados": 0}
 
     por_id = por_mob_id(f)
     cont: Counter[str] = Counter()
@@ -53,13 +115,19 @@ def repontar(f, mapa: dict[str, object], alvo=None) -> dict:
         if novo is None:
             cont["sem_destino"] += 1
             continue
+        trecho = (trechos or {}).get(chave)
+        if trecho:
+            taxa = _taxa(track_de(referenciado, getattr(sc, "track_id", None), getattr(sc, "media_kind", None)))
+            sc.start_time = int(getattr(sc, "start_time", 0) or 0) + quadros_do_trecho(trecho, taxa)
+            cont["deslocados"] += 1
         sc.mob_id = novo
         trocados.add(chave)
         cont["repontados"] += 1
 
     resultado = {"repontados": cont["repontados"],
                  "sem_destino": cont["sem_destino"],
-                 "masters_trocados": len(trocados)}
+                 "masters_trocados": len(trocados),
+                 "deslocados": cont["deslocados"]}
     log.info("repontado: %s", resultado)
     return resultado
 

@@ -7,8 +7,39 @@
   var $ = function (id) { return document.getElementById(id); };
   var NOTA = $("nota").textContent;
 
+  /* ⛔ (2026-12-24) SEM tarefa por um tempo: a espera acabou e o `--espera-fim` se perdeu (ele e o `--espera` são dois
+     processos, e num passo curto chegam trocados). A janela dizia "trabalhando" para sempre; agora diz que terminou.
+     ⚠️ A página não consegue FECHAR a janela (sem ponte com o Tauri): quem fecha é o executável. */
+  var SEM_TAREFA_MS = 3000, semDesde = 0;
+  function terminou() {
+    document.body.classList.remove("erro", "parada");
+    $("titulo").textContent = "Terminado";
+    $("relogio").textContent = "";
+    $("etapa").textContent = "O programa já voltou a atender.";
+    $("etapa").title = "";
+    $("trilho").classList.remove("sem-total");
+    $("trilho").firstChild.style.width = "100%";
+    $("nota").textContent = "Pode seguir trabalhando.";
+  }
+
   function pintar(t) {
-    if (!t) { return; }
+    if (!t) {
+      semDesde = semDesde || Date.now();
+      if (Date.now() - semDesde >= SEM_TAREFA_MS) { terminou(); }
+      return;
+    }
+    semDesde = 0;
+    // ⭐ o ERRO (`andamento.avisar_erro`, 2026-12-09): o motivo na frente do editor, sem barra; some sozinha em ~20 s
+    var erro = t.estado === "erro";
+    document.body.classList.toggle("erro", erro);
+    if (erro) {
+      $("titulo").textContent = "⚠️ " + (t.titulo_da_espera || t.titulo || "Não deu certo");
+      $("relogio").textContent = "";
+      $("etapa").textContent = t.motivo || "erro sem motivo";
+      $("etapa").title = t.motivo || "";
+      $("nota").textContent = "O que já tinha entrado ficou no projeto. O detalhe está na Carta. Esta janela some sozinha.";
+      return;
+    }
     var parada = t.estado === "andando" && t.parada_ha > PARADA_S;
     document.body.classList.toggle("parada", parada);
     $("titulo").textContent = t.titulo_da_espera || t.titulo || "A Carta está trabalhando";

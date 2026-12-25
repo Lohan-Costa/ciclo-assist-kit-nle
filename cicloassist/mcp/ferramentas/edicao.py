@@ -31,7 +31,7 @@ from pathlib import Path
 from ...avid import timeline_do_editor as TE
 from ...avid.atributos import copiar_bin   # copy2 + o estado da bin no Mac
 from ...avid.bins import bins_do_projeto
-from ...avid.mcapi import TEMPO_DE_ARQUIVO_S, McApiErro, MediaComposer, mob_id_da_api
+from ...avid.mcapi import TEMPO_DE_ARQUIVO_S, McApiErro, McApiFechado, McApiSemResposta, MediaComposer, mob_id_da_api
 from ... import nle as _nle
 from ..registro import AMBOS, ferramenta
 
@@ -253,6 +253,11 @@ def editar_timeline(sequencia: str, operacoes: list, porque: str = "", bin: str 
     try:
         with MediaComposer() as mc:
             mc._chamar("CloseBin", _timeout=TEMPO_DE_ARQUIVO_S, bin_path=relativo)
+    except (McApiFechado, McApiSemResposta) as e:
+        # ⛔ Prazo, diálogo ou MC fechado NÃO é "já estava fechada" (2026-12-24): com a bin aberta, o MC gravaria por
+        #    cima da edição. O arquivo ainda não foi tocado.
+        return {"erro": f"não consegui confirmar que a bin {caminho.stem} fechou, e por isso não editei nada: {e} "
+                        f"Se a bin tiver fechado na tela, é só reabri-la."}
     except McApiErro as e:
         log.debug("CloseBin de %s: %s", relativo, e)      # fechada já é o normal
 

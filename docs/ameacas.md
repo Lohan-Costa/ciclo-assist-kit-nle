@@ -7,6 +7,12 @@ Este documento existe para que as escolhas de segurança estejam **escritas e co
 e para que o que **não** está protegido esteja dito em voz alta. Cada item diz o que
 fazemos, o que sobra, e onde a evidência está.
 
+> ⭐⭐ **Atualização 2026-12-12 — as trocas entre ilhas.** Este documento é da era de uma máquina e um painel dentro do
+> MC. A Carta na rede, a porta 7824 para agentes, o MCP `ciclo-carta`, o supervisor e o kit público foram atacados no
+> vermelho × azul de 12/12: `docs/seguranca/2026-12-12-vermelho-azul-ilhas.md` (o que foi achado, consertado e o que
+> virou proposta). Em resumo: a 7824 confere o `Host`; caminho de rede escrito na Carta não é tocado; JSON fundo não
+> derruba; o ffprobe recebe `file:`; desde 13/12 cada porta prova que é do app antes de ser adotada ou de receber o token (P1).
+
 ---
 
 ## ⭐⭐ 1. O material do cliente sai da máquina
@@ -220,7 +226,17 @@ Dito em voz alta, porque a ausência é a parte que se esquece:
   processo local dirige o MC sem credencial. É propriedade do produto da Avid, não escolha
   nossa, e não temos como mudá-la. Somos cliente dele, nunca ponte: nada nosso escuta na
   rede.
-- **Cadeia de suprimentos.** ✅ **Resolvido em 2026-09-10.** `requirements.lock` traz 36
+- **Cadeia de suprimentos.** ✅ Resolvido na raiz em 2026-09-10 e **nos módulos e no modelo
+  de imagem só em 2026-12-24**: este documento dava tudo por resolvido, e o pen test achou
+  que não estava. O que faltava:
+  - as venvs do Conformar e do Sincronizar instalavam por listas **sem hash**. Agora cada uma
+    tem o seu `requirements.lock` com SHA-256, e o `tools/preparar_modulos.py` instala com
+    `--require-hashes` e só rodas prontas;
+  - sem o lock, `instalar.ps1` e `dev.ps1` caíam na lista solta. Agora param;
+  - o `mobilenetv2-12.onnx` vinha da ponta do ramo `main`, conferido só pelo tamanho. Agora a
+    URL é de um commit e o SHA-256 está no código; o arquivo que não bate é recusado.
+
+  O `requirements.lock` da raiz traz 36
   pacotes com versão exata **e o SHA-256 de cada distribuição publicada** (535 linhas). O
   pip entra em modo de verificação e recusa qualquer arquivo cujo hash não bata.
 
@@ -234,7 +250,7 @@ Dito em voz alta, porque a ausência é a parte que se esquece:
   ⬜ **O que ainda é decisão humana:** adotar versão nova. Uma publicada há poucos dias não
   passou pelo escrutínio da comunidade, e o hash garante *que é o arquivo publicado*, não
   *que o arquivo publicado é confiável*.
-- **Os modelos de ASR**, baixados do Hugging Face no primeiro uso.
+- **Os modelos de ASR**, baixados do Hugging Face no primeiro uso, **sem hash nosso**.
 - **macOS.** Todo o produto foi medido no Windows.
 
 ---
@@ -244,6 +260,9 @@ Dito em voz alta, porque a ausência é a parte que se esquece:
 | # | o quê | por quê |
 |---|---|---|
 | 1 | **Dizer na página de vendas** que o material vai para a Anthropic | §1 — no instalador já está; na venda, não |
-| 2 | ~~`requirements.lock` com hash~~ ✅ feito e conferido por adulteração | cadeia de suprimentos |
+| 2 | ~~`requirements.lock` com hash~~ ✅ raiz em 10/09; módulos e modelo de imagem em 24/12 | cadeia de suprimentos |
 | 3 | ~~Decidir sobre o arquivo de log~~ ✅ feito: 7 dias, sem o texto da conversa | §7 |
 | 4 | ~~Exercitar o login de primeira vez~~ ✅ feito via `CLAUDE_CONFIG_DIR` isolado | ADR 0006 |
+| 5 | ~~**O impostor de porta** (P1 de 12/12)~~ ✅ 13/12: a prova de identidade nas três portas, pilotada | `docs/seguranca/2026-12-12-vermelho-azul-ilhas.md` |
+| 6 | **O portão na porta para agentes** (P2 de 12/12): mantido (13/12) — nada pela porta destrói; a trava é a permissão do Claude Code | idem |
+| 7 | **A assinatura da Carta** (P3 de 12/12): adiada (13/12) | idem |

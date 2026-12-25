@@ -47,6 +47,10 @@ def _rate(fps: float) -> tuple[int, str]:
 
 
 def _tc_quadros(tc: str, base: int, df: bool) -> int:
+    """O rótulo → quadros. `df` só para o TC de um ARQUIVO (ou o inicial da sequência). ⛔ (revisão de 2026-12-24) O
+    `timeline_tc_in` dos segmentos NUNCA é drop-frame: o leitor o escreve contando NON-DROP desde o começo da timeline
+    (`frames_to_tc`), mesmo numa sequência DF. Lido como DF ele perdia 2 quadros por minuto (4 em 59,94): os planos do
+    minuto 1 em diante se encavalavam no xmeml. Quem lê o segmento passa `False`."""
     hh, mm, ss, ff = (int(x) for x in tc.replace(";", ":").split(":"))
     total = ((hh * 60 + mm) * 60 + ss) * base + ff
     if df:

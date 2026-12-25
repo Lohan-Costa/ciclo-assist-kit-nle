@@ -1,0 +1,41 @@
+{
+ "avisos": [
+  {
+   "aviso": "Avid Media Composer Activation",
+   "app": "msg_clicar",
+   "olho": "trial (extra)",
+   "pronto_depois_do_app_s": 1.51,
+   "distancia_px": 1
+  },
+  {
+   "aviso": "Avid Media Composer",
+   "app": "msg_clicar",
+   "olho": "licença: internet, 2ª variante (extra)",
+   "pronto_depois_do_app_s": 0.83,
+   "distancia_px": 0
+  },
+  {
+   "aviso": "Avid Media Composer",
+   "app": "tecla",
+   "olho": "sair do MC",
+   "pronto_depois_do_app_s": 0.34
+  }
+ ],
+ "apontou_sem_aviso": [],
+ "leituras": 88,
+ "da_mudanca_a_leitura_s": [
+  0.51,
+  1.6
+ ],
+ "sonda": {
+  "monitores": [
+   "{X=0,Y=0,Width=1920,Height=1080}",
+   "{X=1920,Y=-527,Width=1920,Height=1080}"
+  ],
+  "segundos": 59.8018248,
+  "cpu_s": 33.484375,
+  "quadros": 378,
+  "ram_mb": 369,
+  "fim": true
+ }
+}

@@ -80,8 +80,7 @@ def pedir(caminho: str, corpo: dict | None = None, prazo: float = PRAZO_S) -> di
                               + (f": {detalhe}" if detalhe else ""), detalhe) from None
     except (urllib.error.URLError, OSError) as e:
         raise DelaPracaIndisponivel(
-            f"o De Lá Pra Cá não respondeu em {URL} ({e}). A janela do Ciclo Assist sobe o "
-            f"serviço dele com a aba Conformar; ela está aberta?") from None
+            f"o De Lá Pra Cá (o motor do Conformar) não respondeu em {URL} ({e})") from None
     try:
         return json.loads(bruto.decode("utf-8") or "{}")
     except ValueError:
@@ -98,8 +97,67 @@ def saude() -> dict[str, Any]:
         raise DelaPracaFalhou(f"o De Lá Pra Cá recusou /health (HTTP {e.code})") from None
     except (urllib.error.URLError, OSError, ValueError) as e:
         raise DelaPracaIndisponivel(
-            f"o De Lá Pra Cá não respondeu em {URL} ({e}). A janela do Ciclo Assist sobe o "
-            f"serviço dele com a aba Conformar; ela está aberta?") from None
+            f"o De Lá Pra Cá (o motor do Conformar) não respondeu em {URL} ({e})") from None
+
+
+def comando_do_motor() -> list[str] | None:
+    """O motor do Conformar (o De Lá Pra Cá, 7823) como o app o sobe (`app/src-tauri/src/lib.rs`, `Modulo::Conformar`),
+    sem `--app`/`--pai` e com `--nao-sair-com-o-mc` (sem o MC aberto ele não pode se fechar sozinho). None = não instalado."""
+    import os  # noqa: PLC0415
+    from pathlib import Path  # noqa: PLC0415
+    raiz = Path(__file__).resolve().parents[1] / "modulos" / "conformar"
+    py = raiz / (".venv-win/Scripts/python.exe" if os.name == "nt" else ".venv/bin/python")
+    main = raiz / "plugins" / "media-composer" / "servico" / "main.py"
+    return [str(py), str(main), "--nao-sair-com-o-mc"] if py.is_file() and main.is_file() else None
+
+
+def subir_motor(prazo: float = 45.0) -> bool:
+    """⭐ O motor do Conformar SEM a janela do app (autor, 2026-12-09, depois da aula: "a única coisa que precisei fazer
+    foi abrir o Ciclo Assist pro Claude acessar o motor de conformar — seria bom subir esse motor sem chamar a
+    interface"). Sobe solto (sobrevive a quem o chamou, como o app faria) e espera o `/health`. True = no ar."""
+    import os  # noqa: PLC0415
+    import subprocess  # noqa: PLC0415
+    import time  # noqa: PLC0415
+    try:
+        saude()
+        return True
+    except (DelaPracaIndisponivel, DelaPracaFalhou):
+        pass
+    cmd = comando_do_motor()
+    if not cmd:
+        return False
+    try:
+        from .servico import config as _config  # noqa: PLC0415
+        logs = _config.pasta() / "logs"
+        logs.mkdir(parents=True, exist_ok=True)
+        saida = open(logs / "sem_janela_conformar.log", "ab")
+    except OSError:
+        saida = subprocess.DEVNULL
+    amb = dict(os.environ, PYTHONIOENCODING="utf-8")
+    extra = ({"creationflags": 0x0800_0000 | 0x0000_0200} if os.name == "nt"      # sem console, grupo próprio
+             else {"start_new_session": True})
+    subprocess.Popen(cmd, cwd=str(os.path.dirname(os.path.dirname(cmd[1]))), env=amb, stdin=subprocess.DEVNULL,
+                     stdout=saida, stderr=subprocess.STDOUT, **extra)
+    fim = time.monotonic() + prazo
+    while time.monotonic() < fim:
+        try:
+            saude()
+            return True
+        except (DelaPracaIndisponivel, DelaPracaFalhou):
+            time.sleep(0.5)
+    return False
+
+
+def garantir(relatar: Callable[[str, float | None, str], None] | None = None) -> dict[str, Any]:
+    """`saude()`, e com o motor fora do ar, SOBE e confere de novo. Levanta `DelaPracaIndisponivel` só se não subir."""
+    try:
+        return saude()
+    except DelaPracaIndisponivel as e:
+        if relatar:
+            relatar("subindo o motor do Conformar (De Lá Pra Cá)", None, "")
+        if not subir_motor():
+            raise DelaPracaIndisponivel(f"{e} — e não consegui subi-lo (ver logs/sem_janela_conformar.log)") from None
+        return saude()
 
 
 def resolve_aberto() -> str:

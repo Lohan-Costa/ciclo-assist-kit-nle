@@ -31,8 +31,11 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import math
 import subprocess
+import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -47,6 +50,8 @@ MARGEM_DB = 3.0
 #: A janela do envelope de energia. 50 ms: uma sílaba tem ~200 ms; a fala mais curta que importa ("Ação"), ~400.
 JANELA_S = 0.05
 TAXA = 16000
+#: Quanto se espera sem o ffmpeg entregar som nenhum. É prazo de PARADA, não de duração (`cortes.PRAZO_SEM_QUADRO_S`).
+PRAZO_SEM_SOM_S = 120.0
 #: Abaixo disto (dBFS) o canal está calado nesta fala — não disputa (canal de reserva gravando ruído).
 PISO_DB = -70.0
 
@@ -143,11 +148,20 @@ def _streams(arquivo: str) -> list[int]:
         raise MedicaoFalhou("o ffprobe não foi encontrado nesta máquina")
     try:
         r = subprocess.run([ffprobe, "-v", "error", "-select_streams", "a", "-show_entries",
-                            "stream=channels", "-of", "csv=p=0", arquivo],
+                            "stream=channels", "-of", "csv=p=0", "file:" + os.path.abspath(str(arquivo))],
                            capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError) as e:
         raise MedicaoFalhou(f"não consegui sondar {arquivo}: {e}") from e
     return [int(x) for x in r.stdout.split() if x.strip().isdigit()]
+
+
+def _duracao(arquivo: str) -> float:
+    """A duração que o contêiner declara; 0 quando não dá para saber."""
+    from . import identidade as _identidade  # noqa: PLC0415 — só na falha
+    try:
+        return float(_identidade.sondar(arquivo).get("duracao_s") or 0)
+    except (_identidade.IdentidadeErro, OSError):
+        return 0.0
 
 
 def _envelope_do_stream(ffmpeg: str, arquivo: str, stream: int, canais: int,
@@ -167,10 +181,28 @@ def _envelope_do_stream(ffmpeg: str, arquivo: str, stream: int, canais: int,
     partes: list[Any] = []
     resto = b""
     assert p.stdout is not None
+
+    # ⛔ O cão de guarda de `cortes._passada`, que faltava aqui (2026-12-24): esta leitura não
+    #    tinha prazo, e um volume de rede que some deixava a fila "correndo" para sempre.
+    parado = threading.Event()
+    ultimo = [time.monotonic()]
+    travou: list[bool] = []
+
+    def vigiar() -> None:
+        while not parado.wait(min(1.0, PRAZO_SEM_SOM_S / 4)):
+            if time.monotonic() - ultimo[0] > PRAZO_SEM_SOM_S:
+                travou.append(True)
+                p.kill()
+                return
+
+    threading.Thread(target=vigiar, daemon=True).start()
     while True:
-        lido = p.stdout.read(bloco)
+        # ⚠️ `read1`, e não `read`: `read` só volta com o bloco CHEIO (10 s de som), e o cão
+        #    mataria quem entrega devagar, mas entrega.
+        lido = p.stdout.read1(bloco)
         if not lido:
             break
+        ultimo[0] = time.monotonic()
         dados = resto + lido
         uteis = len(dados) // (por_janela * canais * 2) * (por_janela * canais * 2)
         resto = dados[uteis:]
@@ -178,11 +210,31 @@ def _envelope_do_stream(ffmpeg: str, arquivo: str, stream: int, canais: int,
             a = np.frombuffer(dados[:uteis], np.int16).astype(np.float32) / 32768.0
             a = a.reshape(-1, por_janela, canais)
             partes.append((a * a).mean(axis=1))          # [janelas, canais]
-    if p.wait(timeout=60) != 0 and not partes:
+    parado.set()
+    p.stdout.close()
+    try:
+        saida = p.wait(timeout=60)
+    except subprocess.TimeoutExpired as e:
+        p.kill()
+        raise MedicaoFalhou(f"o ffmpeg não terminou de ler {Path(arquivo).name}") from e
+    if travou:
+        raise MedicaoFalhou(f"o ffmpeg travou lendo o som de {Path(arquivo).name} (nada em "
+                            f"{PRAZO_SEM_SOM_S:.0f} s); o volume pode ter saído do ar")
+    if saida != 0 and not partes:
         raise MedicaoFalhou(f"o ffmpeg não conseguiu ler o som de {Path(arquivo).name}")
     if not partes:
         return [[] for _ in range(canais)]
     env = np.concatenate(partes, axis=0)
+    if saida != 0:
+        # ⛔ Som pela metade virava envelope inteiro: as falas do fim ficavam sem canal, com
+        #    cara de "ninguém falou". ⚠️ Erro só no fim é comum em arquivo bom: decide a
+        #    duração, não o código de saída.
+        lidos, inteiro = len(env) * janela_s, _duracao(arquivo)
+        if lidos < inteiro - max(1.0, inteiro * 0.02):
+            raise MedicaoFalhou(f"o ffmpeg parou em {lidos:.0f} s de {inteiro:.0f} s do som "
+                                f"de {Path(arquivo).name}")
+        log.warning("o ffmpeg saiu com erro no som de %s, com %.0f s lidos; aceito",
+                    Path(arquivo).name, lidos)
     return [env[:, c].tolist() for c in range(canais)]
 
 

@@ -161,3 +161,36 @@ def test_sem_conta_a_fila_para_no_primeiro_lote_com_a_frase(tmp_path, monkeypatc
     densidade._rodar_a_fila(tmp_path, monkeypatch, "macro")
     assert vistos == {"estado": "erro", "erro": M.SEM_CONTA}
     assert len(chamadas) == 1
+
+
+def test_limite_de_uso_vira_frase_com_a_hora_que_volta():
+    """MEDIDO no PRODUCAO-P (2026-12-06): no limite de 5 h o CLI responde a frase no lugar do modelo."""
+    frase = M.limite_de_uso("You've hit your 5-hour limit · resets 6:30pm (America/Sao_Paulo)")
+    assert "limite de uso" in frase and "6:30pm (America/Sao_Paulo)" in frase
+    assert M.limite_de_uso('{"a": "um JSON normal"}') == ""
+    assert M.limite_de_uso("") == ""
+
+
+def test_limite_de_uso_para_a_decupagem_em_vez_de_virar_json_invalido(tmp_path, monkeypatch):
+    """Antes: "o modelo não respondeu em JSON" e a fila seguia (174 turnos falhos). Agora: LimiteDeUso, que é SemConta e
+    portanto PARA a fila (rotas repassa SemConta)."""
+    if sys.platform == "win32":
+        pytest.skip("o dublê é um script de shell")
+    from cicloassist.motor import decupador as D
+    script = tmp_path / "claude"
+    script.write_text("""#!/bin/sh
+echo '{"type":"assistant","message":{"content":[{"type":"text","text":"You have hit your 5-hour limit · resets 6:30pm (America/Sao_Paulo)"}]}}'
+echo '{"type":"result","subtype":"success","is_error":true,"result":"You have hit your 5-hour limit · resets 6:30pm (America/Sao_Paulo)"}'
+""", encoding="utf-8")
+    script.chmod(script.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setattr(D, "achar_o_cli", lambda: str(script))
+    with pytest.raises(D.LimiteDeUso) as e:
+        D.decupar([("a" * 64, "A001_C003")], "http://127.0.0.1:1/mcp/x", timeout_s=30)
+    assert isinstance(e.value, D.SemConta) and "volta 6:30pm" in str(e.value)
+
+
+def test_login_expirado_tambem_e_sem_conta():
+    """PRODUCAO-P (2026-12-22): o login do app expirou e a decupagem dizia "não respondeu em JSON"."""
+    from cicloassist.motor import claude as M
+    assert M.frase_do_erro("Your login reached its time limit. Sign in again.") == M.SEM_CONTA
+    assert M.frase_do_erro("You've hit your 5-hour limit · resets 6:30pm") != M.SEM_CONTA

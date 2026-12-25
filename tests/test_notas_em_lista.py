@@ -24,6 +24,17 @@ from cicloassist.midia import inventario as I
 from .test_inventario import midia_de_imagem
 
 
+def _consertar_quadros():
+    """Pelo caminho: `from tools import …` pegava o `tools` do Conformar, se outro teste o carregasse antes (2026-12-24)."""
+    import importlib.util
+    from pathlib import Path
+    arq = Path(__file__).resolve().parents[1] / "tools" / "consertar_quadros.py"
+    spec = importlib.util.spec_from_file_location("consertar_quadros_do_teste", arq)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
 def test_a_lista_crua_e_lida_como_as_notas(tmp_path):
     m = midia_de_imagem(tmp_path)
     nota = {"trecho": "A001_C003", "escopo": "midia", "descricao": "close"}
@@ -55,10 +66,7 @@ def test_lixo_dentro_da_lista_nao_vira_nota(tmp_path):
 def test_o_consertar_quadros_grava_o_formato_que_ler_notas_espera(tmp_path, monkeypatch):
     """⭐ O GRAVADOR, que é a causa. Sem este teste o conserto do leitor esconderia o
     defeito, e a próxima rodada da ferramenta reintroduziria arquivos quebrados."""
-    import sys
-
-    sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[1]))
-    from tools import consertar_quadros as CQ
+    CQ = _consertar_quadros()
 
     m = midia_de_imagem(tmp_path)
     m.anotar({"trecho": "A001_C003", "escopo": "midia", "descricao": "close"})
@@ -82,10 +90,7 @@ def test_o_consertar_quadros_nao_joga_fora_o_que_veio_DEPOIS_do_conserto(tmp_pat
     a assinatura do editor**. MEDIDO nesta máquina em 2026-09-22: as mesmas 17 mídias,
     agora com 234 quadros bons e 13 decupagens boas.
     """
-    import sys
-
-    sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[1]))
-    from tools import consertar_quadros as CQ
+    CQ = _consertar_quadros()
 
     m = midia_de_imagem(tmp_path)
     m.anotar({"trecho": "A001_C003", "escopo": "midia", "descricao": "close",

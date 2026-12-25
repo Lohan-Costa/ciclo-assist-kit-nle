@@ -88,6 +88,17 @@ def busca_confiavel(video: Path | str) -> bool:
         return True
 
 
+def _rodar(comando: list[str], prazo: float,
+           video: Path | str) -> "subprocess.CompletedProcess[bytes]":
+    """⛔ 2026-12-24: o prazo vencido vira `ExtracaoFalhou`, que todo chamador trata. A
+    `TimeoutExpired` crua passava por todos eles e parava a fila numa mídia só."""
+    try:
+        return subprocess.run(comando, capture_output=True, timeout=prazo)
+    except subprocess.TimeoutExpired as e:
+        raise ExtracaoFalhou(
+            f"o ffmpeg passou de {prazo:.0f} s lendo {Path(video).name}") from e
+
+
 def _em_ordem(video: Path | str, posicoes: list[int], largura: int,
               qualidade: int) -> dict[int, bytes]:
     """Os quadros pedidos, decodificando do começo até o último deles. UMA passada.
@@ -108,7 +119,7 @@ def _em_ordem(video: Path | str, posicoes: list[int], largura: int,
         "-frames:v", str(len(set(posicoes))),
         "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1",
     ]
-    r = subprocess.run(comando, capture_output=True, timeout=1200)
+    r = _rodar(comando, 1200, video)
     if r.returncode != 0 or not r.stdout:
         erro = (r.stderr or b"").decode("utf-8", "replace").strip()
         raise ExtracaoFalhou(
@@ -196,7 +207,7 @@ def extrair(
         "-f", "image2pipe", "-vcodec", "mjpeg",
         "pipe:1",
     ]
-    resultado = subprocess.run(comando, capture_output=True, timeout=120)
+    resultado = _rodar(comando, 120, video)
 
     if resultado.returncode != 0 or not resultado.stdout:
         erro = (resultado.stderr or b"").decode("utf-8", "replace").strip()

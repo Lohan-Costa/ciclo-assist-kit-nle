@@ -33,7 +33,7 @@ from typing import Any
 
 from ..midia import decupagem as _decupagem
 from ..midia import intencao as _intencao
-from .claude import SEM_CONTA, MotorIndisponivel, _ambiente_do_cli, achar_o_cli, frase_do_erro
+from .claude import SEM_CONTA, MotorIndisponivel, _ambiente_do_cli, achar_o_cli, frase_do_erro, limite_de_uso, no_lugar_do_modelo
 
 log = logging.getLogger("cicloassist.motor.decupador")
 
@@ -234,6 +234,11 @@ class DecupagemFalhou(RuntimeError):
 class SemConta(DecupagemFalhou):
     """⭐ O Ciclo Assist não está conectado a uma conta Claude (2026-11-07): nenhum lote vai dar certo, e a fila para com
     a frase que manda à seção Conta — antes cada lote falhava como "o modelo não respondeu em JSON", calado."""
+
+
+class LimiteDeUso(SemConta):
+    """⛔ A assinatura chegou ao limite de uso (medido 2026-12-06): como sem conta, NENHUM lote vai dar certo até a hora
+    que o CLI diz — a fila para (é `SemConta`, que a fila já repassa) com a frase de quando volta."""
 
 
 def _uma_nota(dados: dict[str, Any]) -> dict[str, Any] | None:
@@ -732,7 +737,7 @@ def decupar(
         do_assistente: list[str] = []
         do_result = ""
         uso: dict[str, Any] = {}
-        veio_o_result = False
+        veio_o_result = deu_erro = False
         try:
             for linha in processo.stdout:
                 linha = linha.strip()
@@ -749,6 +754,7 @@ def decupar(
                 elif evento.get("type") == "result":
                     veio_o_result = True
                     uso = _uso_do_result(evento)
+                    deu_erro = bool(evento.get("is_error"))
                     if evento.get("result"):
                         do_result = str(evento["result"])
             processo.wait(timeout=timeout_s)
@@ -770,8 +776,11 @@ def decupar(
             raise DecupagemFalhou(f"o Claude encerrou sem responder: {motivo[-400:]}")
 
     # ⭐ Sem conta, o CLI responde "Not logged in · Please run /login" no lugar do modelo (medido 2026-11-07).
-    if frase_do_erro(do_result or "\n".join(do_assistente)) == SEM_CONTA:
-        raise SemConta(SEM_CONTA)
+    # ⛔ Só quando foi o CLI que respondeu (2026-12-24): a descrição de um plano pode citar "session expired".
+    if do_cli := no_lugar_do_modelo(do_result or "\n".join(do_assistente), deu_erro):
+        if frase_do_erro(do_cli) == SEM_CONTA:
+            raise SemConta(SEM_CONTA)
+        raise LimiteDeUso(limite_de_uso(do_cli))
     # O `result` é a resposta final já consolidada; os blocos do assistente são o plano B
     # para quando ele vier vazio.
     dados = _json_da_resposta(do_result or "\n".join(do_assistente))

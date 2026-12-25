@@ -6,19 +6,41 @@
 <!--
   O LOADER da ponte do Premiere (invisível): acha o serviço e navega para /premiere/ponte, a página servida
   que atende os pedidos da janela do app. Molde: o De Lá Pra Cá.
-  `mode: "no-cors"` na sondagem: a página vem de file:// e o serviço não libera CORS para essa origem (que
-  qualquer arquivo local apresenta). A resposta opaca só diz que o serviço está vivo, e basta.
+  CAD-1 (2026-12-24): "vivo" não basta. Antes de navegar, o serviço PROVA que é o Ciclo Assist: responde a um
+  desafio sorteado aqui com o `plugin-token`, que esta página lê do disco (`prova.js`). O serviço libera a leitura
+  para file:// só da prova, não do resto da /saude. Sem token lido ou sem prova certa: não conecta, e o motivo vai
+  para o app (Integrações), o console e o corpo da página.
   Serviço fora: tenta de novo, para sempre (o app pode abrir depois do Premiere).
 -->
 </head>
 <body>
+<script src="prova.js"></script>
 <script>
 "use strict";
 var SERVICO = "http://127.0.0.1:7824";
 function procurar() {
-  fetch(SERVICO + "/saude", { cache: "no-store", mode: "no-cors" })
-    .then(function () { window.location.replace(SERVICO + "/premiere/ponte"); })
-    .catch(function () { setTimeout(procurar, 3000); });
+  var desafio = CicloProva.desafio();
+  fetch(SERVICO + "/saude?desafio=" + desafio, { cache: "no-store" })
+    .then(function (r) { return r.json(); })
+    .then(function (s) {
+      return CicloProva.lerToken(window.__adobe_cep__).then(function (token) {
+        if (!s || s.prova !== CicloProva.sha256(token + ":" + desafio + ":" + SERVICO.split(":").pop())) {
+          // a PORTA entra na prova: sem ela, outro motor do app respondia por quem ocupasse a 7824 (repasse)
+          throw CicloProva.recusa("prova", "quem atende a porta não provou ser o Ciclo Assist");
+        }
+        window.location.replace(SERVICO + "/premiere/ponte");
+      });
+    })
+    .catch(function (e) {
+      if (e && e.motivo) { recusar(e); }
+      setTimeout(procurar, 3000);
+    });
+}
+function recusar(e) {
+  console.warn("Ciclo Assist: " + e.message);
+  document.body.setAttribute("data-recusa", e.message);
+  fetch(SERVICO + "/premiere/ponte/recusou", { method: "POST", mode: "no-cors",
+    body: JSON.stringify({ motivo: e.motivo, codigo: e.codigo }) }).catch(function () {});
 }
 procurar();
 </script>

@@ -36,7 +36,7 @@ def alvo(proj: Projeto, id_: str) -> tuple[str, int, str, Fraction | None] | Non
     from .vista import _fps, _letras_por_rotulo, traduzir
     refs = {d["id"]: d for _, d in _refs.todas(proj)}
     itens = {d["id"]: d for _, d in _itens.todos(proj)}
-    quadro = None
+    quadro, grade = None, None
     d = itens.get(id_)
     for _ in range(8):                                    # desce as camadas até uma mídia
         if d is None:
@@ -47,6 +47,7 @@ def alvo(proj: Projeto, id_: str) -> tuple[str, int, str, Fraction | None] | Non
         primeiro = next((l for l in lugares if l.get("imagem", True)), lugares[0])
         if quadro is None:
             quadro = int(d.get("entrada_q") or primeiro.get("inicio_q") or primeiro.get("entrada_q") or 0)
+            grade = _itens.taxa_do_item(d) if d.get("tipo") == "sincronizado" else None
         if primeiro.get("midia"):
             id_ = primeiro["midia"]
             break
@@ -55,6 +56,8 @@ def alvo(proj: Projeto, id_: str) -> tuple[str, int, str, Fraction | None] | Non
     if ref is None:
         return None
     ident = ref.get("identidade") or {}
+    if quadro and grade and _fps(ident):                  # do quadro do item para o da câmera (2026-12-24)
+        quadro = round(quadro * _fps(ident) / grade)
     letras = _letras_por_rotulo()
     for f in diario.formas(proj).get(id_, []):
         c = traduzir(f, letras)

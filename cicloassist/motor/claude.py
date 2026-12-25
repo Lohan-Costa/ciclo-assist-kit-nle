@@ -14,6 +14,7 @@ aqui criaria um estado que a fase 4 teria de desfazer.
 from __future__ import annotations
 
 import json
+import re
 import logging
 import os
 import shutil
@@ -85,11 +86,47 @@ SEM_CONTA = ("O Ciclo Assist ainda não está conectado a uma conta Claude. Abra
              "Entrar: o login abre no navegador, e na volta é só perguntar de novo.")
 
 
+#: ⛔ MEDIDO no PRODUCAO-P (2026-12-06, CLI com assinatura): no limite de uso o CLI responde "You've hit your 5-hour
+#: limit · resets 6:30pm (America/Sao_Paulo)" NO LUGAR do modelo, com `result` normal — e a fila lia "não respondeu em
+#: JSON" e seguia: 174 turnos falhos em 1,5 s cada, até o fim da fila. Agora é parada, com a hora em que volta.
+_LIMITE = re.compile(r"hit your .*limit|usage limit|rate limit", re.I)
+
+
+def limite_de_uso(texto: str, depois: str = "A fila parou aqui; o que já foi feito está guardado, e rodar de novo "
+                                            "continua de onde parou.") -> str:
+    """A frase para o editor quando a assinatura chegou ao limite de uso; "" quando não é isso.
+    `depois`: o que fazer, que na fila e no chat são coisas diferentes."""
+    t = (texto or "").strip()
+    if not t or len(t) > 300 or not _LIMITE.search(t):
+        return ""
+    volta = re.search(r"resets\s+([^·\n]+)", t)
+    return ("A assinatura do Claude chegou ao limite de uso" + (f" (volta {volta.group(1).strip()})" if volta else "")
+            + ". " + depois)
+
+
+#: ⛔ MEDIDO no PRODUCAO-P (2026-12-22): o login do app EXPIROU e o CLI respondeu "login reached its time limit" no lugar
+#: do modelo — sem "/login" nem "Not logged in" —, e a decupagem lia "o modelo não respondeu em JSON".
+_CONTA_EXPIRADA = re.compile(r"login reached its time limit|token (has )?expired|session (has )?expired", re.I)
+
+
 def frase_do_erro(texto: str) -> str:
     """O erro do CLI na língua do editor, quando o conhecemos; senão, como veio."""
-    if "Not logged in" in texto or "/login" in texto or "authentication_failed" in texto:
+    if ("Not logged in" in texto or "/login" in texto or "authentication_failed" in texto
+            or _CONTA_EXPIRADA.search(texto or "")):
         return SEM_CONTA
     return texto
+
+
+def no_lugar_do_modelo(texto: str, erro: bool = False) -> str:
+    """O texto CRU do CLI quando foi ELE quem respondeu, e não o modelo (sem conta, limite de uso); "" se é resposta.
+
+    ⛔ MEDIDO em 2026-12-24: as frases eram procuradas na resposta INTEIRA, e uma nota de decupagem com "session expired"
+    (um aviso filmado na tela do notebook) parava a fila dizendo que o editor estava sem conta. ⇒ Só vale quando o CLI
+    marcou erro, ou quando o texto é curto e não tem JSON: a frase dele é uma linha."""
+    t = (texto or "").strip()
+    if not t or not (erro or (len(t) <= 300 and "{" not in t)):
+        return ""
+    return t if frase_do_erro(t) == SEM_CONTA or limite_de_uso(t) else ""
 
 
 def _janela_do_mac(modelo: str) -> int:
@@ -298,8 +335,14 @@ class MotorIndisponivel(RuntimeError):
 
 
 def achar_o_cli() -> str:
-    """⚠️ Pelo `binarios.achar`, e não `shutil.which`: ver o porquê lá (PATH do launcher)."""
-    caminho = _binarios.achar("claude")
+    """⚠️ Pelo `binarios`, e não `shutil.which`: ver o porquê lá (PATH do launcher; o `.cmd` do npm, recusado)."""
+    caminho, recusado = _binarios.achar_o_claude()
+    if recusado:
+        raise MotorIndisponivel(
+            f"O Claude Code desta máquina foi instalado pelo npm ({recusado}), e o Ciclo Assist não usa essa "
+            "instalação: por ela o Windows descarta as proteções que limitam o que o Claude pode fazer. "
+            "Instale o Claude Code pelo instalador (https://claude.com/claude-code) e abra o Ciclo Assist de novo."
+        )
     if not caminho:
         raise MotorIndisponivel(
             "O Claude Code não foi encontrado nesta máquina (procurei "

@@ -114,6 +114,53 @@ def ganho_de_clipe(s: dict) -> dict | None:
     return {"name": "Audio Gain", "category": "gain", "reproducible": True, "params": {"level_num": _level(db)}}
 
 
+def _deslocar(s: dict, arq: str, trecho: dict | None) -> None:
+    """O plano `s` passa a contar desde o começo do ORIGINAL `arq`, quando o arquivo do projeto é um trecho dele.
+
+    ⛔ (revisão de 2026-12-24) O casador já dizia `trecho` e o Resolve já o aplicava (`prproj_para_drt._deslocar_trecho`);
+    aqui o plano saía do COMEÇO do original, calado. A mesma função dos dois, para as duas rotas darem o mesmo quadro.
+    `_trecho` guarda o que andou: se o editor trocar o arquivo na lista, o plano volta (`redirecionar`)."""
+    from tools.prproj_para_drt import _deslocar_trecho
+
+    antes = int(s.get("source_start_frames") or 0)
+    if _deslocar_trecho(s, trecho):
+        s["_trecho"] = {"arquivo": arq, "quadros": s["source_start_frames"] - antes, "motivo": trecho.get("motivo") or ""}
+
+
+def _desfazer_trecho(s: dict, fps: float) -> None:
+    """O arquivo do plano deixou de ser o original do trecho: o In volta a contar desde o começo do arquivo do projeto.
+    A cabeça da transição (`sobrepor_transicoes`) que só existia no original sai junto: meia transição, como sempre foi
+    com um arquivo sem mídia antes do In. O corte não muda de lugar."""
+    from tools.prproj_para_drt import _andar_na_fonte
+
+    from .translate import _frames_tc, _tc_frames
+
+    t = s.pop("_trecho", None)
+    if not t:
+        return
+    _andar_na_fonte(s, -t["quadros"])
+    falta = -int(s["source_start_frames"])
+    if falta > 0:
+        s["source_start_frames"] = 0
+        s["duration_frames"] = int(s["duration_frames"]) - falta
+        s["timeline_tc_in"] = _frames_tc(_tc_frames(s["timeline_tc_in"], fps) + falta, fps)
+        if s.get("volume_auto"):
+            s["volume_auto"] = [(max(0, q - falta), v) for q, v in s["volume_auto"]]
+
+
+def _trecho_do_escolhido(ref: str, arq: str) -> dict | None:
+    """O arquivo que o EDITOR escolheu contém o do projeto como um trecho? (a prova é a do casador; sem o arquivo do
+    projeto nesta máquina não há como saber, e o In fica como está)."""
+    from prproj.originais import _trecho, recusado, sondar
+
+    if not ref or recusado(ref) or not os.path.isfile(ref) or os.path.normcase(ref) == os.path.normcase(arq):
+        return None
+    px, s = sondar(ref), sondar(arq)
+    if not (px.get("ok") and s.get("ok") and abs(float(px.get("fps") or 0) - float(s.get("fps") or 0)) < 0.01):
+        return None                                       # outra taxa: o plano foi lido na taxa do arquivo da análise
+    return _trecho(px, s)
+
+
 def planejar(analise: dict) -> dict:
     """A análise do .prproj → o que o Avid precisa receber.
 
@@ -128,6 +175,9 @@ def planejar(analise: dict) -> dict:
             arq = _achado(s, analise)
             chave = arq or OFFLINE + ref
             s["mob_id"], s["clip_name"] = chave, _nome(arq or ref)
+            c = (analise.get("casamento") or {}).get(ref) or {}
+            if arq and c.get("estado") == "original" and arq == c.get("original"):
+                _deslocar(s, arq, c.get("trecho"))
             if s.get("is_audio"):
                 s["source_slot_id"] = int(s.get("canal_arquivo") or 1)
                 ganho = ganho_de_clipe(s)
@@ -326,6 +376,10 @@ def marcas_de_duvida(plano: dict, analise: dict) -> list[dict]:
         if s.get("is_gap") or s.get("is_transition") or s.get("is_audio") or s.get("disabled")                 or not s.get("timeline_tc_in"):
             continue
         c = casamento.get((s.get("media_ref") or {}).get("local_path")) or {}
+        if s.get("_trecho"):
+            # o mesmo aviso do Resolve ("Trecho do original"): entrou deslocado, o editor confere (2026-12-24)
+            marcas.append({"quadro": _tc_frames(s["timeline_tc_in"], plano["fps"]), "trilha": int(s.get("track") or 1),
+                           "nota": f"DLPC Trecho do original, conferir: {s['_trecho']['motivo']}"})
         if c.get("duvida") and c.get("estado") == "original":
             marcas.append({"quadro": _tc_frames(s["timeline_tc_in"], plano["fps"]), "trilha": int(s.get("track") or 1),
                            "nota": f"DLPC TC a conferir: {c['duvida']}"})
@@ -363,6 +417,9 @@ def redirecionar(plano: dict, decisoes: dict) -> int:
         if novo == k:
             continue
         s["mob_id"], s["clip_name"] = novo, _nome(arq or ref)
+        _desfazer_trecho(s, plano["fps"])                  # o deslocamento era do original que saiu
+        if arq and not _so_som(arq):
+            _deslocar(s, arq, _trecho_do_escolhido(ref, arq))
         if arq and not s.get("is_audio"):
             s["fonte_px"] = _tamanho(arq)
         n += 1

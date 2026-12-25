@@ -123,7 +123,9 @@ def test_item_um_tick_fora_do_quadro_reprova(premiere, monkeypatch):
 
 
 def test_inserir_leva_as_trilhas_como_indices(premiere, monkeypatch):
-    feito = {"copia": "C", "id": "s2", "quadro": str(Q), "itens": BASE["itens"]}
+    # a cópia traz o som inserido: sem ele a prova recusa (2026-12-24)
+    feito = {"copia": "C", "id": "s2", "quadro": str(Q),
+             "itens": BASE["itens"] + [_it("audio", t, 100, 250, 10) for t in (2, 3, 4)]}
     ch = _ponte(monkeypatch, {"cicloLerSequencia": BASE, "cicloEditar": feito, "cicloTemClipe": {"ok": True}})
     F.editar_timeline(sequencia="CENA", operacoes=[
         {"tipo": "inserir", "em": "00:00:04:00", "duracao_frames": 10, "clipe": "B.wav", "in_no_clipe": 250,

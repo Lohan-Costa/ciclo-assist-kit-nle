@@ -77,14 +77,17 @@ def escrever(leitura: dict, saida: str, sondar, achar_daily, raster: tuple[int, 
     fim_seq = 0
     primeiro_daily: list[str] = []
     for n, seg in enumerate(leitura["segments"]):
-        if seg.get("is_audio") or seg.get("is_gap") or seg.get("is_transition") or seg.get("is_effect"):
+        # ⛔ o plano DESLIGADO no Avid não existe na imagem (a regra do Resolve e do Premiere, B108): escrito como
+        # `enabled TRUE`, um V2 mudo cobria o plano visível, e o `bl-conform` deixava o visível fora (2026-12-24)
+        if (seg.get("is_audio") or seg.get("is_gap") or seg.get("is_transition") or seg.get("is_effect")
+                or seg.get("disabled")):
             continue
         tr = int(seg.get("track") or 1)
         if tr not in trilhas:
             for k in range(1, tr + 1):
                 if k not in trilhas:
                     trilhas[k] = _sub(video, "track")
-        ini = _tc_quadros(seg["timeline_tc_in"], base_tl, df_tl)
+        ini = _tc_quadros(seg["timeline_tc_in"], base_tl, False)
         fim = ini + int(seg["duration_frames"])
         fim_seq = max(fim_seq, fim)
         if seg.get("has_motion_effect") or seg.get("has_reframe") or (seg.get("speed_ratio") or 1.0) != 1.0:
@@ -150,10 +153,10 @@ def estabilizados(leitura: dict, achar_daily, w: int, h: int) -> list[dict]:
 
     fps_tl = float(leitura["timeline_fps"])
     base_tl, _ = _rate(fps_tl)
-    df_tl = bool(leitura.get("timeline_drop_frame"))
     out = []
     for seg in leitura["segments"]:
-        if seg.get("is_audio") or seg.get("is_gap") or seg.get("is_transition") or seg.get("is_effect"):
+        if (seg.get("is_audio") or seg.get("is_gap") or seg.get("is_transition") or seg.get("is_effect")
+                or seg.get("disabled")):
             continue
         if not traduzivel(seg) or not achar_daily(seg):
             continue
@@ -161,7 +164,7 @@ def estabilizados(leitura: dict, achar_daily, w: int, h: int) -> list[dict]:
         n = int(seg["duration_frames"])
         if len(d["x"]) < n or len(d["y"]) < n:
             continue                       # rastreio mais curto que o plano: não se inventa ponto
-        out.append({"inicio": _tc_quadros(seg["timeline_tc_in"], base_tl, df_tl), "quadros": n,
+        out.append({"inicio": _tc_quadros(seg["timeline_tc_in"], base_tl, False), "quadros": n,
                     "clip": seg.get("clip_name"), "p_x": [float(x) * w for x in d["x"][:n]],
                     "p_y": [float(y) * h for y in d["y"][:n]], "zoom": float(d["zoom"]), "filtro": float(d["filtro"]),
                     "pos": [float(v) for v in d["pos"]], "w": w, "h": h})
@@ -174,9 +177,8 @@ def estabilizacao_fora(leitura: dict) -> list[dict]:
     from estabilizacao import traduzivel
 
     base_tl, _ = _rate(float(leitura["timeline_fps"]))
-    df_tl = bool(leitura.get("timeline_drop_frame"))
     return [{"clip": s.get("clip_name"), "tl": s["timeline_tc_in"],
-             "inicio": _tc_quadros(s["timeline_tc_in"], base_tl, df_tl)} for s in leitura["segments"]
-            if not (s.get("is_audio") or s.get("is_gap") or s.get("is_transition"))
+             "inicio": _tc_quadros(s["timeline_tc_in"], base_tl, False)} for s in leitura["segments"]
+            if not (s.get("is_audio") or s.get("is_gap") or s.get("is_transition") or s.get("disabled"))
             and any("STABIL" in (e.get("name") or "").upper() for e in (s.get("effects") or []))
             and not traduzivel(s)]

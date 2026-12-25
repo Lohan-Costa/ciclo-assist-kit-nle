@@ -16,7 +16,6 @@ Windows: `pendente` (sem `lsof`; os handles do processo) — o vigia não relata
 
 from __future__ import annotations
 
-import gzip
 import logging
 import os
 import re
@@ -27,6 +26,8 @@ import threading
 import time
 import unicodedata
 from typing import Callable
+
+from ...descompactar import GrandeDemais, gunzip
 
 log = logging.getLogger(__name__)
 
@@ -51,8 +52,8 @@ def midias_do_prproj(prproj: str) -> set[str]:
     try:
         with open(prproj, "rb") as f:
             cru = f.read()
-        texto = (gzip.decompress(cru) if cru[:2] == b"\x1f\x8b" else cru).decode("utf-8", "replace")
-    except (OSError, EOFError, gzip.BadGzipFile):
+        texto = (gunzip(cru) if cru[:2] == b"\x1f\x8b" else cru).decode("utf-8", "replace")
+    except (OSError, EOFError, GrandeDemais):
         return set()
     return {_norm(c.replace("&amp;", "&")) for c in _CAMINHO.findall(texto) if c.strip()}
 

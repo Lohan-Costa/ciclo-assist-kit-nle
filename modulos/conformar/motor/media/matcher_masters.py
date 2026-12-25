@@ -86,7 +86,8 @@ class Casamento:
     candidatos: list[dict] = field(default_factory=list)
     motivo: str = ""
     #: o arquivo do master é um TRECHO do original (o render da cor voltando, BL09): `{desloc_quadros, desloc_s,
-    #: motivo}` de `prproj.originais._trecho` — quem entrega desloca o ponto de entrada (`baselight_conform.da_carta`)
+    #: motivo}` de `prproj.originais._trecho` — quem entrega desloca o ponto de entrada (`baselight_conform.da_carta`,
+    #: `avb_bin.remap.repontar`)
     trecho: dict | None = None
 
     @property
@@ -445,8 +446,11 @@ def _decidir(r: Casamento, topo, metodo, opcoes, todos=None) -> Casamento:
                 return r
             if notas:
                 r.ambiguo, r.metodo = True, metodo
-                r.motivo = (f"{len(viaveis)} arquivos empatam em nome e duração, e a imagem do daily não separa "
-                            f"({' × '.join(f'{v:.2f}' for v in sorted(notas.values(), reverse=True))}) — escolha")
+                ilegiveis = [os.path.basename(k) for k, v in notas.items() if v is None]
+                r.motivo = (f"{len(viaveis)} arquivos empatam em nome e duração, e "
+                            + (f"a imagem não pôde ser lida ({', '.join(ilegiveis)})" if ilegiveis else
+                               "a imagem do daily não separa "
+                               f"({' × '.join(f'{v:.2f}' for v in sorted(notas.values(), reverse=True))})") + " — escolha")
                 return r
 
     if len(viaveis) > 1:
@@ -572,7 +576,9 @@ def _trecho_do_master(master, arquivo: dict) -> dict | None:
         if not px.get("ok"):
             fps = float(master.edit_rate or 0) or None
             tq, tf = getattr(master, "tc_quadros", None), getattr(master, "tc_fps", None)
-            if not (fps and master.duracao_frames and tq and tf and abs(float(tf) - fps) < 0.01):
+            # `tc_fps` é a base NOMINAL (24 num master de 23,976): comparada com a taxa exata, a reserva só valia em
+            # taxa inteira, e o trecho sem o daily no disco nunca era visto (revisão de 2026-12-24)
+            if not (fps and master.duracao_frames and tq and tf and round(float(tf)) == round(fps)):
                 return None
             px = {"ok": True, "fps": fps, "dur_s": master.duracao_frames / fps, "tc_quadros": tq,
                   "tc": _tc_texto(tq, fps)}

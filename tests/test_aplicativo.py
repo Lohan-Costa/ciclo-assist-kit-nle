@@ -304,6 +304,40 @@ def test_a_conexao_tem_o_detalhe_que_o_topo_mostra(monkeypatch):
     assert c["detalhe"]["premiere"] == {"versao": "23.6.0", "projeto": "DEMO", "mcp": {"disponivel": False}}
 
 
+def test_a_conexao_rele_o_projeto_que_trocou(monkeypatch):
+    """⛔ O topo dizia "PRODUCAO-A" mais de 10 min depois de o MC abrir outro projeto (2026-12-02): o cache do projeto
+    só se renovava pela busca. A `/conexao` relê a cada `_RELER_PROJETO_S` — e só então (no 25.x custa ~0,5 s)."""
+    class MC:
+        def __enter__(self): return self
+        def __exit__(self, *_): return None
+        def esta_vivo(self): return True
+        def info(self): return {"versao": "21.12"}
+    pedidos = []
+    atual = {"p": "/P/PRODUCAO-A"}
+    def aberto(recarregar=False):
+        pedidos.append(recarregar)
+        return atual["p"]
+    relogio = {"t": 1000.0}
+    monkeypatch.setattr(rotas.time, "monotonic", lambda: relogio["t"])
+    monkeypatch.setattr(rotas._mcapi, "MediaComposer", lambda *a, **k: MC())
+    monkeypatch.setattr(rotas._escopo, "projeto_aberto", aberto)
+    monkeypatch.setattr(rotas._ponte, "painel_vivo", lambda: False)
+    monkeypatch.setattr(rotas._resolve, "servidor_no_ar", lambda: False)
+    monkeypatch.setattr(rotas, "_projeto_relido", [float("-inf")])
+    monkeypatch.setattr("cicloassist.nle.premiere.mcp_nativo.situacao", lambda: {"disponivel": False})
+    fn, _ = ROTAS[("GET", "/conexao")]
+    def topo():
+        monkeypatch.setattr(rotas, "_conexao_guardada", [])
+        return json.loads(fn(Pedido("GET", "/conexao", {})).corpo)["detalhe"]["avid"]["projeto"]
+    assert topo() == "PRODUCAO-A" and pedidos == [True]
+    atual["p"] = "/P/TESTE AUTOMACAO MC 0112C"
+    relogio["t"] += 10
+    topo()
+    assert pedidos[-1] is False                                  # dentro do prazo: o cache
+    relogio["t"] += 25
+    assert topo() == "TESTE AUTOMACAO MC 0112C" and pedidos[-1] is True
+
+
 def test_a_conexao_ve_o_resolve_e_le_o_detalhe_no_fundo(monkeypatch):
     """⭐ Com o Resolve aberto o topo dizia "nenhum editor aberto" (pilotado em 2026-10-29). O
     detalhe vem de um processo filho: a rota nunca espera por ele."""

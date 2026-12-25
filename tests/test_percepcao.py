@@ -141,6 +141,17 @@ def test_o_corpo_leva_contexto_temperatura_e_as_imagens():
     assert "C001" in usuario["content"] and "1.0" in usuario["content"]
 
 
+def test_o_corpo_pede_o_formato_da_nota():
+    """⛔ MEDIDO (PRODUCAO-P, 06/12): sem formato, 6 de 12 vieram com a linha do molde copiada."""
+    from cicloassist.midia import decupagem as V
+    f = P.corpo_do_pedido([b"a"], [0], {"fps": 25}, "k")["format"]
+    assert f["required"] == ["descricao"]
+    assert f["properties"]["enquadramento"]["enum"] == list(V.CAMPOS["enquadramento"])
+    assert set(V.CAMPOS) <= set(f["properties"])
+    # ⛔ MEDIDO: com a claquete no esquema, o Qwen inventou claquete em 12 de 12 (nenhum tinha)
+    assert "claquete" not in f["properties"] and f["additionalProperties"] is False
+
+
 def test_modelo_que_nao_ve_e_recusado(monkeypatch):
     monkeypatch.setattr(P, "pedir", lambda *a, **k: {"capabilities": ["completion", "tools"]})
     with pytest.raises(P.MacIndisponivel, match="não vê"):

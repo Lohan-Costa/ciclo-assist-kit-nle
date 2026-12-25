@@ -91,6 +91,9 @@ def _nucleo(metodo: str, rota: str, corpo: dict | None = None, prazo: float = 5.
         tok = (_pasta_do_ciclo() / "plugin-token").read_text(encoding="utf-8").strip()
     except OSError:
         raise PremiereIndisponivel("O Ciclo Assist não está no ar — é ele que fala com o Premiere.")
+    from avid.canal_do_nucleo import NAO_PROVOU, nucleo_provado
+    if not nucleo_provado(tok, PORTA_DO_NUCLEO):
+        raise PremiereIndisponivel(NAO_PROVOU.format(porta=PORTA_DO_NUCLEO))
     dados = json.dumps(corpo).encode() if corpo is not None else None
     req = urllib.request.Request(f"http://127.0.0.1:{PORTA_DO_NUCLEO}{rota}", data=dados, method=metodo,
                                  headers={"Content-Type": "application/json", "X-Ciclo-Token": tok})

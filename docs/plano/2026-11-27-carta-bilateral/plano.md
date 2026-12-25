@@ -13,7 +13,7 @@ Página: `index.html` desta pasta (publicada; o endereço no handoff).
 | | mandar PARA a Carta | receber DA Carta |
 |---|---|---|
 | Media Composer | ✅ mídia (por master, `anexar.mandar_do_avid`) e timeline (item `sequencia` da bin) | ⬜ **C4**: `/carta/entregar` recusa o MC |
-| Premiere | ✅ mídia, timeline, merged, multicâmera, subclipe (`/carta/mandar` + o `.prproj` salvo) | ✅ `entrega_prproj` / `importar_premiere` |
+| Premiere | ✅ mídia, merged, multicâmera, subclipe (`/carta/mandar` + o `.prproj` salvo) · ✅ **timeline** (C3, 2026-12-10: Premiere → Carta → Premiere 27/27 na "cena 04", `28bec003`; ✅ a perna Carta → MC 27/27 em 10/12 (`95333b70`); ⬜ o arrasto da bin; plano `docs/plano/2026-12-10-c3-timeline-do-premiere/`) | ✅ `entrega_prproj` / `importar_premiere` |
 | Resolve | ⬜ | ⬜ (o Magic Link do Conformar, `*.carta.json`, é outro formato: MC → Resolve sem a Carta Aberta) |
 | Baselight | — (não precisa, decisão do autor) | ✅ `entrega_baselight` |
 

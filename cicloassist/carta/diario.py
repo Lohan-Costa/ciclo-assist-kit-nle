@@ -19,6 +19,7 @@ import os
 import uuid
 from pathlib import Path
 
+from . import forma as _forma
 from .projeto import Projeto, maquina
 
 
@@ -84,12 +85,35 @@ def fatos(proj: Projeto) -> list[dict]:
         for linha in texto.splitlines():
             try:
                 f = json.loads(linha)
-            except json.JSONDecodeError:
+            except (ValueError, RecursionError):
+                # ⛔ H2-1 (2026-12-12): `[[[…]]]` com milhares de níveis levanta RecursionError, não JSONDecodeError —
+                #   escapava e derrubava a leitura da Carta INTEIRA em toda ilha que a abrisse
                 continue
-            if isinstance(f, dict) and f.get("fato"):
-                out.append(f)
-    out.sort(key=lambda f: f.get("ts", ""))   # estável: no empate, a ordem do arquivo (a de escrita) fica
+            # ⛔ (2026-12-24) UMA linha de outra ilha com `ts` numérico, ou sem `id`, derrubava a Carta de todo mundo
+            if _forma.fato(f) and f.get("id"):
+                out.append(_sem_rede(f, proj))
+    out.sort(key=lambda f: f.get("ts") or "")   # estável: no empate, a ordem do arquivo (a de escrita) fica
     return out
+
+
+def _sem_rede(f: dict, proj: Projeto) -> dict:
+    """⛔ H1-1 (2026-12-12): o caminho de REDE escrito por outra ilha sai do fato antes de qualquer `exists` (ver
+    `rede.py`). O texto fica em `arquivo_recusado`; a forma fica sem arquivo nesta máquina."""
+    from . import rede
+    raizes = [proj.raiz]
+    recusados = []
+    a = f.get("arquivo")
+    if isinstance(a, str) and not rede.aceito(a, raizes):
+        recusados.append(a)
+        f["arquivo"] = ""
+    lista = f.get("arquivos")
+    if isinstance(lista, list):
+        bons = [x for x in lista if not (isinstance(x, str) and not rede.aceito(x, raizes))]
+        recusados += [x for x in lista if x not in bons]
+        f["arquivos"] = bons
+    if recusados:
+        f["arquivo_recusado"] = recusados
+    return f
 
 
 def formas(proj: Projeto) -> dict[str, list[dict]]:
@@ -104,5 +128,17 @@ def formas(proj: Projeto) -> dict[str, list[dict]]:
     for f in todos:
         if f["fato"] != "forma" or not f.get("midia") or f["id"] in tirados:
             continue
+        if f.get("forma") != "avid" and na_avid_mediafiles(str(f.get("arquivo") or "")):
+            # ⛔ quem diz a forma é o LUGAR (2026-12-10): a OP-Atom de uma Avid MediaFiles que entrou pelo Premiere
+            #   (tudo de lá entra como `trabalho`) é `avid` — sem isso, "preferir convertidos" mandava a OP-Atom ao Premiere
+            #   antes do MP4 (a "cena 04"). O fato gravado fica como está (o diário só acrescenta); a leitura corrige.
+            f = {**f, "forma": "avid", "forma_gravada": f.get("forma")}
         out.setdefault(f["midia"], []).append(f)
     return out
+
+
+def na_avid_mediafiles(caminho: str) -> bool:
+    """O MXF está DENTRO de uma pasta `Avid MediaFiles` (de qualquer volume, Mac ou Windows). ⛔ Só `.mxf` (revisão de
+    10/12): um MOV/WAV guardado lá não é OP-Atom e não pode ser lido como forma `avid`."""
+    from pathlib import PurePosixPath
+    return str(caminho).lower().endswith(".mxf") and "avid mediafiles" in [x.lower() for x in PurePosixPath(str(caminho).replace("\\", "/")).parts]

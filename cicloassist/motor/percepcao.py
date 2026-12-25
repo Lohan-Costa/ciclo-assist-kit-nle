@@ -273,6 +273,29 @@ def persona_plana() -> str:
     )
 
 
+def esquema_da_nota() -> dict[str, Any]:
+    """O FORMATO da resposta, para o `format` do Ollama: ele decodifica DENTRO deste esquema.
+
+    ⛔ MEDIDO (qwen3-vl:8b-instruct, PRODUCAO-P, 2026-12-06): sem formato, 6 de 12 respostas
+    vieram quebradas — `"claquete": "claquete": {...}`, a linha do MOLDE copiada. O `format:
+    "json"` (o da micro) garante JSON válido mas não os campos; o esquema garante os dois, e
+    os campos fechados só aceitam o vocabulário da casa (`decupagem.CAMPOS`).
+    Só `descricao` é obrigatória: "deixe o campo fora se não souber" continua valendo.
+    ⛔⛔ E a CLAQUETE fica FORA do esquema (MEDIDO, mesma amostra): com ela como campo opcional,
+    o Qwen preencheu claquete em 12 de 12 — 8 "legíveis" inventadas (`CENA 001`, `‹ROLO›`,
+    o plano copiado do enquadramento) e 4 com `"copie aqui o que está escrito"`. Nenhum dos 12
+    tem claquete. O esquema obriga a escolher DENTRO dele, e o campo à mão vira convite. No Mac,
+    quem lê claquete é a micro, na CABEÇA do take.
+    """
+    from ..midia import decupagem as _vocab
+    texto = {"type": "string"}
+    lista = {"type": "array", "items": texto}
+    props: dict[str, Any] = {"descricao": texto, "etiquetas": lista}
+    props.update({c: {"type": "string", "enum": list(v)} for c, v in _vocab.CAMPOS.items()})
+    return {"type": "object", "properties": props, "required": ["descricao"],
+            "additionalProperties": False}
+
+
 def corpo_do_pedido(jpegs: list[bytes], posicoes: list[int], clipe: dict, chave: str,
                     modelo: str = MODELO, cabeca: list[bytes] | None = None,
                     segundos_da_cabeca: list[float] | None = None) -> dict[str, Any]:
@@ -293,6 +316,7 @@ def corpo_do_pedido(jpegs: list[bytes], posicoes: list[int], clipe: dict, chave:
     return {
         "model": modelo,
         "stream": False,
+        "format": esquema_da_nota(),
         # ⭐ `temperature: 0`: a fila tem de dar a mesma nota se rodada de novo.
         # ⛔ E o contexto acompanha o PEDIDO: com a densidade da aba são até 24 quadros, e
         #   o que passa do `num_ctx` o Ollama corta calado (ver `contexto_para`).

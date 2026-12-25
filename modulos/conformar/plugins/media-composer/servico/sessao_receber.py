@@ -854,7 +854,7 @@ class SessaoReceber:
         escala, a ponte corrige depois (o Premiere não a acompanha — banco, api-extendscript §RELINK)."""
         import uuid
 
-        from prproj.copia import gravar_copia
+        from prproj.copia import deslocar, gravar_copia, usos_do_trecho
         from prproj.originais import recusado, sondar
         from tools.prproj_para_drt import _proporcao_do_anexado, conferencia_da_analise, no_disco
 
@@ -889,7 +889,9 @@ class SessaoReceber:
         escalas: dict[str, float | list[float]] = {}         # uniforme, ou [largura, altura] (o esticado)
         from prproj.leitura import Leitor
         from prproj.projeto import Projeto
-        ao_quadro = Leitor(Projeto(caminho)).escalar_ao_quadro_por_midia()   # {FilePath: (com a política, sem)}
+        projeto = Projeto(caminho)
+        leitor = Leitor(projeto)
+        ao_quadro = leitor.escalar_ao_quadro_por_midia()       # {FilePath: (com a política, sem)}
         video_de = {}                                          # caminho do projeto → um plano de vídeo dele
         for s in leitura["segmentos"]:
             q = (s.get("media_ref") or {}).get("local_path")
@@ -911,11 +913,33 @@ class SessaoReceber:
         reescalar = {x: oferta[x]["fator"] for x in (sinais.get("reescalar") or {}) if x in oferta}
         proporcao = {x for x in (sinais.get("proporcao") or []) if x in (analise.get("proporcoes") or {})}
         so_offline = bool(sinais.get("so_offline"))
+        # ⛔ (revisão de 2026-12-24) o arquivo do projeto que é um TRECHO do original (o render da cor): trocar só o
+        # caminho mostrava o começo do original. O In e o Out andam na cópia; onde não dá para ter certeza do quadro, o
+        # arquivo NÃO se troca (o do projeto está certo) e o editor é avisado.
+        trechos = {texto(p): {"quadros": c["trecho"]["desloc_quadros"], "fps": sondar(c["original"]).get("fps") or 0}
+                   for p, c in analise["casamento"].items()
+                   if c.get("estado") == "original" and c.get("trecho") and c["trecho"].get("desloc_quadros")}
+        trechos = {k: v for k, v in trechos.items() if v["fps"]}
+        usos = usos_do_trecho(leitor, leitura.get("uid") or sequencia, trechos) if trechos else {}
+        duracoes: dict[str, int] = {}
         for p, c in analise["casamento"].items():
             if so_offline and not recusado(p) and os.path.isfile(p):
                 decidido[p] = p                     # online no projeto: o editor pediu "só offline", fica como está
                 continue
             alvo = c["original"] if c.get("estado") in ("original", "proprio") else no_disco(p, c)
+            if c.get("trecho") and c.get("estado") == "original" and c["trecho"].get("desloc_quadros"):
+                u = usos.get(texto(p))
+                motivo = u["motivo"] if u else "o original não informa a taxa"
+                marcar(p, "Trecho do original", (f"{os.path.basename(texto(p))} ficou como está no projeto ({motivo}); o "
+                                                 f"original é {os.path.basename(alvo)}: trocar à mão" if motivo
+                                                 else f"conferir: {c['trecho']['motivo']}"))
+                if motivo:
+                    if not recusado(p) and os.path.isfile(p):
+                        decidido[texto(p)] = p
+                    continue
+                info = sondar(alvo)
+                if info.get("dur_s"):
+                    duracoes[texto(p)] = round(info["dur_s"] * info["fps"]) * round(TICKS_POR_SEGUNDO / info["fps"])
             if not alvo or recusado(alvo) or not os.path.isfile(alvo):
                 marcar(p, "Arquivo não encontrado",
                        f"{os.path.basename(texto(p))}: entrou offline no lugar; religue no Premiere")
@@ -978,7 +1002,8 @@ class SessaoReceber:
         saida.mkdir(exist_ok=True)
         # nome que NUNCA se repete: o Premiere lembra o caminho e a 2ª importação do mesmo arquivo pode não criar nada
         copia = saida / f"{rid}.prproj"
-        conta = gravar_copia(caminho, str(copia), troca, raster)
+        andam = {k: u for k, u in usos.items() if k in troca}
+        conta = gravar_copia(caminho, str(copia), troca, raster, deslocar(projeto, andam, duracoes) if andam else None)
         agora = datetime.now()
         nome_copia = str(sinais.get("nome_copia") or "").strip()[:120] or \
             f"{leitura['nome']} · relink {agora:%d-%m %Hh%M}"

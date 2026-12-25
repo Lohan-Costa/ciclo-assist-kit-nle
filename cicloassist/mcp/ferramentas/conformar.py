@@ -84,7 +84,7 @@ def _conferir(projeto: str = "", referencia: str = "", pastas: list[str] | None 
         return ("Não chegou o arquivo da timeline. Peça ao editor para arrastar o projeto "
                 "(.prproj, .aaf ou .avb) para o chat junto com a referência e a pasta das mídias.")
     try:
-        _dlpc.saude()
+        _dlpc.garantir(_turno.avisar)        # ⭐ fora do ar = sobe sozinho, sem a janela (autor, 2026-12-09)
     except (_dlpc.DelaPracaIndisponivel, _dlpc.DelaPracaFalhou) as e:
         return str(e)
     try:
@@ -270,7 +270,7 @@ def _conferir_baselight(projeto: str = "", pastas: list[str] | None = None, **_)
         return ("Para o Baselight, por aqui, vão o projeto do Premiere (.prproj) e a timeline da Carta Aberta (.xml). "
                 "O AAF e a bin do Media Composer passam pelo De Lá Pra Cá na aba Conformar (o relink pede a revisão).")
     try:
-        _dlpc.saude()
+        _dlpc.garantir(_turno.avisar)        # ⭐ fora do ar = sobe sozinho, sem a janela (autor, 2026-12-09)
     except (_dlpc.DelaPracaIndisponivel, _dlpc.DelaPracaFalhou) as e:
         return str(e)
     from ...carta import entrega_baselight as _bl

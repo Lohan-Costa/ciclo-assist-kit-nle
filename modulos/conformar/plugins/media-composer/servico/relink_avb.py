@@ -288,8 +288,6 @@ def _aplicar_bin_unica(mc, trabalho: Trabalho, bin_origem: str, pasta_trabalho: 
     # master curto e a timeline inteira é recusada com `PMM_INSUFFICIENT_MEDIA`.
     p("montando a bin", 0, 1, nome_bin)
     bin_audio = Path(pasta_trabalho) / f"{nome_bin} (audio).avb"
-    # A taxa da timeline sai dos masters lidos, não do projeto — é a que a bin registra.
-    fps = next((m.edit_rate for m in trabalho.masters if m.edit_rate), None)
     r_audio = {"clipes": 0, "mapa": {}, "pulados": [], "sem_template": [],
                "esticados": [], "curtos_demais": []}
     # Onde a bin nova é escrita antes de tomar o lugar da antiga — ver o comentário na
@@ -307,6 +305,7 @@ def _aplicar_bin_unica(mc, trabalho: Trabalho, bin_origem: str, pasta_trabalho: 
             if alvo.name != assinatura[0]:
                 log.info("o MC renomeou %r para %r (AutoCopy) — devolvendo o nome", assinatura[0], alvo.name)
                 alvo.name = assinatura[0]
+        fps = _taxa_da_sequencia(alvo if alvo is not None else avb_percurso.timeline(f), trabalho)
         # ⚠️ ACHATAR antes de tudo — ADR 0006 e `avb_bin/denest.py`.
         r_denest = avb_denest.achatar(f, alvo)
 
@@ -593,6 +592,36 @@ class _com_ids:
 
 # ── a entrega ORGANIZADA (autor, 2026-10-13) ─────────────────────────────────────────────────────────────────────
 
+def _taxa_da_sequencia(alvo, trabalho) -> float | None:
+    """O `edit_rate` da sequência; sem ele (não se espera), o do 1º master, como era."""
+    try:
+        taxa = float(getattr(alvo, "edit_rate", None) or 0)
+    except (TypeError, ValueError):
+        taxa = 0.0
+    return taxa or next((m.edit_rate for m in trabalho.masters if m.edit_rate), None)
+
+
+def _trechos(trabalho, video: dict) -> dict[str, dict]:
+    """`{mob_id: trecho}` dos vídeos decididos em que o arquivo do master é um TRECHO do original (o render da cor
+    voltando, a mídia consolidada). ⛔ (revisão de 2026-12-24) O casador já o dizia e só o Baselight e o Resolve o
+    aplicavam: aqui o corte saía do começo do original. O casado pelo nome já traz a resposta; o que o editor escolheu e
+    o que veio pelo caminho (banco, mapa da Carta, UMID) não passaram por essa prova, e ela se faz agora."""
+    from media.matcher_masters import _trecho_do_master
+
+    por_mob = {c.master.mob_id: c for c in trabalho.casamentos}
+    masters = {m.mob_id: m for m in trabalho.masters}
+    fora: dict[str, dict] = {}
+    for mob_id, arquivo in video.items():
+        c = por_mob.get(mob_id)
+        t = c.trecho if c is not None and c.arquivo == arquivo else None
+        if not t and mob_id in masters and (mob_id in trabalho.escolhas or c is None
+                                            or c.metodo in ("caminho", "mapa", "umid")):
+            t = _trecho_do_master(masters[mob_id], {"path": arquivo})
+        if t and t.get("desloc_s"):
+            fora[mob_id] = t
+    return fora
+
+
 def _com_ja_online(f, ids: set[str], trabalho) -> set[str]:
     """`ids` mais os masters da bin que NÃO casaram mas já estão online (`trabalho.ja_online`: Avid MediaFiles ou link
     AMA do projeto). Na bin entregue só o OFFLINE fica à vista (autor, 2026-10-13)."""
@@ -828,6 +857,17 @@ def aplicar(mc, trabalho: Trabalho, bin_origem: str, pasta_trabalho: str,
     por_mob = {m.mob_id: m for m in trabalho.masters}
     video = {k: v for k, v in decididos.items() if not avb_audio.e_audio(v)}
     audio = {k: v for k, v in decididos.items() if avb_audio.e_audio(v)}
+    trechos = _trechos(trabalho, video)
+
+    # ⛔ A taxa é a da SEQUÊNCIA pedida, lida dela (revisão de 2026-12-24): saía do 1º master com taxa, e numa timeline de
+    # 24 com o 1º master a 23,976 (ou um 59,94) o som era autorado na taxa errada — o docstring do `autorar_masters` já
+    # pedia a da timeline de destino.
+    with topen(str(bin_origem)) as f:
+        alvo = escolher_sequencia(f, mob_id=trabalho.sequence_mob_id) if trabalho.sequence_mob_id \
+            else avb_percurso.timeline(f)
+        if alvo is None:
+            raise RuntimeError("a timeline pedida não está na bin — nada foi alterado")
+        fps = _taxa_da_sequencia(alvo, trabalho)
 
     # ── 1) a pasta e a _MIDIAS, criadas PELO MC (ele precisa conhecê-la para o LinkFile) ──────────────────────
     pasta = raiz / nome_bin
@@ -846,7 +886,6 @@ def aplicar(mc, trabalho: Trabalho, bin_origem: str, pasta_trabalho: str,
     destino = f"{sub}/{midias.name}" if sub else midias.name
 
     # ── 2) VÍDEO pelo LinkFile, na _MIDIAS ────────────────────────────────────────────────────────────────────
-    fps = next((m.edit_rate for m in trabalho.masters if m.edit_rate), None)
     v = trazer_video(mc, acoes, video, destino, midias, projeto, (str(bin_origem), str(midias)), pasta_trabalho,
                      nome_bin, fps, p)
     mapa, falhas, tempos = v["mapa"], v["falhas"], v["tempos"]
@@ -855,7 +894,6 @@ def aplicar(mc, trabalho: Trabalho, bin_origem: str, pasta_trabalho: str,
     # ── 3) a timeline: achatar → medir → injetar o áudio → montar as duas bins ────────────────────────────────
     p("montando as bins", 0, 1, nome_bin)
     bin_audio = Path(pasta_trabalho) / f"{nome_bin} (audio).avb"
-    fps = next((m.edit_rate for m in trabalho.masters if m.edit_rate), None)
     r_audio = {"clipes": 0, "mapa": {}, "pulados": [], "sem_template": [], "esticados": [], "curtos_demais": []}
     uid_midias, uid_seq = random.getrandbits(63), random.getrandbits(63)
     midias_novo, seq_novo = midias.with_name(midias.name + ".novo"), seq.with_name(seq.name + ".novo")
@@ -897,7 +935,17 @@ def aplicar(mc, trabalho: Trabalho, bin_origem: str, pasta_trabalho: str,
         por_texto = {str(m.mob_id): m.mob_id for m in f.content.mobs}
         mapa_final = {chave_mob(velho): (por_texto.get(novo, novo) if isinstance(novo, str) else novo)
                       for velho, novo in mapa.items()}
-        r_remap = avb_remap.repontar(f, mapa_final, alvo)
+        # o que mostraria OUTRO quadro fica como estava, dito ao editor (2026-12-24)
+        por_chave = {chave_mob(k): t for k, t in trechos.items()}
+        nao_vao = avb_remap.recusados(f, mapa_final, alvo, por_chave, {chave_mob(k) for k in trabalho.escolhas})
+        for mob_id in [k for k in mapa if chave_mob(k) in nao_vao]:
+            falhas.append({"arquivo": decididos.get(mob_id, mob_id), "erro": nao_vao[chave_mob(mob_id)]})
+            mapa.pop(mob_id)
+            mapa_final.pop(chave_mob(mob_id), None)
+        if not mapa:
+            raise RuntimeError("nenhum arquivo pôde ser relinkado com certeza de mostrar o mesmo quadro — "
+                               + "; ".join(sorted(set(nao_vao.values()))[:3]))
+        r_remap = avb_remap.repontar(f, mapa_final, alvo, por_chave)
         # a _SEQ é SÓ a timeline e o que ela usa; com MobID novo, o MC não a duplica (AutoCopy) ao abrir
         manter = _alcancaveis(f, alvo)
         itens = f.content.property_data.get("items") or []
@@ -960,6 +1008,7 @@ def aplicar(mc, trabalho: Trabalho, bin_origem: str, pasta_trabalho: str,
         "falhas": falhas, "clipes_visiveis": r_vis["visiveis"], "clipes_ocultos": r_vis["ocultos"],
         "subclipes_achatados": r_denest["achatados"], "subclipes_restantes": r_denest["subclipes_restantes"],
         "referencias_trocadas": r_remap["repontados"], "masters_remapeados": r_remap["masters_trocados"],
+        "trechos": [{"arquivo": decididos.get(k, k), "motivo": t["motivo"]} for k, t in trechos.items() if k in mapa],
         "segmentos_cobertos": sum(por_mob[m].segmentos for m in mapa if m in por_mob),
     }
     p("pronto", 1, 1, "")

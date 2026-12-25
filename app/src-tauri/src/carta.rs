@@ -28,6 +28,10 @@ pub(crate) fn abrir(app: &tauri::AppHandle) -> Result<(), String> {
         let _ = j.set_focus();
         return Ok(());
     }
+    if crate::impostor_na_porta(7824) {
+        // ⛔ P1 (vermelho × azul de 12/12): a janela não carrega a página de quem não provou ser o serviço
+        return Err("quem atende a porta 7824 não provou ser o Ciclo Assist desta versão: feche o app e abra de novo".into());
+    }
     let url: tauri::Url = ENDERECO.parse().map_err(|e| format!("{e}"))?;
     // ⭐ o pino da Carta é DELA (2026-11-29): nasce solta; a página reaplica o que o editor deixou (`carta.pino`)
     let fixada = false;

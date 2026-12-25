@@ -38,6 +38,8 @@ def _projeto_aberto() -> str:
 
 
 def _recusa_da_pasta(pasta: str) -> str:
+    if de_rede := _arrastados.recusa_da_rede(pasta or ""):      # no texto, antes de tocar no disco (2026-12-24)
+        return de_rede
     p = Path(pasta or "")
     if not pasta or not p.is_dir():
         return f"'{pasta}' não é uma pasta que eu alcance. Peça ao editor para arrastá-la para o chat."

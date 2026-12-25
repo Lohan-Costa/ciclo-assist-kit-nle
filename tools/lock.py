@@ -1,6 +1,11 @@
 r"""Regera o `requirements.lock` a partir do ambiente que roda hoje.
 
     .venv-win\Scripts\python tools\lock.py
+    python tools/lock.py --modulos     # os hashes dos locks dos MODULOS (qualquer sistema)
+
+`--modulos` (2026-12-24) nao muda versao nenhuma: le as que estao nos dois locks e regrava
+os SHA-256. Para adotar versao nova, edite o `==` no lock do modulo e rode de novo. Como a
+lista vem do arquivo, e nao do `pip freeze`, pode rodar no Mac sem perder o `colorama`.
 
 ⚠️⚠️ **Existe para o lock NAO ser gerado por redirecionamento do shell**, e as duas razoes
 foram pagas com defeito real — a primeira no De La Pra Ca (2026-08-16), a segunda neste
@@ -80,6 +85,23 @@ CABECALHO_COM_HASH = CABECALHO + """#
 """
 
 
+#: Os locks dos modulos: cada um tem a sua venv (`tools/preparar_modulos.py`).
+LOCKS_DOS_MODULOS = ("modulos/conformar/requirements.lock",
+                     "modulos/sincronizar/motor/requirements.lock")
+
+CABECALHO_DO_MODULO = """# requirements.lock - versoes EXATAS da venv deste modulo, com SHA-256.
+#
+# ASCII PURO de proposito: o pip le este arquivo com a codepage do sistema (ver
+# tools/lock.py, na RAIZ do Ciclo Assist, que gera este arquivo).
+#
+# Quem instala e' o tools/preparar_modulos.py, com --require-hashes: o pip RECUSA
+# arquivo cujo hash nao bata e dependencia que nao esteja listada aqui.
+# Regerar:  python tools/lock.py --modulos    (na raiz; nao muda versao)
+#
+# Pede Python 3.12 ou mais novo (o numpy e o scipy daqui nao tem roda para o 3.11).
+"""
+
+
 def hashes_do_pypi(nome: str, versao: str) -> list[str]:
     """Todos os sha256 publicados para aquela versao, do sdist e de cada wheel.
 
@@ -105,7 +127,40 @@ def hashes_do_pypi(nome: str, versao: str) -> list[str]:
     return sorted(set(achados))
 
 
+def _bloco(linha: str, hashes: list[str]) -> str:
+    # Formato do pip: a barra invertida continua a linha, e cada --hash vai indentado.
+    # Qualquer UM dos hashes bate; e por isso que todos entram.
+    corpo = " \\\n".join(f"    --hash=sha256:{h}" for h in hashes)
+    return f"{linha} \\\n{corpo}"
+
+
+def regerar_modulo(lock: Path) -> bool:
+    """Regrava os hashes de um lock de modulo, com as MESMAS versoes. Devolve se deu.
+
+    ⛔ Faltou o hash de um pacote (sem rede, versao retirada)? Nada e' gravado: um lock com
+    hash parcial nao instala.
+    """
+    blocos = []
+    for crua in lock.read_text(encoding="ascii").splitlines():
+        linha = crua.rstrip("\\").strip()
+        if "==" not in linha or linha.startswith("#"):
+            continue
+        hashes = hashes_do_pypi(*linha.split("==", 1))
+        if not hashes:
+            print(f"ERRO: sem hash no PyPI para {linha}; {lock.name} ficou como estava")
+            return False
+        print(f"  {linha}  {len(hashes)} hash(es)")
+        blocos.append(_bloco(linha, hashes))
+    texto = CABECALHO_DO_MODULO + "\n" + "\n".join(blocos) + "\n"
+    lock.write_text(texto, encoding="ascii", newline="\n")
+    print(f"{lock.relative_to(RAIZ)}: {len(blocos)} pacotes")
+    return True
+
+
 def main() -> int:
+    if "--modulos" in sys.argv:
+        return 0 if all([regerar_modulo(RAIZ / m) for m in LOCKS_DOS_MODULOS]) else 1
+
     # ⛔ O `pip freeze` so lista o que ESTA instalado, e o `colorama` (dependencia do tqdm e
     # do click) so se instala no Windows. Gerado no Mac, o lock sai sem ele, e no Windows o
     # `--require-hashes` recusa a instalacao INTEIRA. E o `.venv-win` existe no SSD
@@ -161,10 +216,7 @@ def main() -> int:
                 print("  SEM HASH")
                 continue
             print(f"  {len(hashes)} hash(es)")
-            # Formato do pip: a barra invertida continua a linha, e cada --hash vai
-            # indentado. Qualquer UM dos hashes bate; e por isso que todos entram.
-            corpo = " \\\n".join(f"    --hash=sha256:{h}" for h in hashes)
-            blocos.append(f"{linha} \\\n{corpo}")
+            blocos.append(_bloco(linha, hashes))
 
         if sem_hash:
             # ⛔ Um lock com hash PARCIAL e pior que um sem hash nenhum: o pip entra em

@@ -655,14 +655,31 @@ static BOOL CALLBACK achar_principal(HWND h, LPARAM l) {
     if (pid != GetCurrentProcessId() || !IsWindowVisible(h) || GetWindow(h, GW_OWNER)) return TRUE;
     wchar_t titulo[256];
     GetWindowTextW(h, titulo, 256);
-    if (wcsncmp(titulo, L"Avid Media Composer", 19) == 0 && wcsstr(titulo, L"Select Project") == NULL) {
+    /* ⛔ (2026-12-01) só a principal COM PROJETO ("Avid Media Composer … - <projeto>"): a tela de abertura também se
+       chama "Avid Media Composer", e a DLL injetada durante a abertura se prendia a ela — que morre; dali em diante
+       todo pedido dava "a thread principal nao respondeu". */
+    if (wcsncmp(titulo, L"Avid Media Composer", 19) == 0 && wcsstr(titulo, L"Select Project") == NULL
+        && wcsstr(titulo, L" - ") != NULL) {
         *(HWND *)l = h;
         return FALSE;
     }
     return TRUE;
 }
 
+static void reachar_principal(void) {
+    /* a principal morreu (o MC trocou de projeto, ou era outra janela): achar a de agora e subclassificá-la */
+    HWND h = NULL;
+    EnumWindows(achar_principal, (LPARAM)&h);
+    if (h && h != g_hwnd) {
+        g_proc_velho = (WNDPROC)GetWindowLongPtrW(h, GWLP_WNDPROC);
+        SetWindowLongPtrW(h, GWLP_WNDPROC, (LONG_PTR)nossa_proc);
+        g_hwnd = h;
+        registrar("janela principal %p subclassificada (de novo)", (void *)h);
+    }
+}
+
 static int na_principal(Tarefa *t, DWORD prazo_ms) {
+    if (!g_hwnd || !IsWindow(g_hwnd)) reachar_principal();
     if (!g_hwnd || !g_proc_velho) return 0;
     DWORD_PTR r = 0;
     if (!SendMessageTimeoutW(g_hwnd, g_msg, 0, (LPARAM)t, SMTO_NORMAL, prazo_ms, &r)) return 0;

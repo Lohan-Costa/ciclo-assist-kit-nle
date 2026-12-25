@@ -324,7 +324,9 @@ def quantas_decupadas(raiz: Path | None = None,
         if chaves is not None and midia.chave not in chaves:
             continue
         total += 1
-        if midia.arquivo("notas.json").is_file():
+        # ⚠️ A nota, não o arquivo: um `notas.json` vazio contava como mídia olhada, e "não
+        #   achei" soava como "o material não tem isso" (2026-12-24).
+        if midia.ler_notas():
             com += 1
     return com, total
 

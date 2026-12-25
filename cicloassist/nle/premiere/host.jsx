@@ -679,8 +679,19 @@ function cicloCaminhoAberto() {
   return cicloTentar(function () { return String(app.project.path); }, "");
 }
 
+/** ⛔⛔ O ACENTO em duas formas (2026-12-09, Premiere 26.0 Mac): o projeto "Sem título" do editor está em NFC no disco e
+ * o Premiere devolve/grava em NFD (o "i" + o acento solto) — a cópia de trabalho não era achada pelo caminho, o
+ * `cicloSalvar` dela respondia "não salvo", ela ficava aberta, e a Carta caía em "o projeto não tem a sequência-molde".
+ * O ExtendScript não tem `normalize()`: a comparação tira o acento das duas formas (o caminho não deixa de ser único). */
+function cicloSemAcento(s) {
+  return String(s).replace(/[̀-ͯ]/g, "")
+    .replace(/[à-å]/g, "a").replace(/[è-ë]/g, "e").replace(/[ì-ï]/g, "i")
+    .replace(/[ò-ö]/g, "o").replace(/[ù-ü]/g, "u").replace(/ç/g, "c")
+    .replace(/ñ/g, "n").replace(/[ýÿ]/g, "y");
+}
+
 function cicloMesmo(a, b) {
-  var n = function (s) { return String(s).replace(/\//g, "\\").toLowerCase(); };
+  var n = function (s) { return cicloSemAcento(String(s).replace(/\//g, "\\").toLowerCase()); };
   return a !== "" && n(a) === n(b);
 }
 
@@ -709,6 +720,25 @@ function cicloSalvar(caminho) {
     if (!P || !String(P.path)) return cicloJ({ salvo: false, caminho: "" });
     P.save();
     return cicloJ({ salvo: true, caminho: String(P.path) });
+  } catch (e) { return cicloErro(e); }
+}
+
+/** Salva TODOS os projetos abertos (2026-12-10: o `fechar` salvava só o da frente; com outro projeto modificado aberto, o
+ * Premiere parava no "Salvar projeto" ao sair e o encerramento à força ia jogar fora o que o editor não salvou).
+ * `{projetos: [{caminho, salvo, erro?}], todos: bool}` — o projeto sem caminho (nunca salvo) não salva e diz. */
+function cicloSalvarTodos() {
+  try {
+    var out = [], todos = true, frente = cicloCaminhoAberto();
+    for (var i = 0; i < app.projects.numProjects; i++) {
+      var P = app.projects[i], c = String(P.path || "");
+      if (!c) { out.push({ caminho: "", salvo: false, erro: "projeto sem caminho" }); todos = false; continue; }
+      // ⚠️ (2026-12-10, Premiere 26.0.2 Mac) o projeto que NÃO estava à frente pediu "Salvar alterações?" ao sair mesmo
+      //   depois deste save — à frente antes de salvar (`cicloFrente`), e o da frente de volta no fim
+      try { if (!cicloMesmo(cicloCaminhoAberto(), c)) { cicloFrente(c); } P.save(); out.push({ caminho: c, salvo: true }); }
+      catch (e) { out.push({ caminho: c, salvo: false, erro: String(e) }); todos = false; }
+    }
+    if (frente && !cicloMesmo(cicloCaminhoAberto(), frente)) { cicloFrente(frente); }
+    return cicloJ({ projetos: out, todos: todos });
   } catch (e) { return cicloErro(e); }
 }
 
@@ -1100,14 +1130,24 @@ function cicloMontar(plano) {
   var marcas = [], devolver = function () {
     for (var i = marcas.length - 1; i >= 0; i--) cicloDevolverMarcas(marcas[i].it, marcas[i].m);
   };
+  // ⛔ Falhar no meio deixava o In/Out dos takes do editor trocado e a sequência pela metade no projeto (2026-12-24).
+  //   Só se apaga a sequência que ESTA chamada criou. Subclipe não se apaga por aqui: o nome dele vai na frase.
+  var seq = null, anterior = null, subs = [], desistir = function (motivo) {
+    devolver();
+    if (seq) {
+      cicloTentar(function () { app.project.deleteSequence(seq); return 1; }, 0);
+      if (anterior) cicloTentar(function () { app.project.openSequence(anterior); return 1; }, 0);
+    }
+    return cicloErro(String(motivo) + (subs.length ? " (ficaram no projeto os subclipes: " + subs.join(", ") + ")" : ""));
+  };
   try {
-    var linhas = String(plano).split("\n"), nome = "", binRef = "", pedacos = [], ajustes = [], trs = [], outros = [], subs = [], esticar = [], cores = [];
+    var linhas = String(plano).split("\n"), nome = "", binRef = "", pedacos = [], ajustes = [], trs = [], outros = [], esticar = [], cores = [];
     for (var i = 0; i < linhas.length; i++) {
       var p = linhas[i].split("\t");
       if (p[0] === "seq") { nome = p[1]; binRef = p[2] || ""; }
       else if (p[0] === "p") {
         var achado = cicloAchar(p[1], "");
-        if (!achado) return cicloErro("não achei o take " + p[1]);
+        if (!achado) return desistir("não achei o take " + p[1]);
         pedacos.push({ it: achado.item, ini: parseFloat(p[2]), fim: parseFloat(p[3]),
                        pos: parseFloat(p[4]), imagem: p[5] === "1", trilha: parseInt(p[6] || "0", 10) || 0,
                        nivel: (p[7] === undefined || p[7] === "") ? null : parseFloat(p[7]) });
@@ -1122,11 +1162,11 @@ function cicloMontar(plano) {
       // (2026-11-14): criado ANTES dos pedaços, que podem citá-lo pelo nome. Limites fixos, como o subclipe do Avid.
       else if (p[0] === "sub") {
         var org = cicloAchar(p[1], "");
-        if (!org) return cicloErro("não achei o item " + p[1]);
+        if (!org) return desistir("não achei o item " + p[1]);
         var t1 = new Time(), t2 = new Time();
         t1.ticks = String(p[3]); t2.ticks = String(p[4]);
         var novo = org.item.createSubClip(p[2], t1, t2, 1, 1, 1);
-        if (!novo) return cicloErro("o Premiere não criou o subclipe " + p[2]);
+        if (!novo) return desistir("o Premiere não criou o subclipe " + p[2]);
         subs.push(String(novo.name));
       }
       // esc<TAB>imagem<TAB>trilha<TAB>segundos<TAB>largura %<TAB>altura % — o MOLDE do STRETCH (2026-11-20): o Motion do
@@ -1139,13 +1179,14 @@ function cicloMontar(plano) {
       else if (p[0] === "tr") trs.push({ imagem: p[1] === "1", trilha: parseInt(p[2], 10) || 0, s: parseFloat(p[3]),
                                          q: parseInt(p[4], 10), al: parseFloat(p[5]), cabeca: p[6] !== "fim" });
     }
-    if (!pedacos.length) return cicloErro("plano sem pedaços");
+    if (!pedacos.length) return desistir("plano sem pedaços");
     var bin = cicloGarantirBin(binRef);
-    if (!bin) return cicloErro("não consegui criar a bin " + binRef);
+    if (!bin) return desistir("não consegui criar a bin " + binRef);
     var molde = pedacos[0].it;
     for (var i = 0; i < pedacos.length; i++) if (pedacos[i].imagem) { molde = pedacos[i].it; break; }
-    var seq = app.project.createNewSequenceFromClips(nome, [molde], bin);
-    if (!seq) return cicloErro("o Premiere não criou a sequência " + nome);
+    anterior = cicloTentar(function () { return String(app.project.activeSequence.sequenceID); }, null);
+    seq = app.project.createNewSequenceFromClips(nome, [molde], bin);
+    if (!seq) return desistir("o Premiere não criou a sequência " + nome);
     var grupos = [seq.videoTracks, seq.audioTracks];
     for (var g = 0; g < 2; g++) for (var t = 0; t < grupos[g].numTracks; t++) {
       var tr = grupos[g][t];
@@ -1160,7 +1201,7 @@ function cicloMontar(plano) {
       pc.it.setOutPoint(pc.fim, 4);
       // 7º campo (opcional): a trilha, contada de 0 — o MOLDE de som da Carta (2026-11-14) põe cada canal na sua.
       var grupo = pc.imagem ? seq.videoTracks : seq.audioTracks;
-      if (pc.trilha >= grupo.numTracks) return cicloErro("a sequência não tem a trilha " + (pc.trilha + 1));
+      if (pc.trilha >= grupo.numTracks) return desistir("a sequência não tem a trilha " + (pc.trilha + 1));
       grupo[pc.trilha].overwriteClip(pc.it, pc.pos);
       // 8º campo (opcional, só som): o valor CRU do Level do Volume do clipe (o MOLDE do ganho, lido no .prproj).
       if (!pc.imagem && pc.nivel !== null) ajustes.push(cicloPorNivel(grupo[pc.trilha], pc.pos, pc.nivel));
@@ -1174,7 +1215,7 @@ function cicloMontar(plano) {
     return cicloJ({ sequencia: String(seq.name), id: String(seq.sequenceID), itens: cicloPedacosDa(seq),
                     ajustes: ajustes, transicoes: transicoes, mudancas: mudancas, esticados: esticados,
                     cores: corados });
-  } catch (e) { devolver(); return cicloErro(e); }
+  } catch (e) { return desistir(e); }
 }
 
 // ⚠️ O nome da transição sai no IDIOMA do app (banco, api-extendscript.md) e o QE devolve objeto até para nome que

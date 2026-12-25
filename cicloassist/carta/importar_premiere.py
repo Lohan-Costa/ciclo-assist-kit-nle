@@ -109,6 +109,15 @@ def _pasta_de_trabalho(proj: Projeto) -> Path:
     return p
 
 
+def _tem_os_moldes(copia: Path) -> bool:
+    """A sequência dos moldes (`NOME_DOS_MOLDES`) já está no arquivo da cópia (o que o `escrever_timeline` procura)."""
+    try:
+        R = _ep._ler_prproj(str(copia))
+    except Exception:  # noqa: BLE001 — o Premiere ainda gravando: a próxima volta lê de novo
+        return False
+    return any((n.text or "") == _mo.NOME_DOS_MOLDES for n in R.iter("Name"))
+
+
 def _versao_nova(pasta: Path, base: str) -> Path:
     n = 1
     while (pasta / f"{base} v{n:02d}.prproj").exists():
@@ -209,11 +218,14 @@ def quadro_da_sequencia(item: dict, quadro=None) -> tuple[tuple[int, int] | None
 
 
 def importar_timeline(proj: Projeto, item: dict, chamar, quadro: tuple[int, int] | None = None,
-                      forma: str = "avid", relatar=None, modelo: str | None = None,
+                      forma: str | None = None, relatar=None, modelo: str | None = None,
                       transcricao: bool | None = None, destino: dict | None = None) -> dict:
     """Leva a timeline `item` ao projeto ABERTO no Premiere. `chamar(funcao, *args, prazo=)` é a ponte. Devolve o
     relatório (passos com o tempo de cada um, o que ficou de fora, a contagem do projeto antes/depois)."""
-    rel: dict = {"passos": []}
+    if forma is None:                  # a mídia preferida do editor (`carta/preferencia.py`, autor 2026-12-10)
+        from . import preferencia as _pref
+        forma = _pref.forma_do_premiere()
+    rel: dict = {"passos": [], "forma": forma}
     t0 = time.monotonic()
     # ⛔⛔ o QUADRO da sequência (autor, 2026-11-30: o curta 1920×1080 do Avid chegou 2048×1080 — o tamanho da 1ª câmera,
     #   2K DCI). A sequência do Avid não guarda o próprio quadro: ele vem do PROJETO do MC e mora no item da Carta. Só o
@@ -248,7 +260,7 @@ def importar_timeline(proj: Projeto, item: dict, chamar, quadro: tuple[int, int]
     arquivos, offline = _ep.arquivos_da_timeline(proj, item, forma)
     # ⭐ o master SEM arquivo aqui é procurado de novo pelo UMID antes de ficar de fora (o CORTE, 2026-11-29: a trilha
     #   "Cruz carro rua" estava no SSD e sumia da timeline). O que for achado vira forma na Carta.
-    if offline and forma == "avid":
+    if offline:                    # ⛔ em qualquer forma (revisão de 10/12: a "mídia preferida" nunca pede `avid`)
         from . import anexar as _anexar
         _and.passo("procurando a mídia que faltava", 0, 0)
         achados = _anexar.achar_no_acervo(proj, list(offline))
@@ -358,7 +370,16 @@ def importar_timeline(proj: Projeto, item: dict, chamar, quadro: tuple[int, int]
         m = chamar("cicloMontar", plano, prazo=300.0) or {}
         if m.get("erro"):
             raise CartaErro(f"o Premiere não montou os moldes: {m['erro']}")
-        chamar("cicloSalvar", str(copia), prazo=120.0)
+        # ⛔ a resposta do salvar é CONFERIDA (2026-12-09, Premiere 26.0 Mac, projeto "Sem título"): ignorada, a cópia não
+        #   achada pelo caminho seguia sem salvar e o erro só saía adiante, como "o projeto não tem a sequência-molde"
+        s = chamar("cicloSalvar", str(copia), prazo=120.0) or {}
+        if not s.get("salvo"):
+            raise CartaErro(f"o Premiere não salvou a cópia de trabalho ({s.get('erro') or 'não a achou aberta'})")
+        # e o que ele salvou chega ao disco: a sequência dos moldes tem de estar no arquivo (o salvar pode voltar antes)
+        fim = time.monotonic() + ESPERA_DO_SALVO_S
+        while plano and not _tem_os_moldes(copia) and time.monotonic() < fim:
+            time.sleep(1.0)
+            chamar("cicloSalvar", str(copia), prazo=120.0)
         passo("moldes", transicoes=m.get("transicoes"), ajustes=m.get("ajustes"), cores=m.get("cores"))
     finally:
         # ⭐ a frente é CORTESIA: tudo o que toca o projeto do editor daqui em diante vai pelo CAMINHO dele (o objeto do

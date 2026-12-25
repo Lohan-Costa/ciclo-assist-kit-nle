@@ -36,6 +36,13 @@
       <button type="button" id="novaBin" disabled title="Nova Carta" aria-label="Nova Carta"><svg width="17" height="14" viewBox="0 0 17 14" aria-hidden="true"><rect x="1.5" y="3.5" width="10" height="8" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M1.8 4.1 6.5 8l4.7-3.9" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M13.5 1v5M11 3.5h5" stroke="currentColor" stroke-width="1.3"/></svg></button>
     </div>
     <nav class="barra-caminho" id="barraCaminho" aria-label="Caminho"></nav>
+    <!-- ⭐ a BUSCA por palavra (C3, plano 2026-12-07): na fala e na nota visual da Carta aberta, sem modelo -->
+    <span class="busca-carta">
+      <!-- C4: "Palavra" procura no que se diz e na nota; "Imagem" compara a frase com os quadros (SigLIP do Mac) -->
+      <button type="button" class="modo-busca" id="modoBusca" aria-pressed="false" title="Procurar pela palavra (fala e nota) ou pela frase na imagem (SigLIP)">Palavra</button>
+      <input type="search" id="buscaCarta" placeholder="Procurar na Carta: o que se diz ou se vê" aria-label="Procurar na Carta" autocomplete="off" spellcheck="false">
+      <div class="resultados-busca" id="resultadosBusca" role="listbox" hidden></div>
+    </span>
     <!-- ⭐ o PINO da Carta (autor, 2026-11-29): na frente do Media Composer e do Premiere, para uma tela só -->
     <button type="button" class="pino-carta" id="pinoCarta" aria-pressed="false" title="Manter a Carta na frente do Media Composer e do Premiere" aria-label="Fixar a Carta na frente">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 4.5l-4 4l-4 1.5l-1.5 1.5l7 7l1.5 -1.5l1.5 -4l4 -4"/><path d="M9 15l-4.5 4.5"/><path d="M14.5 4l5.5 5.5"/></svg>

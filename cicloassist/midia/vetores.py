@@ -43,6 +43,7 @@ daquela mídia — subclipe, groupclipe — acha pronto.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import subprocess
@@ -73,8 +74,15 @@ NOME_DO_MODELO = "mobilenetv2-12.onnx"
 #: ⚠️ O zoológico oficial do ONNX. O modelo é um CLASSIFICADOR usado como extrator: o
 #: vetor é a saída final (o grafo não expõe a penúltima camada). Para SEMELHANÇA ele
 #: serve — é o que o spike mediu, e é onde vieram os 99%.
-URL_DO_MODELO = ("https://github.com/onnx/models/raw/main/validated/vision/"
+#: ⛔ Presa a um COMMIT (2026-12-24, CAD-5): pelo `main`, quem mexesse no repositório de lá
+#: trocaria o arquivo que o app abre.
+URL_DO_MODELO = ("https://github.com/onnx/models/raw/"
+                 "4c46cd00fbdb7cd30b6c1c17ab54f2e1f4f7b177/validated/vision/"
                  "classification/mobilenet/model/mobilenetv2-12.onnx")
+
+#: O SHA-256 que o repositório publica (o ponteiro LFS daquele commit), igual ao do arquivo
+#: em uso no Mac. Conferidos em 2026-12-24.
+SHA256_DO_MODELO = "c0c3f76d93fa3fd6580652a45618618a220fced18babf65774ed169de0432ad5"
 
 #: Normalização do ImageNet, que é como o modelo foi treinado.
 _MEDIA = (0.485, 0.456, 0.406)
@@ -106,10 +114,23 @@ def caminho_do_modelo() -> Path:
     return pasta_dos_modelos() / NOME_DO_MODELO
 
 
+def _confere(dados: bytes) -> bool:
+    return hashlib.sha256(dados).hexdigest() == SHA256_DO_MODELO
+
+
+#: `(caminho, tamanho, mtime) → confere?`. A tela pergunta a cada busca se há modelo, e ler
+#: 14 MB por pergunta seria à toa. ⚠️ Só para a TELA: `sessao` confere os bytes que abre.
+_conferidos: dict[tuple[str, int, int], bool] = {}
+
+
 def temos_o_modelo() -> bool:
     alvo = caminho_do_modelo()
     try:
-        return alvo.is_file() and alvo.stat().st_size > 1_000_000
+        st = alvo.stat()
+        marca = (str(alvo), st.st_size, st.st_mtime_ns)
+        if marca not in _conferidos:
+            _conferidos[marca] = _confere(alvo.read_bytes())
+        return _conferidos[marca]
     except OSError:
         return False
 
@@ -119,10 +140,23 @@ def baixar_o_modelo(aviso: Callable[[str], None] | None = None) -> Path:
 
     ⚠️ Baixa para um temporário e só então renomeia: um download interrompido deixaria um
     arquivo pela metade que o onnxruntime tentaria abrir para sempre.
+
+    ⛔ O arquivo guardado que não confere (SHA-256) nunca é aberto: sai do lugar, com o nome
+    `.recusado` para quem quiser olhar, e o oficial é baixado.
     """
     alvo = caminho_do_modelo()
     if temos_o_modelo():
         return alvo
+
+    recusa = ""
+    if alvo.is_file():
+        recusa = ("o modelo de imagem guardado nesta máquina não é o oficial (foi alterado ou "
+                  "veio pela metade) e foi recusado; ")
+        log.warning("%sestá em %s.recusado", recusa, alvo)
+        try:
+            alvo.replace(alvo.with_name(alvo.name + ".recusado"))
+        except OSError as e:
+            raise ModeloIndisponivel(f"{recusa}e não consegui tirá-lo do lugar: {e}") from e
 
     alvo.parent.mkdir(parents=True, exist_ok=True)
     if aviso:
@@ -133,11 +167,13 @@ def baixar_o_modelo(aviso: Callable[[str], None] | None = None) -> Path:
             dados = resposta.read()
     except (urllib.error.URLError, OSError, TimeoutError) as e:
         raise ModeloIndisponivel(
-            "não consegui baixar o modelo de imagem (14 MB). "
+            f"{recusa}não consegui baixar o modelo de imagem (14 MB). "
             "É a única parte do produto que precisa de internet."
         ) from e
-    if len(dados) < 1_000_000:
-        raise ModeloIndisponivel("o modelo baixado veio pela metade")
+    if not _confere(dados):
+        raise ModeloIndisponivel(
+            f"{recusa}o modelo baixado não confere com o oficial (veio pela metade ou foi "
+            f"trocado no caminho); não foi guardado")
     _cache.escrever_atomico(alvo, dados)
     return alvo
 
@@ -157,7 +193,10 @@ def sessao():
         raise ModeloIndisponivel("o onnxruntime não está instalado") from e
 
     caminho = baixar_o_modelo()
-    _sessao = ort.InferenceSession(str(caminho), providers=["CPUExecutionProvider"])
+    dados = caminho.read_bytes()
+    if not _confere(dados):     # trocado depois da conferência da tela
+        raise ModeloIndisponivel("o modelo de imagem guardado não é o oficial e foi recusado")
+    _sessao = ort.InferenceSession(dados, providers=["CPUExecutionProvider"])
     return _sessao
 
 
@@ -176,7 +215,10 @@ def _rgb_do_jpeg(jpeg: bytes):
         "-vf", f"scale={LADO}:{LADO}",
         "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1",
     ]
-    r = subprocess.run(comando, input=jpeg, capture_output=True, timeout=60)
+    try:
+        r = subprocess.run(comando, input=jpeg, capture_output=True, timeout=60)
+    except subprocess.TimeoutExpired as e:      # 2026-12-24: crua, parava a fila inteira
+        raise ModeloIndisponivel("o ffmpeg travou decodificando um quadro") from e
     esperado = LADO * LADO * 3
     if r.returncode != 0 or len(r.stdout) < esperado:
         raise ModeloIndisponivel("não consegui decodificar o quadro para o modelo")
@@ -334,7 +376,29 @@ def vetorizar_master(
     midia.registrar_gerador(_estagios.VETORES, receita)
     if nome:
         midia.anotar_fonte({"master": nome, "arquivo": str(video)})
-    return {"quantos": len(guardados), "do_cache": False}
+    quantos = len(guardados) + _repor_os_planos(midia, video, taxa, nome)
+    return {"quantos": quantos, "do_cache": False}
+
+
+def _repor_os_planos(midia: _cache.Midia, video: str, taxa: Fraction, nome: str) -> int:
+    """Os vetores por PLANO de uma peça montada, de volta depois de um refazer.
+
+    ⛔ 2026-12-24: `guardar` troca o arquivo inteiro, e refazer uma peça que já tinha
+    passado pela micro a devolvia aos 12 quadros espalhados (medido: 49 vetores → 12) —
+    `planos_parecidos` deixava de achar quase todos os planos, sem aviso. Os cortes estão
+    no cache; sem eles, ou em material bruto, não há o que repor.
+    """
+    from . import cortes as _cortes  # tardio: ver `_por_plano`
+
+    dados = _cortes.ler(midia)
+    if not dados or dados.get("bruto"):
+        return 0
+    try:
+        return int(vetorizar_planos(midia, video, taxa, dados.get("trechos") or [],
+                                    nome).get("acrescentados") or 0)
+    except (OSError, RuntimeError) as e:
+        log.warning("não consegui repor os vetores por plano de %s (%s)", nome, e)
+        return 0
 
 
 # ── a busca ──────────────────────────────────────────────────────────────────

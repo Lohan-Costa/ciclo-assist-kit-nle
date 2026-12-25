@@ -11,7 +11,7 @@ from pathlib import Path
 
 from ...avid import organizar as _organizar
 from ...avid import painel_lateral as _painel
-from ...avid.mcapi import McApiErro, MediaComposer
+from ...avid.mcapi import McApiErro, McApiFechado, McApiSemResposta, MediaComposer
 from ...servico import turno as _turno
 from ..registro import ferramenta
 
@@ -86,6 +86,11 @@ def organizar_bins(operacoes: list[dict] | None = None) -> dict[str, object]:
                 try:
                     m._chamar("CloseBin", _timeout=60,
                               bin_path=m.caminho_relativo_da_bin(str(bin_absoluta)))
+                except (McApiFechado, McApiSemResposta) as e:
+                    # ⛔ Prazo, diálogo ou MC fechado: não se sabe se a bin fechou, e mover o `.avb` de uma bin aberta
+                    #   dá "Failed to save bin" em fila (2026-12-24). Para aqui; o `executar` diz o que já foi feito.
+                    raise _organizar.OrganizarFalhou(
+                        f"não consegui confirmar que a bin {bin_absoluta.stem} fechou, e não mexi nela: {e}") from e
                 except Exception:  # noqa: BLE001 — bin já fechada (como no montar_corte)
                     pass
 

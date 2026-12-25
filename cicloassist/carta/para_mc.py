@@ -20,8 +20,9 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Callable
 
-#: As formas que o MC LINKA, na ordem de preferência (a OP-Atom da forma `avid` é do projeto que a gerou: fica por último)
-ORDEM_PARA_O_MC = ("original", "trabalho", "avid")
+#: ⛔ APOSENTADA (2026-12-10): a ordem do MC vem de `preferencia.ordem("mc")` — a OP-Atom PRIMEIRO, importada pelo
+#: master (desde `95333b70` ela não se linka mais); sem ela, a mídia preferida do editor, linkada. Fica para quem importa.
+ORDEM_PARA_O_MC = ("avid", "trabalho", "original")
 
 
 def _tc(q: int, base: int) -> str:
@@ -151,9 +152,10 @@ def segmentos_da_timeline(item: dict, arquivo_de: Callable[[str, bool, int], str
 
 def leitura_da_carta(proj, item_id: str) -> tuple[dict, dict]:
     """(a análise que o `prproj_avid.montar` recebe, o relatório). O arquivo de cada mídia é o da Carta NESTA máquina,
-    na `ORDEM_PARA_O_MC`; o som pelo CANAL (a forma `avid` tem um arquivo por trilha)."""
+    na ordem do MC (`preferencia.ordem`); o som pelo CANAL (a forma `avid` tem um arquivo por trilha)."""
     from . import itens as _itens
     from . import referencias as _refs
+    from . import preferencia as _pref
     from .entrega_premiere import _forma_aqui, trilhas_do_master
     from .projeto import CartaErro
     item = next((d for _, d in _itens.todos(proj) if d["id"] == item_id), None)
@@ -164,7 +166,8 @@ def leitura_da_carta(proj, item_id: str) -> tuple[dict, dict]:
 
     def arquivo_de(midia: str, audio: bool, canal: int) -> str | None:
         if midia not in cache:
-            cache[midia] = _forma_aqui(proj, midia, ORDEM_PARA_O_MC)
+            # ⭐ a OP-Atom PRIMEIRO (entra importada, pelo master); sem ela, a forma preferida, linkada (autor, 2026-12-10)
+            cache[midia] = _forma_aqui(proj, midia, _pref.ordem("mc"))
         achou = cache[midia]
         if achou is None:
             return None
@@ -200,7 +203,11 @@ def leitura_da_carta(proj, item_id: str) -> tuple[dict, dict]:
                  for s in planos if not s["is_audio"] and not s["media_ref"]["local_path"].startswith("/__carta_offline__/")}
     analise = {"leitura": {"segmentos": segs, "fps": float(taxa), "nome": item["nome"],
                            "inicio": int(item.get("tc_inicio_q") or 0)},          # em QUADROS (o `build_avb`)
-               "casamento": casamento, "sons": {}}
+               "casamento": casamento, "sons": {},
+               # ⭐ o master linkado leva o NOME DA CARTA, não o que o MC daria (o WAV: CENA/TAKE do BWF) (autor, 2026-12-10)
+               "nomes_dos_masters": {s["media_ref"]["local_path"]: s["media_ref"]["nome_da_midia"] for s in planos
+                                     if s["media_ref"].get("nome_da_midia")
+                                     and not s["media_ref"]["local_path"].startswith("/__carta_offline__/")}}
     return analise, {"nome": item["nome"], "planos": len(planos), "transicoes": len(segs) - len(planos),
                                 "offline": offline, "fora": fora}
 
@@ -215,12 +222,24 @@ sys.stdout.reconfigure(encoding="utf-8")
 import prproj_avid
 from avid import MediaComposer
 p = json.load(open(entrada, encoding="utf-8"))
+if p.get("mc2021"):                      # o MC 2021 (sem a API gRPC): as mesmas chamadas pelo núcleo do Assist (ARO)
+    from avid.mc2021 import MediaComposer2021 as MediaComposer
 def andamento(*a):
     print("##ANDAMENTO##" + json.dumps([str(x) for x in a], ensure_ascii=False), flush=True)
 with MediaComposer() as mc:
     r = prproj_avid.montar(mc, p["analise"], p["pasta_projeto"], p["trabalho"], p["nome_bin"], p["nome"], andamento)
 print("##RESULTADO##" + json.dumps(r, ensure_ascii=False, default=str), flush=True)   # as listas também (offline, falhas)
 """
+
+
+def _e_o_2021() -> bool:
+    """O MC aberto é o 2021 (sem a API gRPC)? Aí o filho monta pelo `MediaComposer2021` do Conformar, que pede cada
+    operação ao núcleo deste serviço (`/nucleo/avid/aro/fazer`)."""
+    try:
+        from ..avid import mc2021
+        return mc2021.e_o_2021()
+    except Exception:  # noqa: BLE001 — sem saber, o gRPC de sempre
+        return False
 
 
 def montar_no_mc(proj, item_id: str, pasta_projeto: str, nome_bin: str, progresso=None, prazo: float = 1800) -> dict:
@@ -247,7 +266,8 @@ def montar_analise(analise: dict, rel: dict, pasta_projeto: str, nome_bin: str, 
     trabalho = tempfile.mkdtemp(prefix="carta_para_mc_")
     entrada = Path(trabalho) / "entrada.json"
     entrada.write_text(json.dumps({"analise": analise, "pasta_projeto": pasta_projeto, "trabalho": trabalho,
-                                   "nome_bin": nome_bin, "nome": rel["nome"]}, ensure_ascii=False), encoding="utf-8")
+                                   "nome_bin": nome_bin, "nome": rel["nome"], "mc2021": _e_o_2021()},
+                                  ensure_ascii=False), encoding="utf-8")
     proc = subprocess.Popen([sys.executable, "-c", _FILHO, str(raiz), str(entrada)], stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
                             errors="replace", cwd=trabalho)

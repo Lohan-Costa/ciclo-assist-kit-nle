@@ -1220,6 +1220,7 @@ class Leitor:
         # de código, 2026-10-03): a identidade é o `ObjectUID`; o nome é só para mostrar.
         self._todas = list(proj.de_tipo("Sequence"))
         self._por_uid = {s.uid: s for s in self._todas if s.uid}
+        self._componentes: dict | None = None    # {MasterClip componente: a sequência merged} (`merged_do_item`)
 
     # -- inventário ---------------------------------------------------------
     def eh_multicam(self, s: Obj) -> bool:
@@ -1266,6 +1267,39 @@ class Leitor:
 
     def eh_merged(self, s: Obj) -> bool:
         return "<BE.Sequence.IsMergedClip>true</BE.Sequence.IsMergedClip>" in self.p.corpo(s)
+
+    def merged_do_item(self, item: Obj) -> dict | None:
+        """{uid, nome} do MERGED de onde vem um item da timeline (vídeo ou som), ou None. ⭐ A camada que a leitura achata
+        nos arquivos: a Carta a usa para ligar o plano ao `sincronizado` (C3, decisão do autor 2026-12-10). Campo a mais
+        no segmento (`merged`): quem não o lê não muda."""
+        p = self.p
+        sc = p.ref(item, "SubClip")
+        mc = p.ref(sc, "MasterClip") if sc is not None else None
+        # ⭐ MEDIDO (2026-12-10, "cena 04", Premiere 26.0): na timeline o merged NÃO aparece como a sequência — o plano aponta
+        #   o MasterClip COMPONENTE (`MZ.MergeClipUtils.ComponentMasterClipOriginalName`), o mesmo que as trilhas da
+        #   sequência merged apontam (240 componentes, cada um de UM merged só)
+        if mc is not None:
+            if self._componentes is None:
+                self._componentes = {}
+                for m in self._todas:
+                    if not self.eh_merged(m):
+                        continue
+                    for tipo in ("Video", "Audio"):
+                        for _t, its in self.trilhas(m, tipo):
+                            for x in its:
+                                xs = p.ref(x, "SubClip")
+                                xm = p.ref(xs, "MasterClip") if xs is not None else None
+                                if xm is not None:
+                                    self._componentes.setdefault(xm.uid or xm.oid, m)
+            m = self._componentes.get(mc.uid or mc.oid)
+            if m is not None:
+                return {"uid": m.uid, "nome": p.nome_da_sequencia(m)}
+        vc = self._clip(item)                  # o merged usado como clipe de sequência (a fonte é a própria sequência)
+        fonte = p.ref(vc, "Source") if vc is not None else None
+        seq = p.ref(fonte, "Sequence") if fonte is not None else None
+        if seq is None or not self.eh_merged(seq):
+            return None
+        return {"uid": seq.uid, "nome": p.nome_da_sequencia(seq)}
 
     def trilhas(self, s: Obj, tipo: str = "Video") -> list[tuple[Obj, list[Obj]]]:
         for g in self.p.refs(s, "Second"):
@@ -1748,6 +1782,7 @@ class Leitor:
         segs: list[dict] = []
         ocupado: dict[int, list] = {}
         for n, it, folhas, desligado in brutos:
+            merged = self.merged_do_item(it)
             efeitos = []
             volume_db, volume_kf = None, []
             cad = p.ref(it, "Components")
@@ -1793,7 +1828,8 @@ class Leitor:
                         "mantem_tom": bool(f.get("mantem_tom")),
                         "source_offset_map": [], "speed_curve": [], "speed_keyframes": [],
                         **_volume_no_trecho(volume_db, volume_kf, f, a, b, tpf_tl, avisos),
-                        "prproj": {"audio": True, "trilha_premiere": n}})
+                        "prproj": {"audio": True, "trilha_premiere": n},
+                        **({"merged": dict(merged)} if merged else {})})
                     ocupado.setdefault(trilha, []).append((a, b))
         for n, (trilha, itens) in enumerate(trilhas, start=1):
             for it in itens:
@@ -1900,6 +1936,7 @@ class Leitor:
                 nest = self.nest_do_item(it)
                 composto = ({"id": f"{n_trilha}:{ini}", "nome": p.nome_da_sequencia(nest)}
                             if nest is not None else None)
+                merged = self.merged_do_item(it)
                 for f in folhas:
                     a, b = q(f["t0"]), q(f["t1"])
                     if b <= a:
@@ -1909,6 +1946,8 @@ class Leitor:
                     seg["disabled"] = desligada or item_desligado
                     if composto:
                         seg["composto"] = dict(composto)
+                    if merged:
+                        seg["merged"] = dict(merged)
                     segs.append(seg)
                     ocupado.setdefault(destino, []).append((a, b))
                 for x in av:

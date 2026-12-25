@@ -25,6 +25,8 @@ from pathlib import Path
 from urllib.parse import quote
 from xml.sax.saxutils import escape
 
+from .. import binarios as _binarios
+from ..midia import identidade as _id
 from . import diario, itens as _itens, referencias as _refs
 from .projeto import CartaErro, Projeto
 
@@ -46,8 +48,10 @@ def _rotulo_da_trilha(arquivo: str) -> str | None:
 def _rotulo_pela_sonda(arquivo: str) -> str | None:
     """O `track_name` da trilha que MORA no arquivo (a que tem `file_package_name`): `…_A02` → A2."""
     try:
-        r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type:stream_tags", "-of", "json",
-                            arquivo], capture_output=True, timeout=30)
+        # `achar`: sem o PATH do terminal (o app aberto pelo Finder) a trilha ficava sem rótulo (2026-12-24)
+        r = subprocess.run([_binarios.achar("ffprobe") or "ffprobe", "-v", "error",
+                            "-show_entries", "stream=codec_type:stream_tags", "-of", "json",
+                            "file:" + os.path.abspath(str(arquivo))], capture_output=True, timeout=30)
         streams = json.loads(r.stdout or b"{}").get("streams") or []
     except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
         return None
@@ -73,6 +77,43 @@ def trilhas_do_master(arquivos: list[str]) -> dict[str, str]:
     return out
 
 
+def e_opatom(forma: str, arquivos: list[str]) -> bool:
+    """A forma é OP-Atom (um MXF por trilha): a `avid`, ou QUALQUER forma só de `.mxf` — os mesmos arquivos da Avid
+    MediaFiles podem entrar pelo Premiere como `trabalho` (C3, 2026-12-10: o merged `04-01-01` mandado com a timeline do
+    Premiere ia "pela mídia nativa" porque o canal de cada MXF só era mapeado na forma `avid`).
+    ⛔ Só o MXF de dentro de uma "Avid MediaFiles": o MXF de câmera (OP1a, som embutido — XDCAM, XAVC) também é `.mxf`, e
+    mapeá-lo por trilha deixaria o som dele sem arquivo."""
+    def da_avid(a: str) -> bool:
+        partes = [x.lower() for x in Path(str(a).replace("\\", "/")).parts]
+        return str(a).lower().endswith(".mxf") and "avid mediafiles" in partes
+    return forma == "avid" or bool(arquivos) and all(da_avid(a) for a in arquivos)
+
+
+def mapa_da_forma(achou: tuple[str, list[str]]) -> dict[str, str]:
+    """{"V1"/"A1"…: arquivo} da forma achada (`_forma_aqui`); fora da OP-Atom, {"V1": o arquivo, "*": o arquivo}."""
+    forma, arquivos = achou
+    if not e_opatom(forma, arquivos):
+        return {"V1": arquivos[0], "*": arquivos[0]}
+    t = trilhas_do_master(arquivos)
+    if t.get("V1"):   # em qualquer forma (revisão de 10/12): o nome do MC (`XV01.…`) não tem irmão `_A0n`
+        # ⭐ o pacote OP-Atom como o Premiere o vê: ele aponta o MXF da IMAGEM também como fonte do som e acha os canais
+        #   nos irmãos `<nome>_A0n.mxf` da mesma pasta — que nunca entram na Carta (o `a001_…_C001` da "cena 04",
+        #   2026-12-10: os 2 canais iam offline)
+        v = Path(t["V1"])
+        for irmao in sorted(v.parent.glob(glob_escape(v.stem) + "_A*.mxf")):
+            m = re.search(r"_A0*(\d+)\.mxf$", irmao.name, re.I)
+            if m and f"A{int(m.group(1))}" not in t:
+                t[f"A{int(m.group(1))}"] = str(irmao)
+    if forma != "avid" and not any(k.startswith("A") for k in t):
+        t["*"] = arquivos[0]                   # sem canal achado: o arquivo inteiro, como antes
+    return t
+
+
+def glob_escape(s: str) -> str:
+    import glob
+    return glob.escape(s)
+
+
 def _forma_aqui(proj: Projeto, midia: str, ordem: tuple[str, ...]) -> tuple[str, list[str]] | None:
     """(forma, [arquivos NESTA máquina]) da primeira forma de `ordem` que existe aqui."""
     from .vista import _arquivos_traduzidos, traduzir
@@ -90,6 +131,28 @@ def _forma_aqui(proj: Projeto, midia: str, ordem: tuple[str, ...]) -> tuple[str,
             #   (registro do Mac) o som de 5 canais chegava com o A01 só, e nenhum merged era feito (medido 2026-11-18)
             arquivos = _arquivos_traduzidos(f, principal) if f.get("arquivos") else [principal]
             arquivos = [a for a in arquivos if a and os.path.exists(a)]
+            # ⛔ pelo "sem lista de arquivos", não por `forma != "avid"`: a OP-Atom de uma Avid MediaFiles que entrou pelo
+            #   Premiere é LIDA como `avid` (`diario.formas`, 2026-12-10) e perdia os canais 2–N (revisão de 10/12)
+            if arquivos and not f.get("arquivos") and e_opatom(forma, arquivos):
+                # ⭐ a OP-Atom que entrou arquivo a arquivo (o Premiere manda cada MXF como uma forma `trabalho`): os
+                #   canais são as OUTRAS formas iguais da mesma mídia NA MESMA PASTA — antes só o A01 era visto e o merged
+                #   ia pela mídia nativa, com os canais 2–5 offline (C3, "cena 04", 2026-12-10). ⛔ Só na mesma pasta:
+                #   a mesma forma noutro disco é CÓPIA (a reserva de quem não tem a origem), não canal.
+                #   Na forma `avid` (a OP-Atom de uma Avid MediaFiles que entrou pelo Premiere é LIDA assim desde 10/12), só
+                #   o irmão de RÓTULO de trilha próprio e diferente (`…A02…`): duas cópias na mesma pasta não são canais.
+                pasta_do = os.path.dirname(arquivos[0])
+                rotulos = {_rotulo_da_trilha(x) for x in arquivos}
+                for g in fs:
+                    if g is not f and g.get("forma") == forma and not g.get("arquivos"):
+                        a = traduzir(g)
+                        if (a and a not in arquivos and os.path.dirname(a) == pasta_do and os.path.exists(a)
+                                and e_opatom(forma, [a])):
+                            if forma == "avid":
+                                r = _rotulo_da_trilha(a)
+                                if r is None or r in rotulos:
+                                    continue
+                                rotulos.add(r)
+                            arquivos.append(a)
             if arquivos:
                 return forma, arquivos
     return None
@@ -114,12 +177,23 @@ def _tc(q: int, base: int) -> str:
 
 def _dimensoes(arquivo: str) -> tuple[int, int]:
     try:
-        r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
-                            "stream=width,height", "-of", "json", arquivo], capture_output=True, timeout=30)
+        r = subprocess.run([_binarios.achar("ffprobe") or "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                            "stream=width,height", "-of", "json", "file:" + os.path.abspath(str(arquivo))], capture_output=True, timeout=30)
         s = (json.loads(r.stdout or b"{}").get("streams") or [{}])[0]
         return int(s.get("width") or 1920), int(s.get("height") or 1080)
     except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError, ValueError):
         return 1920, 1080
+
+
+def _canais_do_arquivo(ref: dict, caminho: str) -> int | None:
+    """Quantos canais de som o arquivo tem: a identidade da mídia; sem ela, a sonda. None = não se sabe."""
+    canais = (ref.get("identidade") or {}).get("canais_de_som")
+    if canais is None:
+        try:
+            canais = _id.sondar(caminho).get("canais_de_som")
+        except (_id.IdentidadeErro, OSError):
+            return None
+    return sum(int(x) for x in canais) if canais is not None else None
 
 
 class _Relatorio:
@@ -201,6 +275,13 @@ def xml_da_timeline(proj: Projeto, item: dict, forma: str = "avid", nome: str | 
     ids_de_arquivo: dict[str, str] = {}
     escritos: set[str] = set()
     dimensoes = None
+    canais_por_arquivo: dict[str, int | None] = {}
+    avisados: set[str] = set()
+
+    def canais_de(caminho: str, ref: dict) -> int | None:
+        if caminho not in canais_por_arquivo:
+            canais_por_arquivo[caminho] = _canais_do_arquivo(ref, caminho)
+        return canais_por_arquivo[caminho]
 
     def arquivos(midia: str):
         if midia not in arquivos_por_midia:
@@ -213,7 +294,7 @@ def xml_da_timeline(proj: Projeto, item: dict, forma: str = "avid", nome: str | 
                                              {"V1": lista[0], **{f"A{i}": lista[0] for i in range(1, 33)}})
         return arquivos_por_midia[midia]
 
-    def file_el(caminho: str, ref: dict, audio: bool) -> str:
+    def file_el(caminho: str, ref: dict, audio: bool, um_canal: bool) -> str:
         if caminho in ids_de_arquivo and caminho in escritos:
             return f'<file id="{ids_de_arquivo[caminho]}"/>'
         fid = ids_de_arquivo.setdefault(caminho, f"file-{len(ids_de_arquivo) + 1}")
@@ -224,9 +305,15 @@ def xml_da_timeline(proj: Projeto, item: dict, forma: str = "avid", nome: str | 
         if ident.get("tc"):
             tc = (f"<timecode>{_rate(taxa)}<string>{escape(str(ident['tc']))}</string>"
                   f"<displayformat>NDF</displayformat></timecode>")
-        midia = ("<media><audio><samplecharacteristics><depth>24</depth><samplerate>48000</samplerate>"
-                 "</samplecharacteristics><channelcount>1</channelcount></audio></media>") if audio else (
-                 "<media><video><samplecharacteristics>" + _rate(taxa) + "</samplecharacteristics></video></media>")
+        # ⛔ (2026-12-24) o arquivo que não é OP-Atom tem os canais TODOS dentro: escrito com 1, o canal 2 em diante não
+        #    existia para o Premiere. E ele pode servir à imagem e ao som: o `<file>` é escrito uma vez, com os dois.
+        canais = 1 if um_canal else canais_de(caminho, ref)
+        com_video = not audio or (not um_canal and (ident.get("tipo") or ref.get("tipo")) == "video")
+        com_audio = audio or (not um_canal and bool(canais))
+        midia = "<media>" + (
+            "<video><samplecharacteristics>" + _rate(taxa) + "</samplecharacteristics></video>" if com_video else "") + (
+            "<audio><samplecharacteristics><depth>24</depth><samplerate>48000</samplerate>"
+            f"</samplecharacteristics><channelcount>{canais or 1}</channelcount></audio>" if com_audio else "") + "</media>"
         return (f'<file id="{fid}"><name>{escape(Path(caminho).name)}</name><pathurl>{escape(_url(caminho))}</pathurl>'
                 f"{_rate(taxa)}<duration>{dur}</duration>{tc}{midia}</file>")
 
@@ -293,7 +380,17 @@ def xml_da_timeline(proj: Projeto, item: dict, forma: str = "avid", nome: str | 
             if c.get("enquadramento"):
                 rel.contar(rel.efeitos_fora, f"reformat ({c['enquadramento']})")
             cid += 1
-            fonte_trilha = (f"<sourcetrack><mediatype>audio</mediatype><trackindex>1</trackindex></sourcetrack>"
+            um_canal = f == "avid" or e_opatom(f, [caminho])        # a OP-Atom: um arquivo por canal, sempre o 1º dele
+            canal = 1 if um_canal else int(c.get("canal") or 1)
+            if audio and not um_canal and nome_m not in avisados:
+                n = canais_de(caminho, ref)
+                if n is None:
+                    avisados.add(nome_m)
+                    rel.avisos.append(f"{nome_m}: não sei quantos canais de som o arquivo tem — confira o canal no Premiere")
+                elif canal > n:
+                    avisados.add(nome_m)
+                    rel.avisos.append(f"{nome_m}: a timeline usa o canal {canal} e o arquivo tem {n} — confira no Premiere")
+            fonte_trilha = (f"<sourcetrack><mediatype>audio</mediatype><trackindex>{canal}</trackindex></sourcetrack>"
                             if audio else "")
             pedacos.append((int(c["inicio_q"]),
                             f'<clipitem id="clipitem-{cid}"><name>{escape(nome_m)}</name>'
@@ -301,7 +398,7 @@ def xml_da_timeline(proj: Projeto, item: dict, forma: str = "avid", nome: str | 
                             f"<duration>{int((ref.get('identidade') or {}).get('quadros') or entrada + dur_fonte)}</duration>"
                             f"{_rate(taxa)}<start>{c['inicio_q']}</start><end>{c['fim_q']}</end>"
                             f"<in>{entrada}</in><out>{entrada + dur_fonte}</out>"
-                            f"{file_el(caminho, ref, audio)}{fonte_trilha}{filtros}</clipitem>"))
+                            f"{file_el(caminho, ref, audio, um_canal)}{fonte_trilha}{filtros}</clipitem>"))
             rel.clipes += 1
         for t in tr.get("transicoes", []):
             ef = str(t.get("efeito") or "")

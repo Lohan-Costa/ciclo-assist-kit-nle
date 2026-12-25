@@ -47,8 +47,10 @@ log = logging.getLogger("cicloassist.mcp.sincronizar")
 SUBCLIPES = ("nao", "uma_bin", "por_cena")
 
 #: Extensões que o Sincronizar aceita como mídia (espelho de `SINC_MEDIA_EXT` no painel dele).
+#: ⭐ E o `.aif` (2026-12-24): faltava aqui e a bin de som em AIF saía vazia. O motor o lê e o casa pela forma de onda
+#: (medido com um arquivo sintético: 168 quadros de defasagem esperados, 168 achados).
 MIDIA = {".mp4", ".mxf", ".mov", ".avi", ".mkv", ".mts", ".m2ts", ".m2t", ".r3d", ".braw",
-         ".wav", ".aac", ".mp3", ".aiff"}
+         ".wav", ".aac", ".mp3", ".aiff", ".aif"}
 
 
 def _arquivos_da_bin(bin: str) -> list[str]:
@@ -96,6 +98,7 @@ def fontes_do_pedido(pedidas: list[dict] | None) -> dict[str, object]:
     fontes: list[dict] = []
     offline: list[str] = []
     vistos: set[str] = set()
+    por_fonte: list[tuple[dict, list[str]]] = []
     n_cam = n_som = 0
     for pedida in pedidas:
         if not isinstance(pedida, dict) or str(pedida.get("tipo") or "").lower() not in ("camera", "som"):
@@ -107,9 +110,16 @@ def fontes_do_pedido(pedidas: list[dict] | None) -> dict[str, object]:
             return {"erro": f"A fonte '{pedida.get('nome') or kind}' veio sem `bins` e sem `arquivos`."}
         arquivos: list[str] = []
         for b in bins:
-            for a in _arquivos_da_bin(b):
-                if (kind == "sound") == (Path(a).suffix.lower() in AUDIO_SOLTO) and a not in arquivos:
-                    arquivos.append(a)
+            da_bin = [a for a in _arquivos_da_bin(b)
+                      if (kind == "sound") == (Path(a).suffix.lower() in AUDIO_SOLTO)]
+            if not da_bin:
+                # ⛔ Bin errada (nome trocado, ou só do outro tipo) sumia calada, e a diária sincronizava sem uma
+                #   câmera (2026-12-24). OFFLINE não cai aqui: ele está na bin, e é dito à parte.
+                return {"erro": f"A bin '{b}' da fonte '{pedida.get('nome') or pedida['tipo']}' não tem mídia de "
+                                f"{'som' if kind == 'sound' else 'câmera'} (ou não existe com esse nome). Confira em "
+                                "arvore_do_premiere e peça de novo: o sync precisa de pelo menos duas fontes com "
+                                "mídia (câmera e som)."}
+            arquivos += [a for a in da_bin if a not in arquivos]
         arquivos += [a for a in soltos if a not in arquivos]
         repetidos = [a for a in arquivos if a in vistos]
         if repetidos:
@@ -121,6 +131,7 @@ def fontes_do_pedido(pedidas: list[dict] | None) -> dict[str, object]:
         fora = [a for a in arquivos if not _existe(a)]
         offline += fora
         arquivos = [a for a in arquivos if a not in fora]
+        por_fonte.append((pedida, arquivos))
         if kind == "sound":
             n_som += 1
             automatico = "SOM DIRETO" if n_som == 1 else f"SOM DIRETO {n_som}"
@@ -135,6 +146,10 @@ def fontes_do_pedido(pedidas: list[dict] | None) -> dict[str, object]:
     if offline and not fontes:
         return {"erro": f"todos os {len(offline)} arquivo(s) das fontes estão OFFLINE (o arquivo não está no disco): "
                          + ", ".join(Path(a).name for a in offline[:5])}
+    vazias = [str(p.get("nome") or p["tipo"]) for p, a in por_fonte if not a]
+    if vazias:
+        return {"erro": f"A fonte {', '.join(vazias)} está inteira OFFLINE (nenhum arquivo dela está no disco), e o "
+                        "sync sairia sem ela. Relinke a mídia, ou peça de novo sem essa fonte."}
     if len(fontes) < 2:
         return {"erro": f"O sync precisa de pelo menos duas fontes com mídia (câmera e som), e achei {len(fontes)}. "
                         "Confira as bins em arvore_do_premiere."}
@@ -159,6 +174,29 @@ def rodar_sync(fontes: list[dict], metodo: str) -> tuple[str, dict, list[dict]]:
     resultado = _sinc.esperar(job, relatar=contando,
                                 conferir=lambda: _pendencias.conferir_cancelamento("o sync do Sincronizar"))
     return job, resultado, clipes
+
+
+def projeto_mudou(no_comeco: str) -> str:
+    """A frase que recusa montar em OUTRO projeto; vazia = é o mesmo, ou não dá para saber (2026-12-24).
+
+    ⛔ O sync leva minutos, e a aba Preparar monta no projeto que estiver ATIVO quando ela busca o pedido: trocar de
+    projeto no meio punha a sequência da diária no projeto errado. ⭐ E o projeto vai no pedido (`para_o_pedido`): a
+    página confere de novo na hora de montar."""
+    agora = _premiere.projeto_aberto()
+    if _premiere_sem_projeto(no_comeco) or _premiere_sem_projeto(agora) or agora == no_comeco:
+        return ""
+    return (f"o projeto ativo do Premiere mudou durante o sync: era {Path(no_comeco).name} e agora é "
+            f"{Path(agora).name}. Nada foi montado. Volte ao projeto da diária e peça de novo.")
+
+
+def para_o_pedido(projeto: str) -> str:
+    """O projeto como vai no pedido de montagem; vazio quando não se sabe qual é (aí a página monta no ativo)."""
+    return "" if _premiere_sem_projeto(projeto) else projeto
+
+
+def _premiere_sem_projeto(caminho: str) -> bool:
+    from ...avid import escopo as _escopo
+    return not caminho or caminho == _escopo.SEM_PROJETO
 
 
 def offline_de_fora(offline: list[str]) -> dict[str, object]:
@@ -381,6 +419,7 @@ def sincronizar(bin: str = "", nome: str = "", metodo: str = "hibrido",
         if so_preparar:  # o portão já recusa; quem chamar direto recebe a mesma frase
             return {"erro": _conferir(bin=bin, so_preparar=True) or "o Studio (aposentado) foi aposentado"}
 
+        projeto = _premiere.projeto_aberto()
         job, resultado, clipes = rodar_sync(lidas, metodo)
         # ⭐ O rótulo de cada arquivo é o que separa as câmeras em trilhas e nomeia as
         #   sub-bins do outro lado. Quem os tem é quem classificou — nós.
@@ -388,26 +427,35 @@ def sincronizar(bin: str = "", nome: str = "", metodo: str = "hibrido",
     except _sinc.SincronizarOcupado as e:
         return {"erro": str(e), "ocupado": True}
     except (_sinc.SincronizarIndisponivel, _sinc.SincronizarFalhou) as e:
-        return {"erro": str(e)}
+        return {"erro": str(e), **_sinc.job_da_falha(e)}
     except (_ponte.PremiereIndisponivel, _ponte.ExtendScriptFalhou) as e:
         return {"erro": str(e)}
 
     resumo = _sinc.resumo_do_mapa(resultado)
-    comum: dict[str, object] = {"metodo": metodo, "fontes": resumo_das_fontes, **resumo}
+    comum: dict[str, object] = {"job_id": job, "metodo": metodo, "fontes": resumo_das_fontes, **resumo}
     if offline:
         comum["offline_de_fora"] = offline_de_fora(offline)
+    if outro := projeto_mudou(projeto):
+        return {**comum, "feito": f"sync de {rotulo} feito, mas a sequência não foi montada", "falta_montar": outro}
 
     # ⭐⭐ O sync acabou; falta a sequência. Daqui em diante NADA pode apagar o mapa: ele
     #    custou minutos de máquina, e toda saída abaixo o carrega junto com o que houve.
     try:
-        montagem = _sinc.mandar_montar(job, nome=rotulo, rotulos=rotulos)
+        montagem = _sinc.mandar_montar(job, nome=rotulo, rotulos=rotulos, projeto=para_o_pedido(projeto))
         _turno.avisar("o Sincronizar está montando a sequência", None, rotulo)
-        fim = _sinc.esperar_montagem(montagem)
+        fim = _sinc.esperar_montagem(
+            montagem, conferir=lambda: _pendencias.conferir_cancelamento("a montagem do Sincronizar"))
     except _sinc.SincronizarSemPainel as e:
         # ⚠️ O painel fechou ENTRE a conferência e agora. O sync não se perde.
         return {**comum, "feito": f"sync de {rotulo} feito, mas a sequência não foi montada",
                 "falta_montar": f"{e} O mapa está pronto: é só pedir de novo com o painel aberto, "
                                 f"ou montar por ele (Exportar → Premiere (plugin))."}
+    except _sinc.MontagemSemNoticia as e:
+        # ⛔ Não é "não foi montada": repetir às cegas faria uma segunda sequência (2026-12-24).
+        return {**comum, "feito": f"sync de {rotulo} feito; a montagem foi pedida e ainda não sei se ela terminou",
+                "sem_noticia_da_montagem": f"{e}",
+                "agora": (f"Diga ao editor que ainda não se sabe se a sequência '{rotulo}' foi montada. Antes de "
+                          "repetir, confira no projeto do Premiere se ela já está lá.")}
     except (_sinc.SincronizarIndisponivel, _sinc.SincronizarFalhou) as e:
         return {**comum, "feito": f"sync de {rotulo} feito, mas a sequência não foi montada",
                 "falta_montar": f"{e}"}
@@ -417,6 +465,20 @@ def sincronizar(bin: str = "", nome: str = "", metodo: str = "hibrido",
         #   vai ler é o editor, que conhece aquelas mensagens do painel.
         return {**comum, "feito": f"sync de {rotulo} feito, mas a montagem falhou",
                 "erro_da_montagem": str(fim.get("resumo") or "o painel não disse o motivo")}
+
+    if fora := _sinc.diarias_que_faltaram(resumo):
+        comum["diarias_que_faltaram"] = fora
+    numeros = _sinc.numeros_da_montagem(str(fim.get("resumo") or ""))
+    if numeros:
+        comum["montagem"] = {"clipes_de_camera": numeros.get("placed", 0), "clipes_de_som": numeros.get("audio", 0),
+                             "nao_achados": numeros.get("missing", 0), "recusados": numeros.get("failed", 0)}
+    faltou = "; ".join(p for p in (_sinc.o_que_faltou_na_montagem(numeros),
+                                   f"o sync destas diárias falhou e elas ficaram de fora: {fora}" if fora else "") if p)
+    if faltou:
+        return {**comum, "feito": f"sync de {rotulo} feito, e a sequência foi montada com problema: {faltou}",
+                "montagem_parcial": faltou,
+                "agora": (f"A sequência '{rotulo}' está no projeto do Premiere, mas NÃO está confirmada como completa: "
+                          f"{faltou}. Diga isso ao editor com os números, antes de ele começar a usar.")}
 
     return {
         **comum,
@@ -463,13 +525,14 @@ def _sincronizar_no_avid(pasta: str, nome: str, metodo: str, subclipes: str = "n
     except _sinc.SincronizarOcupado as e:
         return {"erro": str(e), "ocupado": True}
     except (_sinc.SincronizarIndisponivel, _sinc.SincronizarFalhou) as e:
-        return {"erro": str(e)}
+        return {"erro": str(e), **_sinc.job_da_falha(e)}
 
     resumo = _sinc.resumo_do_mapa(resultado.get("mapa") or {})
     montagem = resultado.get("montagem") or {}
     nomes = [str(n) for n in (montagem.get("names") or []) if n]
     sequencia = nomes[0] if nomes else ""
     saida: dict[str, object] = {
+        "job_id": job,
         "metodo": metodo,
         "fontes": [{"fonte": f.get("label"), "tipo": f.get("kind"), "clipes": f.get("clipes")}
                    for f in (resultado.get("fontes") or []) if isinstance(f, dict)],
@@ -486,6 +549,10 @@ def _sincronizar_no_avid(pasta: str, nome: str, metodo: str, subclipes: str = "n
     if resultado.get("faltando"):
         # Clipe que está na bin e não tem mídia: o editor precisa saber, não descobrir.
         saida["sem_midia"] = resultado["faltando"]
+    if fora := _sinc.diarias_que_faltaram(resumo):
+        saida["diarias_que_faltaram"] = fora
+        saida["feito"] += f", mas estas diárias ficaram de fora porque o sync delas falhou: {fora}"
+        saida["agora"] += f" Diga ao editor que ficaram de fora: {fora}."
     if subclipes not in ("uma_bin", "por_cena"):
         return saida
 

@@ -130,7 +130,9 @@ def quadros_da_fonte(seg: dict, n: int, fps_original: float, desloc_s: float = 0
 
 
 def _video(seg: dict) -> bool:
-    return not (seg.get("is_audio") or seg.get("is_gap") or seg.get("is_transition") or seg.get("is_effect"))
+    """Um plano que aparece: o DESLIGADO não está no xmeml nem cobre ninguém (2026-12-24)."""
+    return not (seg.get("is_audio") or seg.get("is_gap") or seg.get("is_transition") or seg.get("is_effect")
+                or seg.get("disabled"))
 
 
 def escondidos(leitura: dict, achar_daily) -> set[int]:
@@ -139,12 +141,11 @@ def escondidos(leitura: dict, achar_daily) -> set[int]:
     from .entrega import _coberto, _rate, _tc_quadros
 
     base_tl, _ = _rate(float(leitura["timeline_fps"]))
-    df_tl = bool(leitura.get("timeline_drop_frame"))
     pos = {}
     cobre: dict[int, list[tuple[int, int]]] = {}
     for n, seg in enumerate(leitura["segments"]):
         if _video(seg) and achar_daily(seg):
-            i = _tc_quadros(seg["timeline_tc_in"], base_tl, df_tl)
+            i = _tc_quadros(seg["timeline_tc_in"], base_tl, False)
             tr = int(seg.get("track") or 1)
             pos[n] = (i, i + int(seg["duration_frames"]), tr)
             cobre.setdefault(tr, []).append(pos[n][:2])
@@ -160,7 +161,6 @@ def planejar(leitura: dict, decisao: dict, achar_daily) -> list[dict]:
 
     fps_tl = float(leitura["timeline_fps"])
     base_tl, _ = _rate(fps_tl)
-    df_tl = bool(leitura.get("timeline_drop_frame"))
     por_nfc = {_nfc(k): v for k, v in decisao.items()}
     fora = escondidos(leitura, achar_daily)
     cand = []
@@ -168,7 +168,7 @@ def planejar(leitura: dict, decisao: dict, achar_daily) -> list[dict]:
         if n in fora:
             continue
         if (seg.get("is_audio") or seg.get("is_gap") or seg.get("is_transition") or seg.get("is_effect")
-                or not seg.get("_premiere")):
+                or seg.get("disabled") or not seg.get("_premiere")):
             continue
         daily = achar_daily(seg)
         o = por_nfc.get(_nfc(daily or ""))
@@ -178,7 +178,7 @@ def planejar(leitura: dict, decisao: dict, achar_daily) -> list[dict]:
     # o arquivo "nativo": taxa ≠ a da timeline e algum plano dele com velocidade ou servindo de FUNDO a uma máscara (o
     # deslocamento e o passo do fundo são em quadros do arquivo declarado: `mascaras.troca_do_fundo`)
     fundos = set()
-    pos = {n: _tc_quadros(s["timeline_tc_in"], base_tl, df_tl) for n, s, _o in cand}
+    pos = {n: _tc_quadros(s["timeline_tc_in"], base_tl, False) for n, s, _o in cand}
     for n, s, _o in cand:
         if not tem_mascara(s):
             continue
@@ -202,7 +202,7 @@ def planejar(leitura: dict, decisao: dict, achar_daily) -> list[dict]:
         mo = motion(seg)
         if q is None and mo is None:
             continue
-        out.append({"n": n, "inicio": _tc_quadros(seg["timeline_tc_in"], base_tl, df_tl), "quadros": dur,
+        out.append({"n": n, "inicio": _tc_quadros(seg["timeline_tc_in"], base_tl, False), "quadros": dur,
                     "clip": seg.get("clip_name"), "original": o["caminho"], "nativo": nativo, "q": q,
                     "motion": mo, "series": series_motion(seg, dur, mo) if mo else None})
     return out
@@ -411,7 +411,6 @@ def titulos(leitura: dict) -> list[dict]:
     from .entrega import _rate, _tc_quadros
 
     base_tl, _ = _rate(float(leitura["timeline_fps"]))
-    df_tl = bool(leitura.get("timeline_drop_frame"))
     out = []
     for seg in leitura["segments"]:
         if seg.get("is_audio") or seg.get("disabled"):
@@ -421,7 +420,7 @@ def titulos(leitura: dict) -> list[dict]:
         if not t:
             continue
         cx = (t.get("caixas") or [{}])
-        i = _tc_quadros(seg["timeline_tc_in"], base_tl, df_tl)
+        i = _tc_quadros(seg["timeline_tc_in"], base_tl, False)
         f = cx[0].get("fonte") or {}
         out.append({"inicio": i, "fim": i + int(seg["duration_frames"]), "trilha": int(seg.get("track") or 1),
                     "texto": " / ".join(c.get("texto") or "" for c in cx).strip(),
@@ -441,4 +440,4 @@ def marcas_dos_titulos(tits: list[dict], fps: float) -> list[tuple[int, str]]:
 
 def _tc_ini(seg: dict, leitura: dict) -> int:
     from .entrega import _rate, _tc_quadros
-    return _tc_quadros(seg["timeline_tc_in"], _rate(float(leitura["timeline_fps"]))[0], bool(leitura.get("timeline_drop_frame")))
+    return _tc_quadros(seg["timeline_tc_in"], _rate(float(leitura["timeline_fps"]))[0], False)

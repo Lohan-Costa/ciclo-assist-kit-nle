@@ -120,7 +120,7 @@ def favoritos() -> list[dict]:
     """`[{nome, caminho, existe}]` — as pastas que o editor salvou (desta máquina)."""
     try:
         lista = json.loads(_arquivo_dos_favoritos().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         lista = []
     return [{"nome": Path(c).name or c, "caminho": c, "existe": os.path.isdir(c)} for c in lista if isinstance(c, str)]
 

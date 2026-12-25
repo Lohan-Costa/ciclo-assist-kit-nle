@@ -67,6 +67,8 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from ..troca import trocar
+
 log = logging.getLogger("cicloassist.midia.cache")
 
 _HEX = set("0123456789abcdef")
@@ -169,7 +171,7 @@ def escrever_atomico(destino: Path, dados: bytes) -> None:
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(dados)
-        os.replace(tmp, destino)
+        trocar(tmp, destino)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
@@ -562,6 +564,11 @@ _trava_de_nascer = threading.Lock()
 #: acabou de escrever, e o único sintoma é uma identidade que some.
 _trava_do_manifesto = threading.RLock()
 
+#: ⛔ O mesmo para o `notas.json` (2026-12-24): a fila anotando um trecho enquanto a conversa
+#: anota um take lia a lista antes do outro gravar, e a última escrita apagava a nota do
+#: primeiro. MEDIDO com 40 notas simultâneas: sobravam 7.
+_trava_das_notas = threading.RLock()
+
 
 class Ficha(NamedTuple):
     """O que o `midia.json` de uma mídia diz, lido de uma vez só. Ver `Midia.ficha`."""
@@ -939,13 +946,15 @@ class Midia:
         descrições contraditórias do mesmo material sem saber qual vale.
         """
         chave = (nota.get("trecho") or "").strip()
-        notas = [n for n in self.ler_notas() if (n.get("trecho") or "").strip() != chave]
-        notas.append(nota)
-        notas.sort(key=lambda n: n.get("inicio_frames") or 0)
-        escrever_atomico(
-            self.pasta / "notas.json",
-            json.dumps({"notas": notas}, ensure_ascii=False, indent=1).encode("utf-8"),
-        )
+        pasta = self.pasta
+        with _trava_das_notas:
+            notas = [n for n in self.ler_notas() if (n.get("trecho") or "").strip() != chave]
+            notas.append(nota)
+            notas.sort(key=lambda n: n.get("inicio_frames") or 0)
+            escrever_atomico(
+                pasta / "notas.json",
+                json.dumps({"notas": notas}, ensure_ascii=False, indent=1).encode("utf-8"),
+            )
 
     # ── transcrição ──────────────────────────────────────────────────────────
 
@@ -1105,17 +1114,19 @@ class Midia:
                    if n.get("escopo") in self.ESCOPOS_DO_MASTER]
         if not mestras:
             return False
-        minhas = [n for n in self.ler_notas()
-                  if n.get("escopo") not in self.ESCOPOS_DO_MASTER]
         nome = self.nome or self.chave[:12]
-        for n in mestras:
-            chave = (f"{nome} · trecho {n['inicio_frames']}"
-                     if n.get("escopo") == "trecho" and n.get("inicio_frames") is not None
-                     else nome)
-            minhas.append({**n, "trecho": chave, "copiada_de": outra.origem})
-        escrever_atomico(
-            self.pasta / "notas.json",
-            json.dumps({"notas": minhas}, ensure_ascii=False, indent=1).encode("utf-8"))
+        pasta, origem = self.pasta, outra.origem
+        with _trava_das_notas:
+            minhas = [n for n in self.ler_notas()
+                      if n.get("escopo") not in self.ESCOPOS_DO_MASTER]
+            for n in mestras:
+                chave = (f"{nome} · trecho {n['inicio_frames']}"
+                         if n.get("escopo") == "trecho" and n.get("inicio_frames") is not None
+                         else nome)
+                minhas.append({**n, "trecho": chave, "copiada_de": origem})
+            escrever_atomico(
+                pasta / "notas.json",
+                json.dumps({"notas": minhas}, ensure_ascii=False, indent=1).encode("utf-8"))
         return True
 
     def anotar_procedencia_da_copia(self, outra: "Midia", medida: float,

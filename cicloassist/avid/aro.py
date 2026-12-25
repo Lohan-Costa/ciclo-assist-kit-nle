@@ -205,7 +205,8 @@ def mobs_nas_bins(pasta: Path, urns: list[str], teto: int = 400) -> dict[str, di
 
     faltam = {u for u in urns if u}
     achados: dict[str, dict] = {}
-    for n, arq in enumerate(sorted(Path(pasta).rglob("*.avb"))):
+    # os `._*` (o AppleDouble do macOS no exFAT) não são bins: fora da leitura e do teto
+    for n, arq in enumerate(sorted(p for p in Path(pasta).rglob("*.avb") if not p.name.startswith("._"))):
         if not faltam or n >= teto:
             break
         try:
@@ -317,6 +318,13 @@ def garantir(prazo: float = 8.0) -> bool:
     mc = _mc_aberto()
     if not mc or _versao_do_arquivo(mc[1]) not in BUILDS_MEDIDOS:
         return False
+    # ⛔ (2026-12-01) só com o PROJETO aberto: injetada durante a abertura, a DLL se prendia à tela de abertura (que
+    #   também se chama "Avid Media Composer") e, morta ela, todo pedido dava "a thread principal não respondeu"
+    from .. import janela as _janela
+
+    if not any(t.startswith("Avid Media Composer") and " - " in t and "Select Project" not in t
+               for _h, t, _r in _janela.janelas("AvidMediaComposer.exe")):
+        return False
     if not injetar(mc[0]):
         return False
     import time
@@ -378,6 +386,28 @@ def _caminho_no_seletor(dialogo: int, texto: str) -> None:
     u.PostMessageW(dialogo, 0x0111, 1, 0)         # WM_COMMAND IDOK
 
 
+def _focar_bin_pelo_conteiner(jan: int, nome: str) -> bool:
+    """Põe à frente o contêiner nativo do MC ("Bins.N" ou a principal) em que a bin `nome` é a janela ativa do Qt.
+    Devolve se ficou (o título ativo do Qt é o da bin). Não deixa o foco devolvido: quem chama decide."""
+    import time
+
+    from .. import janela as _janela
+
+    _chamar("AWindow", "SelectAndShow", jan)
+    candidatas = [h for h, t, _r in _janela.janelas("AvidMediaComposer.exe") if t.startswith("Bins")]
+    principal = _janela.janela_principal("AvidMediaComposer.exe", "Avid Media Composer")
+    for h in [*candidatas, *([principal] if principal else [])]:
+        if not _janela.focar(h):
+            continue
+        for _ in range(2):
+            m = re.search(r'"winTitle" = "(.*)"', _chamar("global", "GetActiveWindowTitle") or "")
+            if m and m.group(1).removeprefix("* ").strip() == nome:
+                return True
+            _chamar("AWindow", "SelectAndShow", jan)
+            time.sleep(0.3)
+    return False
+
+
 def importar(caminhos: list[str], bin_nome: str, prazo: float = 120.0) -> dict:
     """Importa arquivos (AAF, mídia) numa bin do MC pelo ARO — o caminho do MC 2021, sem `ImportFile`.
 
@@ -433,6 +463,11 @@ def importar(caminhos: list[str], bin_nome: str, prazo: float = 120.0) -> dict:
         if t_ and t_.group(1).removeprefix("* ").strip() == bin_nome:
             break
     titulo = re.search(r'"winTitle" = "(.*)"', _chamar("global", "GetActiveWindowTitle") or "")
+    if not titulo or titulo.group(1).removeprefix("* ").strip() != bin_nome:
+        # ⭐ bin aberta pelo NOME vira contêiner FLUTUANTE ("Bins.N"): focar o contêiner nativo em que ela é a bin
+        #   ativa do Qt (a receita do fechar_bin, medida em 2026-12-01)
+        if _focar_bin_pelo_conteiner(jan, bin_nome):
+            titulo = re.search(r'"winTitle" = "(.*)"', _chamar("global", "GetActiveWindowTitle") or "")
     if not titulo or titulo.group(1).removeprefix("* ").strip() != bin_nome:
         if quem_estava:
             _janela.focar(quem_estava)
@@ -598,6 +633,38 @@ def bin_do_mob(urn: str) -> str | None:
     return achado["arquivo"] if achado else None
 
 
+def nome_do_mob(urn: str) -> str | None:
+    """O nome do mob pelas bins do DISCO, SEM salvar (leitura: o `GetMobInfo` que o 2021 não tem). O arrasto de um item
+    da bin é de algo que o editor está vendo, e a bin já está no disco; um item novo, ainda não salvo, volta `None`."""
+    avp = caminho_do_projeto()
+    if not avp:
+        return None
+    achado = mobs_nas_bins(avp.parent, [urn]).get(urn)
+    if achado and achado.get("nome"):
+        return achado["nome"]
+    # ⭐ a sequência recém-importada (ainda não salva) carregada no Record: o "Carregar a sequência aberta" do Conformar
+    #   lê o Record e pede o nome em seguida, noutro pedido (medido 2026-12-02: sem isto, "não conhece esse mob")
+    try:
+        rec = sequencia_no_record()
+    except RuntimeError:
+        rec = None
+    return rec["nome"] if rec and rec["urn"] == urn and rec.get("nome") else None
+
+
+def mobs_da_bin(bin_nome: str) -> list[dict]:
+    """O que a bin `bin_nome` MOSTRA agora, ao vivo: [{nome, urn}] (o `GetListOfBinItems` que o 2021 não tem). Abre a
+    bin se estiver fechada. Masters e sequências juntos — quem pede filtra pelo MobID que espera."""
+    jan = _janela_da_bin(bin_nome)
+    if not jan:
+        raise RuntimeError(f"a bin {bin_nome!r} não abriu")
+    saida = []
+    for i, nome in _visiveis(jan).items():
+        urn = _mobid_do_objeto(i)
+        if urn:
+            saida.append({"nome": nome, "urn": urn})
+    return saida
+
+
 def _stems_no_projeto(nome: str) -> list[Path]:
     avp = caminho_do_projeto()
     return [p for p in avp.parent.rglob("*.avb") if p.stem == nome] if avp else []
@@ -670,6 +737,38 @@ def fechar_bin(caminho: str) -> bool:
             _janela.focar(quem_estava)
 
 
+def gravar_bin(caminho: str, prazo: float = 30.0) -> dict:
+    """Leva ao DISCO uma bin que o MC abriu de um arquivo escrito POR FORA (o Sincronizar, o relink).
+
+    ⛔ MEDIDO (2026-12-01, MC 21.12.10): a bin escrita pelo pyavb e aberta fica LIMPA aos olhos do MC — nem o "Save All
+    Bins" nem o "Close" a gravam (a `M06.avb` ficou com 7 KB, sem os masters que o MC só põe ao salvar; o Subclipar
+    recusa "ainda não foi salva"). Renomear um item e devolver o nome (`BinWindow.ChangeMobName`) a deixa com `*`, e
+    aí o "Save All Bins" grava (7 KB → 158 KB). Devolve `{antes, depois}` em bytes."""
+    import os
+    import time
+
+    nome = Path(caminho).stem
+    jan = _janela_da_bin(nome)
+    if not jan:
+        raise RuntimeError(f"a bin {nome!r} não abriu")
+    antes = os.path.getsize(caminho) if os.path.isfile(caminho) else 0
+    itens = _visiveis(jan)
+    if itens:
+        i, n = next(iter(itens.items()))
+        _chamar("BinWindow", "ChangeMobName", jan, mob=i, newName=f"{n} ·")
+        _chamar("BinWindow", "ChangeMobName", jan, mob=i, newName=n)
+    salvar()
+    fim = time.monotonic() + prazo
+    depois = antes
+    while time.monotonic() < fim:
+        time.sleep(0.5)
+        depois = os.path.getsize(caminho) if os.path.isfile(caminho) else 0
+        if depois != antes:
+            time.sleep(0.5)
+            break
+    return {"antes": antes, "depois": depois}
+
+
 def _source_browser() -> int | None:
     import time
 
@@ -685,8 +784,35 @@ def _source_browser() -> int | None:
             time.sleep(0.3)
             h = achar()
             if h:
+                _SB["aberto_por_nos"] = True
                 break
     return h
+
+
+#: o Source Browser foi aberto POR NÓS (o link)? Só esse se fecha no fim — o que o editor abriu fica
+_SB: dict = {"aberto_por_nos": False}
+
+
+def fechar_source_browser() -> bool:
+    """Fecha o Source Browser que o link abriu (`WM_CLOSE` na janela dele: some em ~0,3 s, sem diálogo — medido no
+    21.12.10, 2026-12-01). O que o editor tinha aberto antes fica. Devolve se fechou."""
+    import ctypes
+    import time
+
+    from .. import janela as _janela
+
+    if not _SB["aberto_por_nos"]:
+        return False
+    h = next((h for h, t, _r in _janela.janelas("AvidMediaComposer.exe") if t == "Source Browser"), None)
+    _SB["aberto_por_nos"] = False
+    if not h:
+        return False
+    ctypes.windll.user32.PostMessageW(h, 0x0010, 0, 0)          # WM_CLOSE
+    for _ in range(20):
+        time.sleep(0.25)
+        if not any(t == "Source Browser" for _h, t, _r in _janela.janelas("AvidMediaComposer.exe")):
+            return True
+    return False
 
 
 def linkar(caminho: str, bin_nome: str, prazo: float = 60.0) -> dict:
@@ -706,6 +832,24 @@ def linkar(caminho: str, bin_nome: str, prazo: float = 60.0) -> dict:
     jan = _janela_da_bin(bin_nome)
     if not jan:
         raise RuntimeError(f"a bin {bin_nome!r} não abriu")
+    # ⛔ as janelas do APP saem da frente durante o link (2026-12-01): a Carta FIXADA no topo cobria a metade direita do
+    #    Source Browser, e o clique sintético na 1ª linha caía nela — "a linha não ficou selecionada", 1 offline na C04
+    from ..piloto import espaco as _espaco
+    with _espaco.tela_livre("CICLO ASSIST  ·  o Media Composer está linkando a mídia  ·  não mexa"):
+        return _linkar(arq, bin_nome, jan, prazo)
+
+
+def _sob_o_ponto_e_do_mc(x: int, y: int) -> bool:
+    """A janela de topo sob (x, y) é do Media Composer? O clique sintético do Qt vai a quem estiver por cima."""
+    from .. import janela as _janela
+    return _janela.exe_da_janela(_janela.raiz_em(x, y) or 0).lower() == "avidmediacomposer.exe"
+
+
+def _linkar(arq: Path, bin_nome: str, jan: int, prazo: float) -> dict:
+    import time
+
+    from .. import janela as _janela
+
     quem_estava = _janela.da_frente()
     try:
         sb = _source_browser()
@@ -732,13 +876,17 @@ def linkar(caminho: str, bin_nome: str, prazo: float = 60.0) -> dict:
         if not (cab and lista and botao):
             raise RuntimeError("não achei a lista ou o botão Link do Source Browser")
         y1 = cab["bottom"] + 11
+        bx, by = (botao["left"] + botao["right"]) // 2, (botao["top"] + botao["bottom"]) // 2
+        for px, py in (((lista["left"] + lista["right"]) // 2, y1), (bx, by)):
+            if not _sob_o_ponto_e_do_mc(px, py):
+                raise RuntimeError("outra janela cobre o Source Browser (a lista ou o botão Link) — nada foi linkado")
         _clicar((lista["left"] + lista["right"]) // 2, y1)
         time.sleep(0.4)
         sel = re.search(r'"yPoint" = (-?\d+)', _g("GetSelectedQTreeViewItemCoords", viewId="TextView_m_textView"))
         if not sel or abs(int(sel.group(1)) - y1) > 10:
             raise RuntimeError(f"a linha de {arq.name} não ficou selecionada — nada foi linkado")
         antes = set(_visiveis(jan))
-        _clicar((botao["left"] + botao["right"]) // 2, (botao["top"] + botao["bottom"]) // 2)
+        _clicar(bx, by)
         fim = time.monotonic() + prazo
         novos: dict[int, str] = {}
         while time.monotonic() < fim and not novos:
@@ -778,11 +926,32 @@ def carregar_no_record(urn: str, bin_nome: str) -> bool:
     return '"ok" = 1' in (_comando(f"CALL MonPane SetComposition {rec} mob={alvo}") or "")
 
 
+def sequencia_no_record() -> dict | None:
+    """O que está no monitor RECORD — `{urn, nome}` —, ou None com ele vazio: `ComposerWindow.GetRecMon` →
+    `MonPane.GetMob` (1 ms, MC 21.12.10, 2026-12-02). É o `GetViewerMobs` que o 2021 não tem: o botão "Carregar a
+    sequência aberta" do Conformar. O nome vem do objeto (`AComponent.GetName`), não das bins do disco — uma sequência
+    recém-importada ainda não está salva em bin nenhuma."""
+    cw = _objeto(_chamar("MediaComposerApp", "ComposerWindow"), "objectID")
+    rec = _objeto(_chamar("ComposerWindow", "GetRecMon", cw), "objectID") if cw else None
+    if not rec:
+        raise RuntimeError("não achei o monitor Record")
+    mob = _objeto(_chamar("MonPane", "GetMob", rec), "mob")
+    if not mob:
+        return None
+    urn = _mobid_do_objeto(mob)
+    if not urn:
+        return None
+    m = re.search(r'"name" = "(.*)"', _chamar("AComponent", "GetName", mob) or "")
+    return {"urn": urn, "nome": m.group(1) if m else ""}
+
+
 #: a lista FECHADA do que o núcleo executa a pedido de um módulo (`/nucleo/avid/aro/fazer`)
 _OPERACOES = {
     "versao": lambda: versao_do_mc(), "projeto": projeto, "salvar": salvar, "comando": comando,
-    "bin_do_mob": bin_do_mob, "criar_bin": criar_bin, "abrir_bin": abrir_bin, "fechar_bin": fechar_bin,
-    "linkar": linkar, "carregar_no_record": carregar_no_record, "importar": importar,
+    "bin_do_mob": bin_do_mob, "nome_do_mob": nome_do_mob, "criar_bin": criar_bin, "abrir_bin": abrir_bin, "fechar_bin": fechar_bin,
+    "linkar": linkar, "carregar_no_record": carregar_no_record, "importar": importar, "gravar_bin": gravar_bin,
+    "mobs_da_bin": mobs_da_bin, "fechar_source_browser": fechar_source_browser,
+    "sequencia_no_record": sequencia_no_record,
 }
 
 

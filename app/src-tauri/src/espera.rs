@@ -22,6 +22,10 @@ const FUNDO: Color = Color(255, 255, 255, 255);
 /// Abre (ou mostra de novo) a janela de espera.
 pub(crate) fn abrir(app: &tauri::AppHandle) -> Result<(), String> {
     registrar("espera: abrir");
+    if crate::impostor_na_porta(7824) {
+        // ⛔ P1 (vermelho × azul de 12/12): a janela não carrega (nem RECARREGA, 24/12) a página de quem não provou ser o serviço
+        return Err("quem atende a porta 7824 não provou ser o Ciclo Assist desta versão: feche o app e abra de novo".into());
+    }
     if let Some(j) = app.get_webview_window(JANELA) {
         // a página continua perguntando; recarregar zera o relógio da tela se a janela ficou de uma espera anterior
         let _ = j.eval("location.reload()");

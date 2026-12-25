@@ -20,8 +20,11 @@ de `<dados>/mcp_externo.json` a CADA pedido, então reiniciar o serviço não pe
 
 from __future__ import annotations
 
+import http.client
+import itertools
 import json
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -30,7 +33,7 @@ import urllib.request
 from pathlib import Path
 
 ESCONDIDAS = {"pedir_confirmacao"}
-PRAZO_S = 1800          # uma ferramenta do ensaio leva minutos; mais de meia hora é travamento
+PRAZO_S = 1800          # só para o que não é ferramenta; uma ferramenta não tem prazo (ver `_post`)
 
 _saida = threading.Lock()
 
@@ -66,14 +69,59 @@ FORA_DO_AR = ("O serviço de edição não está no ar. Peça ao operador para r
               "`tools/servico_sem_janela.py iniciar` e tente de novo.")
 
 
-def _post(msg: dict) -> dict | list | None:
+PODE_TER_RODADO = ("A conexão com o serviço caiu DEPOIS de {nome} ser entregue ({e}). Ela pode ter rodado inteira, pela "
+                   "metade ou nada: não a repita. Confira no programa (ou com uma ferramenta de leitura) o que ficou feito, "
+                   "e conte ao editor antes de tentar outra vez.")
+
+
+_subindo = threading.Lock()
+
+
+def _subir_o_servico() -> bool:
+    """⭐ O serviço fora do ar NÃO é beco (autor, 2026-12-08: "não tem problema o Claude subir o Ciclo Assist se precisar
+    dele; eu só não quero precisar intervir"): a ponte roda `servico_sem_janela.py iniciar` e espera as portas."""
+    with _subindo:
+        if _no_ar():
+            return True
+        raiz = Path(__file__).resolve().parents[1]
+        _log("o serviço está fora do ar: subindo o Ciclo Assist sem janela")
+        try:
+            r = subprocess.run([sys.executable, str(raiz / "tools" / "servico_sem_janela.py"), "iniciar"], cwd=str(raiz),
+                               capture_output=True, text=True, timeout=150, stdin=subprocess.DEVNULL,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            _log((r.stdout or r.stderr or "").strip()[-300:])
+        except (OSError, subprocess.SubprocessError) as e:
+            _log(f"não consegui subir o serviço: {e}")
+            return False
+        return _no_ar()
+
+
+def _no_ar() -> bool:
     url = _url()
+    if not url:
+        return False
+    try:
+        with urllib.request.urlopen(url.split("/mcp/")[0] + "/saude", timeout=3):
+            return True
+    except (urllib.error.URLError, OSError):
+        return False
+
+
+def _post(msg: dict, tentou_subir: bool = False) -> dict | list | None:
+    """⛔⛔ Só se reenvia o que NÃO foi entregue: conexão recusada (2026-12-24). MEDIDO: com o serviço caindo no meio, a ponte
+    o religava e mandava a MESMA escrita de novo, e ela rodava duas vezes. Depois de entregue, qualquer falha é dita.
+    ⭐ E ferramenta não tem prazo aqui: aos 30 min a ponte largava um trabalho que terminou bem, e o resultado se perdia.
+    Se o serviço morre, a conexão cai e a espera acaba; se ele só demora, `aguardar_operacao` segue esperando."""
+    ferramenta = msg.get("method") == "tools/call"
+    url = _url()
+    if not url and not tentou_subir and _subir_o_servico():
+        return _post(msg, True)
     if not url:
         raise ConnectionError(FORA_DO_AR)
     req = urllib.request.Request(url, data=json.dumps(msg).encode("utf-8"), method="POST",
                                  headers={"Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=PRAZO_S) as r:
+        with urllib.request.urlopen(req, timeout=None if ferramenta else PRAZO_S) as r:
             corpo = r.read()
             return json.loads(corpo) if corpo else None
     except urllib.error.HTTPError as e:
@@ -82,8 +130,14 @@ def _post(msg: dict) -> dict | list | None:
             return json.loads(corpo)
         except ValueError:
             raise ConnectionError(f"o serviço respondeu {e.code}") from None
-    except (urllib.error.URLError, OSError) as e:
-        raise ConnectionError(f"{FORA_DO_AR} ({e})") from None
+    except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
+        if isinstance(getattr(e, "reason", e), ConnectionRefusedError):
+            if not tentou_subir and _subir_o_servico():
+                return _post(msg, True)
+            raise ConnectionError(f"{FORA_DO_AR} ({e})") from None
+        if ferramenta:
+            raise ConnectionError(PODE_TER_RODADO.format(nome=(msg.get("params") or {}).get("name"), e=e)) from None
+        raise ConnectionError(f"O serviço de edição não terminou a resposta ({e}). Tente de novo.") from None
 
 
 def _filtrar(resposta: dict, so: set[str] | None) -> dict:
@@ -112,6 +166,21 @@ _FERRAMENTA_AGUARDAR = {
 }
 _operacoes: dict[str, dict] = {}
 _ops_trava = threading.Lock()
+#: ⛔ O código nunca se repete (2026-12-24): era "quantas há + 1", que volta atrás quando uma sai do dicionário.
+_conta = itertools.count(1)
+#: ⭐ O resultado ENTREGUE fica mais um pouco: se o cliente desistiu da chamada que o levava, ele pede de novo e recebe
+#:   (era apagado na entrega, e o trabalho pronto virava "não há operação"). Com teto, para a ponte não crescer.
+GUARDA_S = 1800.0
+GUARDA_MAX = 20
+
+
+def _largar_os_velhos() -> None:
+    """⚠️ Com a `_ops_trava` na mão. Só sai o que já foi entregue; o que ninguém leu espera."""
+    entregues = sorted((o["entregue"], op) for op, o in _operacoes.items() if o.get("entregue"))
+    agora = time.time()
+    for n, (quando, op) in enumerate(entregues):
+        if len(entregues) - n > GUARDA_MAX or agora - quando > GUARDA_S:
+            _operacoes.pop(op, None)
 
 
 def _texto(id_, texto: str, erro: bool = False) -> dict:
@@ -137,11 +206,15 @@ def _aguardar(id_, argumentos: dict) -> dict:
     with _ops_trava:
         o = _operacoes.get(op)
     if not o:
-        return _texto(id_, f"não há operação '{op}' em andamento (ela pode já ter sido entregue).", True)
+        return _texto(id_, f"não há operação '{op}' em andamento (ela pode já ter sido entregue há mais tempo).", True)
     if not o["feito"].wait(LIMITE_S):
-        return _texto(id_, _rodando(op, o["nome"], o["desde"]))
+        texto = _rodando(op, o["nome"], o["desde"])
+        if time.time() - o["desde"] > PRAZO_S and not _no_ar():
+            texto += " ⚠️ Já passou de meia hora e o serviço não responde ao /saude: avise o editor."
+        return _texto(id_, texto)
     with _ops_trava:
-        _operacoes.pop(op, None)
+        o["entregue"] = time.time()
+        _largar_os_velhos()
     r = dict(o["resposta"])
     r["id"] = id_
     _log(f"{o['nome']} entregue por {AGUARDAR} ({time.time() - o['desde']:.1f} s no total)")
@@ -172,7 +245,7 @@ def _atender(msg: dict, so: set[str] | None) -> None:
             _escrever(o["resposta"])
             return
         with _ops_trava:
-            op = f"op{len(_operacoes) + 1}-{int(desde) % 100000}"
+            op = f"op{next(_conta)}-{int(desde) % 100000}"
             _operacoes[op] = o
         _log(f"{nome} passou de {LIMITE_S:.0f} s: respondido como {op}, ainda rodando")
         _escrever(_texto(id_, _rodando(op, nome, desde)))

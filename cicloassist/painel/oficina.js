@@ -697,7 +697,7 @@ function salvar() {
       if (!res.d.ok) { throw { problemas: res.d.problemas || ["HTTP " + res.http] }; }
       var pos = posicoesDe(g);
       pos.fluxo = res.d.nome;
-      return postar("/oficina/posicoes", pos).then(function () { return carregar(res.d.nome); });
+      return postar("/oficina/posicoes", pos).then(function () { return carregar(res.d.nome, g.fluxo); });
     })
     .catch(function (e) {
       g.problemas = e.problemas || ["Não consegui salvar (" + e.message + ")."];
@@ -1526,16 +1526,17 @@ document.getElementById("criarFluxo").addEventListener("click", function () {
   editarTitulo(quadro.g, centro.querySelector("h1"));
 });
 
-/* ⭐ Ao salvar um fluxo, recarrega tudo sem perder o que está em edição nos outros. */
-function carregar(nomeParaAbrir) {
+/* ⭐ Ao salvar um fluxo, recarrega tudo sem perder o que está em edição nos outros. ⛔ (2026-12-24) só o SALVO larga a
+   edição: Importar também passa por aqui, e o fluxo aberto perdia calado o que não estava salvo. */
+function carregar(nomeParaAbrir, salvo) {
   return fetch("/oficina/dados", { cache: "no-store" })
     .then(function (r) { if (!r.ok) { throw new Error("HTTP " + r.status); } return r.json(); })
     .then(function (d) {
       var antes = dados.fluxos;
       antes.forEach(function (f) {
-        if (!f.grafo || !f.grafo.sujo || f.nome === nomeParaAbrir || aberto === f && nomeParaAbrir) { return; }
+        if (!f.grafo || !f.grafo.sujo || f.nome === nomeParaAbrir || f === salvo) { return; }
         var mesmo = d.fluxos.filter(function (o) { return f.nome && o.nome === f.nome; })[0];
-        if (mesmo) { mesmo.grafo = f.grafo; f.grafo.fluxo = mesmo; } else if (!f.nome) { d.fluxos.push(f); }
+        if (mesmo) { mesmo.grafo = f.grafo; mesmo.titulo = f.titulo; f.grafo.fluxo = mesmo; } else if (!f.nome) { d.fluxos.push(f); }
       });
       dados = d;
       aberto = dados.fluxos.filter(function (f) { return f.nome === nomeParaAbrir; })[0] || dados.fluxos[0] || dados.agentes[0] || null;

@@ -108,4 +108,14 @@ def frase(f: dict) -> str:
     """Uma linha para o editor (e o log): o quê, quando, por quê."""
     hora = time.strftime("%H:%M:%S", time.localtime(f["quando"]))
     por = f" (encerrado por {f['por']})" if f.get("por") and f["por"] != f["app"] else ""
-    return f"⚠️ {f['app']} caiu às {hora}: {f['motivo']}{por} — relatório em {f['arquivo']}"
+    conhecida = _CONHECIDAS.get((f.get("app"), f.get("por")))
+    return f"⚠️ {f['app']} caiu às {hora}: {f['motivo']}{por}{f' — {conhecida}' if conhecida else ''} — relatório em {f['arquivo']}"
+
+
+#: Quedas JÁ ESTUDADAS: (app, quem encerrou) → a explicação que vai junto da frase. Continuam sendo DITAS (o autor quer
+#: saber de toda queda); a nota evita que o modelo saia caçando um defeito nosso.
+_CONHECIDAS = {
+    ("AvidIdentityHandler", "AvidMediaComposer"):
+        "conhecida e inofensiva: o próprio Media Composer encerra esse auxiliar da Avid ao abrir (Rosetta; banco "
+        "`plugins/avid-panel-sdk/arrastar.md`, 2026-10-28; de novo a cada abertura em 2026-12-08)",
+}

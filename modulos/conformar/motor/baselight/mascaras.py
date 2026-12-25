@@ -372,7 +372,6 @@ def planejar(leitura: dict, decisao: dict, achar_daily) -> dict:
 
     fps_tl = float(leitura["timeline_fps"])
     base_tl, _ = _rate(fps_tl)
-    df_tl = bool(leitura.get("timeline_drop_frame"))
     por_nfc = {_nfc(k): v for k, v in decisao.items()}
     vid = []
     for n, seg in enumerate(leitura["segments"]):
@@ -382,7 +381,7 @@ def planejar(leitura: dict, decisao: dict, achar_daily) -> dict:
         if not o:
             continue
         vid.append({**seg, "n": n, "track": int(seg.get("track") or 1),
-                    "ini": _tc_quadros(seg["timeline_tc_in"], base_tl, df_tl), "original": o["caminho"],
+                    "ini": _tc_quadros(seg["timeline_tc_in"], base_tl, False), "original": o["caminho"],
                     "fps_original": float(o["fps"]), "desloc_s": float(o.get("desloc_s") or 0.0)})
     return {"vid": vid, "mascarados": [x for x in vid if mascara_de(x)[0] is not None]}
 

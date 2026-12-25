@@ -47,8 +47,9 @@ import struct
 import time
 import unicodedata
 
-#: o quanto ler procurando os blocos — o bext vem no começo; o iXML do MixPre também (antes do `data`)
-_LIMITE = 64 * 1024 * 1024
+#: quantos blocos olhar. ⛔ Era um teto de POSIÇÃO (64 MB), e o gravador que escreve o iXML DEPOIS do `data` perdia
+#: cena e take em todo arquivo maior que isso (2026-12-24). O `data` é pulado, não lido: a posição não custa nada.
+_MAX_BLOCOS = 4096
 
 
 def _blocos(caminho: str) -> dict[str, bytes]:
@@ -61,7 +62,7 @@ def _blocos(caminho: str) -> dict[str, bytes]:
             return fora
         fora["WAVE"] = b""
         pos = 12
-        while pos < _LIMITE:
+        for _ in range(_MAX_BLOCOS):
             f.seek(pos)
             h = f.read(8)
             if len(h) < 8:

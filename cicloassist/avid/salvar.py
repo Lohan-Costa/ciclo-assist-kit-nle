@@ -131,12 +131,22 @@ def sujar(m, bin_absoluta: str | Path) -> None:
     import avb  # noqa: PLC0415  (pyavb, com o avb_fiel aplicado por `cicloassist.avid`)
 
     p = Path(bin_absoluta)
+    from .mc2021 import MediaComposer2021
+    if isinstance(m, MediaComposer2021):
+        # ⭐ MC 2021 (2026-12-01): o MC deixa a bin modificada por dentro (renomeia e devolve) e o Save All a grava —
+        #   `aro.gravar_bin`, medido 7 KB → 158 KB; o fecha-e-reabre não grava ali
+        from . import aro
+        aro.gravar_bin(str(p))
+        return
     rel = m.caminho_relativo_da_bin(str(p))
     # ⛔ quem escreveu (o Sincronizar) acabou de carregar a sequência num monitor, e carregar →
     #    consultar → fechar colados derruba o MC (banco); a nossa ponte só segura os NOSSOS.
     time.sleep(3.0)
+    from .mcapi import McApiFechado, McApiSemResposta
     try:
         m._chamar("CloseBin", _timeout=60, bin_path=rel)
+    except (McApiFechado, McApiSemResposta):
+        raise       # ⛔ sem saber se a bin fechou, não se troca o arquivo dela (2026-12-24)
     except Exception:  # noqa: BLE001  — bin já fechada: segue (como no montar_corte)
         pass
     original = p.read_bytes()
@@ -212,8 +222,35 @@ def salvar_tudo(caminho_do_projeto: str | Path,
     macOS: File → Save All Bins pelo NOME (acessibilidade), sem foco nem tecla (`_salvar_pelo_menu`)."""
     if sys.platform == "darwin":
         return _salvar_pelo_menu(caminho_do_projeto, relatar)
+    from . import mc2021 as _mc2021
+    if _mc2021.e_o_2021():
+        return _salvar_pelo_aro(caminho_do_projeto, relatar)
     with espaco.tela_livre():
         return _socorro.com_agente("salvar o projeto no Media Composer (Ctrl+S)", lambda: _salvar_tudo(caminho_do_projeto, relatar), SalvarFalhou, relatar)
+
+
+def _salvar_pelo_aro(caminho_do_projeto: str | Path,
+                     relatar: Callable[[str, float | None, str], None] | None = None) -> dict[str, object]:
+    """MC 2021 (2026-12-01): File → Save All Bins pelo canal interno (`aro.item_de_menu`) — sem foco, sem tecla, sem
+    foto. O projeto (`.avp`) muda quando o MC grava; nada modificado = nada muda, e isso não é falha."""
+    from . import aro
+
+    relatar = relatar or (lambda *_: None)
+    avp = arquivo_do_projeto(caminho_do_projeto)
+    base = {"projeto": str(avp), "ponto": [None, None], "custo_usd": 0.0}
+    comeco = time.monotonic()
+    antes = avp.stat().st_mtime
+    relatar("salvando (File → Save All Bins, pelo canal interno)", None, "")
+    feito = aro.item_de_menu("File", "Save All Bins") if aro.garantir() else None
+    if feito is None:
+        raise SalvarFalhou("o canal interno do Media Composer 2021 não respondeu ao Save All Bins")
+    if not feito:
+        # o item CINZA = nada modificado (medido 2026-12-01, depois do sync: `enabled = 0`) — não é falha
+        return {**base, "salvou": False, "segundos": 0.0,
+                "nota": "o Save All Bins está cinza — o projeto não tinha nada modificado"}
+    salvou = esperar_mudar(avp, antes, PRAZO_DO_SAVE_S)
+    return {**base, "salvou": salvou, "segundos": round(time.monotonic() - comeco, 1),
+            **({} if salvou else {"nota": "o projeto não mudou — não havia nada modificado para gravar"})}
 
 
 #: O item do menu do MC no Mac (25.12, menu em inglês) e o processo dono da barra de menus.

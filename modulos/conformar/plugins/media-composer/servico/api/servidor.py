@@ -45,14 +45,15 @@ def rota(metodo: str, caminho: str):
 class Contexto:
     """O que um handler recebe: a requisição já lida e validada."""
 
-    __slots__ = ("metodo", "rota", "query", "corpo", "servico")
+    __slots__ = ("metodo", "rota", "query", "corpo", "servico", "porta")
 
-    def __init__(self, metodo, rota, query, corpo, servico):
+    def __init__(self, metodo, rota, query, corpo, servico, porta=0):
         self.metodo = metodo
         self.rota = rota
         self.query = query
         self.corpo = corpo
         self.servico = servico
+        self.porta = porta      # a do SOCKET, nunca a do `Host`: entra na prova do `/health` (2026-12-24)
 
     def json(self) -> dict:
         """O corpo como JSON, ou `{}`. Corpo malformado é `{}`, não exceção — quem
@@ -166,7 +167,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(404, {"erro": "rota desconhecida"})
             return
 
-        ctx = Contexto(metodo, caminho, url.query, corpo, self.server.servico)
+        ctx = Contexto(metodo, caminho, url.query, corpo, self.server.servico, self.server.server_port)
         try:
             resultado = handler(ctx)
         except Exception as e:  # noqa: BLE001 — um handler nunca derruba o servidor

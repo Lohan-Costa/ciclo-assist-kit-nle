@@ -22,6 +22,8 @@ from ..registro import AMBOS, ferramenta
 def _conferir(projeto: str = "", pasta: str = "", destino: str = "", **_) -> str:
     if not projeto.strip():
         return "Diga o nome do projeto do Resolve onde converter (o editor disse, ou o nome da diária)."
+    if de_rede := _arrastados.recusa_da_rede(pasta):      # no texto, antes de tocar no disco (2026-12-24)
+        return de_rede
     p = Path(pasta)
     if not pasta or not p.is_dir():
         return f"'{pasta}' não é uma pasta que eu alcance. Peça ao editor para arrastá-la para o chat."
@@ -30,6 +32,8 @@ def _conferir(projeto: str = "", pasta: str = "", destino: str = "", **_) -> str
     if not destino.strip():
         return ("Falta o destino: pergunte ao editor em que pasta gravar os proxies (não há pasta padrão — "
                 "é ele quem escolhe, a cada pedido).")
+    if de_rede := _arrastados.recusa_da_rede(destino):
+        return de_rede
     d = Path(destino)
     if not d.is_absolute():
         return f"O destino '{destino}' precisa ser o caminho inteiro da pasta."

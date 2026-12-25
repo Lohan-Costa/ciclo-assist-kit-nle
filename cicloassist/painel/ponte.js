@@ -2,7 +2,11 @@
  *
  * O ExtendScript (`host.jsx`) vem do SERVIÇO e é avaliado ao abrir e depois de cada queda do serviço: o script
  * fica no Premiere, não no serviço, e um serviço novo com funções novas conversaria com o script velho — o erro
- * sairia como "EvalScript error" numa ferramenta que existe. */
+ * sairia como "EvalScript error" numa ferramenta que existe.
+ *
+ * ⛔ CAD-1 (2026-12-24): nada que venha da porta é avaliado sem PROVA. Esta página fica viva quando o serviço cai, e
+ * quem ocupasse a 7824 depois era obedecido. A cada recomeço o token é relido do disco; o host E CADA PEDIDO vêm
+ * assinados (`ponte_prova.js`). Conferir só no recomeço deixaria aberta a troca de dono entre um pedido e outro. */
 "use strict";
 var CEP = window.__adobe_cep__ || null;
 
@@ -17,11 +21,13 @@ function noPremiere(expr, prazo) {
   });
 }
 
+var token = "";
+
 function carregarOHost() {
-  return fetch("/premiere/host.jsx", { cache: "no-store" })
-    .then(function (r) {
-      if (!r.ok) { throw new Error("HTTP " + r.status); }
-      return r.text();
+  return CicloProva.lerToken(CEP)
+    .then(function (t) {
+      token = t;
+      return CicloProva.buscarAssinado("/premiere/host.jsx", token);
     })
     .then(function (t) { return noPremiere(t, 10000); })
     .then(function (r) {
@@ -30,12 +36,9 @@ function carregarOHost() {
 }
 
 function atender() {
-  fetch("/premiere/pedido", { cache: "no-store" })
-    .then(function (r) {
-      if (!r.ok) { throw new Error("HTTP " + r.status); }
-      return r.json();
-    })
-    .then(function (p) {
+  CicloProva.buscarAssinado("/premiere/pedido", token)
+    .then(function (t) {
+      var p = JSON.parse(t);
       if (!p || !p.expr) { return null; }
       return noPremiere(p.expr).then(function (r) {
         return fetch("/premiere/resposta", {
@@ -45,11 +48,19 @@ function atender() {
         });
       });
     })
-    .then(atender, function () { setTimeout(comecar, 2000); });
+    .then(atender, function (e) { recusar(e); setTimeout(comecar, 2000); });
+}
+
+/* O motivo de não conectar, para o app mostrar (⚙ › Integrações). Só o motivo: nada do token. */
+function recusar(e) {
+  if (!e || !e.motivo) { return; }
+  console.warn("Ciclo Assist: " + e.message);
+  fetch("/premiere/ponte/recusou", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ motivo: e.motivo, codigo: e.codigo }) }).catch(function () {});
 }
 
 function comecar() {
-  carregarOHost().then(atender, function () { setTimeout(comecar, 3000); });
+  carregarOHost().then(atender, function (e) { recusar(e); setTimeout(comecar, 3000); });
 }
 
 if (CEP) { comecar(); }

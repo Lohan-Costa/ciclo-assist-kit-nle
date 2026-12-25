@@ -44,15 +44,16 @@ from __future__ import annotations
 import base64
 import math
 import re
+from collections import OrderedDict
 from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
 import numpy as np
 
-from media import peakcache
+from media import peakcache, safepath
 from media.inspector import probe
-from media.audio import PCM_RATE, extract_pcm, extract_pcm_window, normalize
+from media.audio import PCM_RATE, AudioIlegivel, extract_pcm, extract_pcm_window, normalize
 from sync import chronology
 from sync.daycycle import (
     DAY_S,
@@ -61,6 +62,7 @@ from sync.daycycle import (
     day_from_wall_clock,
     tc_day_seconds,
     unwrap_along_order,
+    virada_no_bloco,
 )
 from sync.model import (
     MAX_DAILY_SPAN_TC_HOURS,
@@ -78,7 +80,7 @@ from sync.tcmatch import (
     predicted_offset_seconds,
     tc_to_real_seconds,
 )
-from sync.waveform import PEAK_RATE, confirm_offset, peaks_u8, sync_camera_to_wav
+from sync.waveform import PEAK_RATE, SEM_CONCORRENTE, confirm_offset, peaks_u8, sync_camera_to_wav
 
 #: `(mensagem, atual, total)` — o que as fases internas emitem. O `progress` que
 #: `run()` recebe leva um 4º argumento a mais (a fração GERAL, ver `_PHASE_BANDS`).
@@ -172,6 +174,9 @@ TC_SEARCH_WINDOW_S = 30.0
 # clipe medido com alta confiança contaria. O valor em si não é lido em nenhuma
 # outra conta — só comparado contra TRUST_RATIO.
 PINNED_CONFIDENCE = 999.0
+
+#: Quanto de som direto já lido fica guardado enquanto o sync roda (~4,5 h a 8 kHz). Ver `_CofreDePcm`.
+PCM_CACHE_BYTES = 512_000_000
 
 
 def _natural_sort_key(path: Path):
@@ -400,6 +405,12 @@ def _unwrap_sounds(
             sem_data.setdefault(s.group_id, []).append(s)
 
     for bloco in sem_data.values():
+        # A exceção: o gravador que ATRAVESSOU a meia-noite, provado pela janela das câmeras.
+        dias = virada_no_bloco([s.tc_sec for s in bloco], lo, hi)
+        if dias is not None:
+            for s, dia in zip(bloco, dias):
+                s.day_index = dia
+            continue
         desloca = align_block_to_window([s.tc_sec for s in bloco], lo, hi)
         for s in bloco:
             s.day_index = desloca
@@ -531,8 +542,45 @@ class _Clip:
         return True, None
 
 
+class _CofreDePcm:
+    """O som direto já lido, guardado até o teto de bytes; passou dele, sai o usado há mais tempo.
+
+    ⭐ POR QUE EXISTE (2026-12-24): cada clipe relia do disco o WAV inteiro com que casava, porque "cada som é usado
+    por ~1 clipe" — e isso só vale com UMA câmera. No PRODUCAO-P (HD externo, várias câmeras) a D08 levou 72 min.
+    Medido com 4 WAVs de 8 canais e 32 clipes: 32 leituras viram 4, com o resultado idêntico byte a byte.
+
+    ⚠️ É seguro porque ninguém escreve no PCM (a correlação copia antes de mexer) e porque o cofre é de UM sync:
+    nasce no `run` e é esvaziado no `finally` dele. Nada fica na memória entre uma diária e a próxima.
+    """
+
+    def __init__(self, teto: int | None = None):
+        self.teto = PCM_CACHE_BYTES if teto is None else teto
+        self._sons: OrderedDict[int, _Sound] = OrderedDict()
+
+    def guardar(self, snd: "_Sound") -> None:
+        if snd.pcm is None:
+            return
+        self._sons[id(snd)] = snd
+        self._sons.move_to_end(id(snd))
+        total = sum(s.pcm.nbytes for s in self._sons.values())
+        while total > self.teto and self._sons:
+            _, velho = self._sons.popitem(last=False)
+            total -= velho.pcm.nbytes
+            velho.pcm = None
+
+    def esvaziar(self) -> None:
+        for s in self._sons.values():
+            s.pcm = None
+        self._sons.clear()
+
+
 class _Sound:
     """Um som direto durante o processamento (vira um SoundClip no fim)."""
+
+    #: O cofre do sync em curso; sem ele (teste, uso solto) o `release` solta na hora, como sempre.
+    cofre: "_CofreDePcm | None" = None
+    #: O arquivo não se deixou ler: não se tenta de novo a cada clipe (num disco travado, cada tentativa são 300 s).
+    ilegivel = False
 
     def __init__(self, path: Path, meta: dict, audio_path: Path | None = None):
         self.path = path
@@ -545,6 +593,11 @@ class _Sound:
         # A taxa em que `tc_sec` conta, quando ele veio de um TIMECODE em vez de um
         # contador de amostras. `None` para BWF. Ver `tc_abs_sec`.
         self.tc_sec_fps: float | None = meta.get("tc_sec_fps")
+        if self.tc_sec is None and meta.get("fps"):
+            # Um VÍDEO usado como som (a câmera que o editor marcou como "som"): o relógio dele é o timecode, que o
+            # probe guarda em `tc_start`. Sem isto ele ficava "sem TC" e o método por timecode não o achava (2026-12-24).
+            self.tc_sec = tc_to_real_seconds(meta.get("tc_start") or "", meta["fps"], bool(meta.get("tc_drop_frame")))
+            self.tc_sec_fps = None if self.tc_sec is None else float(meta["fps"])
         # Idem `_Clip.day_index` — mas o som não tem ordem própria confiável (no
         # material real, `LOCAL-2-005` é o quinto e está 20 h depois do quarto), então
         # quem o preenche é `_unwrap_sounds`, pela data do BWF ou pela janela das
@@ -592,16 +645,45 @@ class _Sound:
         para o CACHE EM DISCO (o mesmo dos `.pek`): é o que deixa o PRÓXIMO sync
         desta diária — e o `compute_peaks` de segundo plano — sem ter de reler o
         arquivo só para desenhar a onda."""
+        if self.ilegivel:
+            raise AudioIlegivel("não consegui ler o áudio deste arquivo")
         if self.pcm is None:
-            self.pcm = normalize(extract_pcm(str(self.audio_path)))
+            try:
+                self.pcm = _ler_pcm(self.audio_path)
+            except AudioIlegivel:
+                self.ilegivel = True
+                raise
             self.peaks = _peaks_b64(self.pcm, self.audio_path)
         return self.pcm
 
     def release(self) -> None:
-        """Devolve o PCM à memória. Uma diária tem dezenas de sons de ~9 min:
-        segurar todos custaria centenas de MB, e no caminho do timecode cada som
-        é usado por ~1 clipe — cachear não compraria nada."""
-        self.pcm = None
+        """Terminei com este som por agora. Uma diária tem dezenas de sons de ~9 min, e segurar todos sem limite
+        custaria centenas de MB: quem decide o que fica é o cofre, pelo teto dele."""
+        if self.cofre is not None:
+            self.cofre.guardar(self)
+        else:
+            self.pcm = None
+
+
+def _ler_pcm(path) -> np.ndarray:
+    """O som inteiro do arquivo, normalizado. Zero amostras é ilegível: o arquivo diz ter som e não entrega nenhum."""
+    pcm = extract_pcm(str(path))
+    if not len(pcm):
+        raise AudioIlegivel("não consegui ler o áudio deste arquivo")
+    return normalize(pcm)
+
+
+def _pcm_ou_nada(snd: _Sound) -> np.ndarray | None:
+    """O PCM do som, ou `None` se ele não se deixa ler. UM som ruim não derruba a diária (2026-12-24): os clipes
+    seguem contra os outros, e o nome dele sai em `problem_files`."""
+    try:
+        return snd.load_pcm()
+    except AudioIlegivel:
+        return None
+
+
+def _marcar_ilegivel(c: _Clip) -> None:
+    c.flagged, c.flag_reason = True, "unreadable"
 
 
 # ── O engine ─────────────────────────────────────────────────────────────────
@@ -656,6 +738,25 @@ def run(
     processa todo mundo, igual a antes; um conjunto processa só ele, e trata quem
     ficou de fora como já resolvido (por `pinned`, ou por já não ter sido tocado).
     """
+    cofre = _CofreDePcm()
+    try:
+        return _sincronizar(file_entries, progress, project_name, on_sound, on_clip, fps, start_tc_frames,
+                            pinned, selected, sync_method, cofre)
+    finally:
+        cofre.esvaziar()
+
+
+def _sincronizar(
+    file_entries, progress, project_name, on_sound, on_clip, fps, start_tc_frames, pinned, selected, sync_method,
+    cofre: _CofreDePcm,
+) -> Daily:
+    """O corpo do `run`; o cofre do som é dele, e o `run` o esvazia aconteça o que acontecer."""
+    # Os arquivos que não deram para usar, com o motivo. Ver `Daily.problem_files`.
+    problemas: list[dict] = []
+
+    def problema(path, motivo: str) -> None:
+        problemas.append({"path": str(path), "name": Path(path).name, "reason": motivo})
+
     entries = [
         {"path": e, "group_id": e, "group_order": None} if isinstance(e, str) else e
         for e in file_entries
@@ -699,7 +800,12 @@ def run(
 
     probed = []
     for i, e in enumerate(entries):
-        meta = probe(e["path"])
+        try:
+            meta = probe(e["path"])
+        except safepath.CaminhoInvalido:
+            # Sumiu do disco entre escolher e sincronizar: o resto da diária não paga por ele (2026-12-24).
+            problema(e["path"], "missing")
+            continue
         # ⭐ CLIPE DE VÁRIOS ARQUIVOS. Um clipe sempre foi UM arquivo aqui; na mídia
         # gerenciada do Avid (MXF OP-Atom) o vídeo e cada canal de áudio são
         # arquivos SEPARADOS. Quando a entrada declara `audio_path`, o probe do
@@ -709,7 +815,11 @@ def run(
         # VÍDEO (fps, timecode, duração) continuam vindo do de vídeo.
         audio_path = e.get("audio_path")
         if audio_path:
-            meta = _com_audio_de(meta, probe(audio_path), e.get("audio_channels"))
+            try:
+                meta = _com_audio_de(meta, probe(audio_path), e.get("audio_channels"))
+            except safepath.CaminhoInvalido:
+                problema(audio_path, "missing")     # o vídeo segue, sem som com que casar
+                audio_path = None
         probed.append(
             (Path(e["path"]), meta, e.get("group_id"), e.get("group_order"), e.get("kind"),
              Path(audio_path) if audio_path else None)
@@ -737,8 +847,19 @@ def run(
     snd_entries = [(p, m, gid, ap) for p, m, gid, _, k, ap in probed
                    if not _is_camera(m, k) and m.get("has_audio")]
 
+    # ⛔ Quem não tem imagem NEM som ficava fora das duas listas, calado: uma câmera truncada (cópia do cartão
+    # interrompida) sumia da diária e o editor só descobria sentindo falta dela (2026-12-24).
+    for p, m, *_ in probed:
+        if not m.get("fps") and not m.get("has_audio"):
+            problema(p, "no_media")
+    if problemas:
+        nomes = ", ".join(x["name"] for x in problemas[:4])
+        resto = f" (e mais {len(problemas) - 4})" if len(problemas) > 4 else ""
+        emit(f"{len(problemas)} arquivo(s) sem imagem nem som que se leia: {nomes}{resto}", 0, total)
+
     if not cam_entries:
-        raise ValueError("Nenhum clipe de câmera encontrado.")
+        raise ValueError("Nenhum clipe de câmera encontrado."
+                         + (f" Não consegui ler: {nomes}{resto}." if problemas else ""))
 
     # ── Arquivos de som VAZIOS ───────────────────────────────────────────────
     #
@@ -757,6 +878,8 @@ def run(
     vazios = [p for p, m, _, _ in snd_entries if not m.get("duration_ms")]
     if vazios:
         snd_entries = [(p, m, g, a) for p, m, g, a in snd_entries if m.get("duration_ms")]
+        for p in vazios:
+            problema(p, "empty_sound")
         nomes = ", ".join(p.name for p in vazios[:4])
         resto = f" (e mais {len(vazios) - 4})" if len(vazios) > 4 else ""
         emit(
@@ -818,6 +941,7 @@ def run(
     for spath, smeta, sgid, sapath in snd_entries:
         snd = _Sound(spath, smeta, audio_path=sapath)
         snd.group_id = sgid or str(spath)
+        snd.cofre = cofre
         sounds.append(snd)
 
     # ── 3. Agrupar câmeras por câmera física ─────────────────────────────────
@@ -1001,6 +1125,9 @@ def run(
             selected=selected,
         )
 
+    if sync_method == "hybrid" and has_sound:
+        _posicionar_mudos_pelo_tc(groups, tc_gids, sounds, project_fps, on_clip, on_sound, selected)
+
     # ── 4.4. Fonte com relógio confiável anda como uma corrente ──────────────
     #
     # Antes da resolução de sobreposição, de propósito: travar a cronologia já
@@ -1020,10 +1147,19 @@ def run(
 
     for s in sounds:
         s.release()
+    cofre.esvaziar()
 
     # ── 5. Posições absolutas na timeline ────────────────────────────────────
     emit("Montando a timeline...", 0, 0, "final", frac=0.0)
     _place_on_timeline(groups, group_order_seen, sounds, project_fps)
+
+    # Casou sem concorrente nenhum medido (o som é curto demais): a posição fica, e o editor confere (2026-12-24).
+    # Só com outro som na diária, e só depois de tudo posicionado: a marca não pode mexer em posição.
+    if len(sounds) > 1:
+        for c in all_clips:
+            if (not c.flagged and c.sound is not None and c.sync_source == "waveform"
+                    and c.confidence == SEM_CONCORRENTE):
+                c.flagged, c.flag_reason = True, "weak_match"
 
     # ── 6. Materializar o Daily ──────────────────────────────────────────────
     daily = _build_daily(
@@ -1035,6 +1171,13 @@ def run(
     # material que ele havia sincronizado perfeitamente. Quem sabe se aquilo são
     # dois dias de trabalho ou um dia esquisito é quem filmou; o programa mostra a
     # medida e oferece a divisão (ver `sync/resultsplit.py`).
+    for c in all_clips:
+        if c.flag_reason == "unreadable":
+            problema(c.path, "unreadable")
+    for s in sounds:
+        if s.ilegivel:
+            problema(s.path, "unreadable")
+    daily.problem_files = problemas
     warning = daily.span_warning()
     if warning:
         emit(warning, 0, 0, "final", frac=1.0)
@@ -1197,10 +1340,15 @@ def _pair_by_timecode(
         # errado e moveu 3 clipes da D02 em ~3 s. O som é barato de ler; a câmera é
         # que não é. Economize no lado caro, e só nele.
         best = None
+        ilegivel = False
         if c.size_bytes > WHOLE_FILE_BUDGET_BYTES:
             for snd_key in dict.fromkeys(k for k, _ in cands):
                 snd = by_path[snd_key]
-                r = _measure_window(c, snd, fps)
+                try:
+                    r = _measure_window(c, snd, fps)
+                except AudioIlegivel:
+                    ilegivel = True
+                    break
                 if r is None:
                     continue
                 if best is None or r[1] > best[1]:
@@ -1213,13 +1361,18 @@ def _pair_by_timecode(
         # minutos. Quem julga se o resultado presta é `_corroborate_by_delta`, que
         # compara o Δ deste clipe com o do REGIME do relógio: é uma medida absoluta,
         # e não depende da escala de nenhuma razão.
-        if best is None:
-            whole = _measure_whole_file(c, cands, by_path, fps)
+        if best is None and not ilegivel:
+            try:
+                whole = _measure_whole_file(c, cands, by_path, fps)
+            except AudioIlegivel:
+                whole, ilegivel = None, True
             if whole is not None:
                 best = whole
 
         if best is None:
             c.flagged, c.flag_reason = True, "no_sound"
+            if ilegivel:
+                _marcar_ilegivel(c)
             done += 1
             emit(f"{c.path.name}: não foi possível medir", done, total)
             _emit_clip(on_clip, c, fps)
@@ -1266,7 +1419,7 @@ def _ensure_sound_peaks(snd: _Sound) -> None:
     if cached is not None:
         snd.peaks = base64.b64encode(cached.tobytes()).decode("ascii")
         return
-    snd.load_pcm()
+    _pcm_ou_nada(snd)
     snd.release()
 
 
@@ -1302,9 +1455,9 @@ def _measure_window(
         return None
 
     cam_pcm = normalize(extract_pcm_window(c.audio_path, cw0, cw))
-    snd_pcm = snd.load_pcm()
+    snd_pcm = _pcm_ou_nada(snd)
     snd.release()
-    if len(snd_pcm) < len(cam_pcm):
+    if snd_pcm is None or len(snd_pcm) < len(cam_pcm):
         return None
 
     # A janela do clipe começa em `cw0` DENTRO dele, então ela cai em
@@ -1333,14 +1486,17 @@ def _measure_whole_file(
 ) -> tuple[int, float, _Sound] | None:
     """O caminho CARO: lê o clipe inteiro. Só para quem a janela não resolveu."""
     if c.pcm is None:
-        c.pcm = normalize(extract_pcm(str(c.audio_path)))
+        c.pcm = _ler_pcm(c.audio_path)
 
     best = None
     for snd_key in dict.fromkeys(k for k, _ in cands):
         snd = by_path[snd_key]
+        ref_pcm = _pcm_ou_nada(snd)
+        if ref_pcm is None:
+            continue
         offset, ratio = sync_camera_to_wav(
             wav_path=str(snd.path), camera_path=str(c.path), fps=fps,
-            ref_pcm=snd.load_pcm(), cam_pcm=c.pcm,
+            ref_pcm=ref_pcm, cam_pcm=c.pcm,
         )
         snd.release()
         if best is None or ratio > best[1]:
@@ -1385,6 +1541,13 @@ def _corroborate_by_delta(
               if c.sound is not None and c.implied_delta is not None and c.tc_sec is not None]
     anchors = [c for c in paired if c.confidence >= TRUST_RATIO]
     if len(anchors) < 2:
+        # ⛔ Sem âncora não há regime que julgue ninguém — e sair daqui CALADO era o defeito (2026-12-24): numa diária
+        # curta, um par de confiança 1,11 a 127 s do timecode, e outro de confiança −1 (canal mudo), chegavam à
+        # timeline com cara de sync conferido. A regra é a mesma do `near < 2` lá embaixo: sincronizar E MARCAR.
+        for c in paired:
+            if c.confidence < TRUST_RATIO and (selected is None or str(c.path) in selected):
+                c.flagged, c.flag_reason = True, "unverified"
+                _emit_clip(on_clip, c, fps)
         return
 
     # O contador desta fase é "clipes conferidos", e ele anda a cada volta — mesmo
@@ -1460,22 +1623,25 @@ def _corroborate_by_delta(
         # grosso do `clock_offsets`), então uma janela estreita é segura — e num
         # arquivo de câmera original ela é a diferença entre 10 s e 4 s por clipe.
         found = None
-        if c.size_bytes > WHOLE_FILE_BUDGET_BYTES:
-            found = _measure_window(
-                c, c.sound, fps,
-                near_frames=predicted_frames, half_frames=half,
-            )
-        if found is None:
-            offset, ratio = sync_camera_to_wav(
-                wav_path=str(c.sound.path), camera_path=str(c.path), fps=fps,
-                ref_pcm=c.sound.load_pcm(),
-                cam_pcm=normalize(extract_pcm(str(c.audio_path))),
-                min_offset_frames=predicted_frames - half,
-                max_offset_frames=predicted_frames + half,
-            )
-            c.sound.release()
-        else:
-            offset, ratio = found
+        try:
+            if c.size_bytes > WHOLE_FILE_BUDGET_BYTES:
+                found = _measure_window(
+                    c, c.sound, fps,
+                    near_frames=predicted_frames, half_frames=half,
+                )
+            if found is None:
+                found = sync_camera_to_wav(
+                    wav_path=str(c.sound.path), camera_path=str(c.path), fps=fps,
+                    ref_pcm=c.sound.load_pcm(),
+                    cam_pcm=_ler_pcm(c.audio_path),
+                    min_offset_frames=predicted_frames - half,
+                    max_offset_frames=predicted_frames + half,
+                )
+                c.sound.release()
+        except AudioIlegivel:
+            # O disco falhou na RELEITURA: fica a medida que já havia, e quem decide é o relógio, logo abaixo.
+            found = (c.offset_frames, c.confidence)
+        offset, ratio = found
         c.offset_frames, c.confidence = offset, ratio
         c.implied_delta = (c.sound.tc_abs_sec + offset / fps) - c.tc_abs_sec
 
@@ -1582,17 +1748,30 @@ def _pair_by_waveform(
                 continue
 
             emit(f"Sincronizando {c.path.name}...", done, total)
-            c.pcm = normalize(extract_pcm(str(c.audio_path)))
-            c.peaks = _peaks_b64(c.pcm, c.audio_path)
-
             best = None
-            for s in sounds:
-                offset, ratio = sync_camera_to_wav(
-                    wav_path=str(s.path), camera_path=str(c.path), fps=fps,
-                    ref_pcm=s.load_pcm(), cam_pcm=c.pcm,
-                )
-                if best is None or ratio > best[1]:
-                    best = (offset, ratio, s)
+            try:
+                c.pcm = _ler_pcm(c.audio_path)
+            except AudioIlegivel:
+                _marcar_ilegivel(c)
+            else:
+                c.peaks = _peaks_b64(c.pcm, c.audio_path)
+                for s in sounds:
+                    ref_pcm = _pcm_ou_nada(s)
+                    if ref_pcm is None:
+                        continue
+                    offset, ratio = sync_camera_to_wav(
+                        wav_path=str(s.path), camera_path=str(c.path), fps=fps,
+                        ref_pcm=ref_pcm, cam_pcm=c.pcm,
+                    )
+                    if best is None or ratio > best[1]:
+                        best = (offset, ratio, s)
+            if best is None:
+                if not c.flagged:
+                    c.flagged, c.flag_reason = True, "no_sound"      # nenhum som direto se deixou ler
+                done += 1
+                emit(f"{c.path.name}: não foi possível medir", done, total)
+                _emit_clip(on_clip, c, fps)
+                continue
 
             offset, ratio, snd = best
             c.sound, c.offset_frames, c.confidence = snd, offset, ratio
@@ -1650,10 +1829,13 @@ def _pair_by_waveform(
                     # Janela impossível: uma das âncoras está errada, ou a ordem
                     # dos arquivos do grupo está.
                     continue
+                ref_pcm = _pcm_ou_nada(s)
+                if ref_pcm is None:
+                    continue
 
                 offset, ratio = sync_camera_to_wav(
                     wav_path=str(s.path), camera_path=str(c.path), fps=fps,
-                    ref_pcm=s.load_pcm(), cam_pcm=c.pcm,
+                    ref_pcm=ref_pcm, cam_pcm=c.pcm,
                     min_offset_frames=lo, max_offset_frames=hi,
                 )
                 if best is None or ratio > best[1]:
@@ -1677,6 +1859,68 @@ def _pair_by_waveform(
             if c.sound:
                 _emit_sound(on_sound, c.sound, c, fps)
             c.pcm = None
+
+
+def _posicionar_mudos_pelo_tc(
+    groups: dict[str, list["_Clip"]],
+    tc_gids: list[str],
+    sounds: list["_Sound"],
+    fps: float,
+    on_clip,
+    on_sound=None,
+    selected: set[str] | None = None,
+) -> None:
+    """Confiança ≤ 0 quer dizer SEM SINAL (o canal lido está mudo): a posição sai do timecode, não do zero.
+
+    ⛔ Antes (até 2026-12-24) o `0` que a correlação devolve no silêncio virava a posição: a câmera ia para o começo
+    do som, com o timecode certo no arquivo. A causa comum é o canal 1 mudo com o som no 2.
+
+    O relógio, na ordem: o Δ medido nas âncoras da MESMA câmera; os dois aparelhos no mesmo relógio (Δ 0, o jam
+    sync); o Δ das âncoras das outras câmeras. Fica sempre marcado (`tc_only`): é a melhor posição, não um sync
+    conferido. Sem timecode que caia em som nenhum, o par fica como estava, com a marca que já tem.
+
+    ⚠️ Só no híbrido. Quem escolheu "forma de onda" disse para não confiar no relógio.
+    """
+    com_tc = [s for s in sounds if s.tc_abs_sec is not None]
+    if not com_tc:
+        return
+    ancoras = [
+        (c, c.sound.tc_abs_sec + c.offset_frames / fps - c.tc_abs_sec)
+        for grupo in groups.values() for c in grupo
+        if c.sound is not None and c.confidence >= TRUST_RATIO
+        and c.tc_abs_sec is not None and c.sound.tc_abs_sec is not None
+    ]
+
+    for gid in tc_gids:
+        for c in groups[gid]:
+            if (c.sound is None or c.confidence > 0 or c.pinned or c.tc_abs_sec is None or c.tc_rec_run
+                    or c.sync_source == "timecode"
+                    or (selected is not None and str(c.path) not in selected)):
+                continue
+            perto = [(a, d) for a, d in ancoras if abs(a.tc_abs_sec - c.tc_abs_sec) <= ANCHOR_REACH_S]
+            da_camera = [d for a, d in perto if a.group_id == gid]
+            outras = [d for a, d in perto if a.group_id != gid]
+            deltas = ([float(np.median(da_camera))] if da_camera else
+                      [0.0] + ([float(np.median(outras))] if outras else []))
+            for delta in deltas:
+                ini = c.tc_abs_sec + delta
+                sobra, snd = max(
+                    ((min(ini + c.duration_s, s.tc_abs_sec + s.duration_s) - max(ini, s.tc_abs_sec), s)
+                     for s in com_tc), key=lambda x: x[0])
+                if sobra <= 0:
+                    continue
+                if c in c.sound.clips:
+                    c.sound.clips.remove(c)
+                c.sound = snd
+                snd.clips.append(c)
+                c.offset_frames = round((ini - snd.tc_abs_sec) * fps)
+                c.implied_delta = delta
+                c.sync_source = "timecode"
+                c.flagged, c.flag_reason = True, "tc_only"
+                _emit_clip(on_clip, c, fps)
+                _ensure_sound_peaks(snd)
+                _emit_sound(on_sound, snd, c, fps)
+                break
 
 
 def _travar_cronologia(
@@ -1994,9 +2238,12 @@ def _resolve_source_overlaps(
                     # cabe, expresso como centro e metade.
                     centro_off = int((lo_busca + hi_busca) // 2) - rel[s]
                     metade = int((hi_busca - lo_busca) // 2) + 1
-                    medido = _measure_window(c, s, fps,
-                                             near_frames=centro_off,
-                                             half_frames=metade)
+                    try:
+                        medido = _measure_window(c, s, fps,
+                                                 near_frames=centro_off,
+                                                 half_frames=metade)
+                    except AudioIlegivel:
+                        medido = None
 
                 if medido is not None and medido[1] >= FLAG_RATIO:
                     offset, ratio = medido
@@ -2496,7 +2743,8 @@ def _build_daily(
             path=s.path,
             sample_rate=int(s.meta.get("sample_rate") or 48000),
             duration_ms=float(s.meta.get("duration_ms") or 0.0),
-            channels=int(s.meta.get("channels") or 2),
+            # Num VÍDEO usado como som, `channels` é só o 1º stream: uma câmera com 4 streams mono perdia 3 (2026-12-24).
+            channels=int((s.meta.get("fps") and s.meta.get("total_audio_channels")) or s.meta.get("channels") or 2),
             timeline_start_frames=s.timeline_start,
             tc_start_sec=s.tc_sec,
             scene=s.meta.get("scene"),

@@ -42,6 +42,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import re
 import subprocess
 import threading
@@ -63,6 +64,11 @@ PEDACO = 4 * 1024 * 1024
 #: ⚠️ v3 (2026-09-21): `reel_name` degenerado deixa de mandar (`_nome_da_fonte`).
 #: Reler é só ffprobe.
 VERSAO = 3
+
+#: O campo do veredito "já medi e não tem par". ⚠️ Nome novo em 2026-12-24: os antigos foram
+#: dados sem comparar DNxHD/ProRes em OP-Atom (`_para_comparar`), e cada um é refeito uma vez.
+#: Subir `VERSAO` jogaria fora também as impressões, e o projeto aberto perderia as chaves.
+SEM_PAR = "sem_par_2"
 
 PISO_IMAGEM = 0.95
 PISO_SOM = 0.90
@@ -225,7 +231,7 @@ def sondar(arquivo: str | Path) -> dict[str, Any]:
         return guardada
     try:
         r = subprocess.run([_exe("ffprobe"), "-v", "error", "-show_format", "-show_streams",
-                            "-of", "json", str(arquivo)],
+                            "-of", "json", "file:" + os.path.abspath(str(arquivo))],
                            capture_output=True, timeout=30, **_sem_janela())
     except (OSError, subprocess.TimeoutExpired) as e:
         raise IdentidadeErro(f"não consegui ler {arquivo.name} com o ffprobe ({e})") from e
@@ -373,6 +379,38 @@ def normalizar_nome(nome: str) -> str:
     return re.sub(r"\.new\.\d+$", "", n)
 
 
+def _para_comparar(arquivo: Path) -> dict[str, Any]:
+    """A sonda, com a taxa e os quadros que o OP-Atom de DNxHD/ProRes não declara.
+
+    ⛔⛔ MEDIDO em 2026-12-24: nesses arquivos a `avg_frame_rate` é `0/0`, a sonda sai com
+    taxa vazia e zero quadros, e `e_candidato` recusava até o arquivo contra ele mesmo — o
+    que o Avid já tinha analisado era processado de novo no Premiere. Aqui, e só aqui, vale
+    a `r_frame_rate` (o recuo de `acervo._taxa_do_fluxo`).
+    ⚠️ NÃO levar para `sondar`: a Carta guarda `fps` e `quadros` dela na identidade das
+    referências, e a mesma mídia reenviada viraria uma segunda referência.
+    """
+    sonda = dict(sondar(arquivo))
+    if sonda.get("tipo") != "video" or sonda.get("fps"):
+        return sonda
+    taxa = _registro.ler(arquivo, "taxa_de_reserva")
+    if taxa is None:
+        try:
+            r = subprocess.run([_exe("ffprobe"), "-v", "error", "-select_streams", "v:0",
+                                "-show_entries", "stream=r_frame_rate", "-of",
+                                "default=nw=1:nk=1", "file:" + os.path.abspath(str(arquivo))],
+                               capture_output=True, timeout=30, **_sem_janela())
+        except (OSError, subprocess.TimeoutExpired):
+            return sonda
+        taxa = str(_fracao((r.stdout.decode("utf-8", "replace").split() or [""])[0]) or "")
+        if r.returncode == 0:
+            _registro.guardar(arquivo, "taxa_de_reserva", taxa)
+    if taxa:
+        sonda["fps"] = taxa
+        sonda["quadros"] = (sonda.get("quadros")
+                            or round(float(sonda.get("duracao_s") or 0) * Fraction(taxa)))
+    return sonda
+
+
 def e_candidato(a: dict[str, Any], b: dict[str, Any]) -> bool:
     """Os metadados permitem que `a` e `b` sejam o mesmo material? Nunca decide sozinho."""
     if not a.get("tipo") or a.get("tipo") != b.get("tipo"):
@@ -396,16 +434,25 @@ def e_candidato(a: dict[str, Any], b: dict[str, Any]) -> bool:
 # ── o conteúdo ───────────────────────────────────────────────────────────────
 
 
+def _ffmpeg(comando: list[str]) -> "subprocess.CompletedProcess[bytes]":
+    """⛔ 2026-12-24: prazo vencido é "não consegui comparar" (saída vazia), que quem chama já
+    trata — a mídia é processada do zero. A `TimeoutExpired` crua parava a fila inteira."""
+    try:
+        return subprocess.run(comando, capture_output=True, timeout=600, **_sem_janela())
+    except subprocess.TimeoutExpired:
+        log.warning("o ffmpeg passou do prazo conferindo conteúdo; tratado como não comparado")
+        return subprocess.CompletedProcess(comando, 1, b"", b"")
+
+
 def _quadros_exatos(arquivo: Path, posicoes: list[int], lado: int = 32):
     """Os quadros N, decodificados EM ORDEM — nunca por busca (ver `sondar.busca_suspeita`)."""
     import numpy as np
 
     expr = "+".join(f"eq(n\\,{q})" for q in posicoes)
-    r = subprocess.run(
+    r = _ffmpeg(
         [_exe("ffmpeg"), "-v", "error", "-i", str(arquivo), "-an",
          "-vf", f"select={expr},scale={lado}:{lado},format=gray",
-         "-fps_mode", "passthrough", "-frames:v", str(len(posicoes)), "-f", "rawvideo", "pipe:1"],
-        capture_output=True, timeout=600, **_sem_janela())
+         "-fps_mode", "passthrough", "-frames:v", str(len(posicoes)), "-f", "rawvideo", "pipe:1"])
     bruto = np.frombuffer(r.stdout, dtype=np.uint8).astype(np.float32)
     return bruto[: (len(bruto) // (lado * lado)) * lado * lado].reshape(-1, lado * lado)
 
@@ -463,11 +510,10 @@ def _som_por_canal(arquivos: list[Path]):
             quantos = 0
         if quantos <= 0:
             continue
-        r = subprocess.run(
+        r = _ffmpeg(
             [_exe("ffmpeg"), "-v", "error", "-i", str(arq), "-map", "0:a",
              "-ac", str(quantos), "-ar", str(TAXA_SOM), "-t", str(JANELA_SOM_S),
-             "-f", "f32le", "pipe:1"],
-            capture_output=True, timeout=600, **_sem_janela())
+             "-f", "f32le", "pipe:1"])
         if not r.stdout:
             log.warning("não consegui abrir o som de %s (%s)", arq.name,
                         (r.stderr.decode("utf-8", "replace").strip().splitlines() or [""])[-1])
@@ -628,7 +674,7 @@ def candidatos(alvo: dict[str, Any], raiz: Path | None = None,
         if referencia is None:
             continue
         try:
-            dela = dict(sondar(referencia))
+            dela = _para_comparar(referencia)
         except IdentidadeErro:
             continue
         if pelo_manifesto:
@@ -712,11 +758,11 @@ def achar(arquivo: str | Path, medir: bool = True, raiz: Path | None = None,
     #   no cache decodificava de novo um minuto de vídeo dos dois lados — para sempre.
     #   ⚠️ O veredito vale enquanto o cache não mudar: mídia nova pode ser o par que faltava.
     tamanho_do_cache = _quantas_midias(raiz)
-    if _registro.ler(arquivo, "sem_par") == tamanho_do_cache:
+    if _registro.ler(arquivo, SEM_PAR) == tamanho_do_cache:
         return Achado(None, "nada", chave, tipo)
 
     try:
-        alvo = sondar(arquivo)
+        alvo = _para_comparar(arquivo)
     except IdentidadeErro as e:
         return Achado(None, "nada", chave, tipo, avisos=[str(e)])
 
@@ -747,7 +793,7 @@ def achar(arquivo: str | Path, medir: bool = True, raiz: Path | None = None,
             + (f"não consegui comparar o conteúdo; tratado como outra mídia"
                if medida <= NAO_COMPAREI
                else f"o conteúdo não bate ({medida:.2f}); tratado como outra mídia"))
-    _registro.guardar(arquivo, "sem_par", tamanho_do_cache)
+    _registro.guardar(arquivo, SEM_PAR, tamanho_do_cache)
     return Achado(None, "nada", chave, tipo, avisos=avisos)
 
 

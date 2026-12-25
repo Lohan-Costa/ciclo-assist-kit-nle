@@ -26,7 +26,7 @@ from media.confirmacao import PISO_IMAGEM, MARGEM_IMAGEM, confirmar_pela_imagem,
 
 EXT_VIDEO = {".mxf", ".mov", ".mp4", ".r3d", ".braw", ".ari", ".arx", ".crm", ".mts", ".avi"}
 
-_SONDA: dict[str, dict] = {}
+_SONDA = sonda.PorArquivo()                     # {caminho: o que o `sondar` diz}
 
 
 _CHAVE_RIP = bytes.fromhex("060e2b34020501010d01020101110100")
@@ -59,8 +59,9 @@ def sondar(caminho: str) -> dict:
     """`{ok, w, h, codec, fps, dur_s, tc}` pelo ffprobe (cacheado). ARRIRAW e X-OCN: o vídeo
     sai `unknown` e 0×0, mas a duração e o TC (camada `format`) valem — banco,
     `protocolos/mxf/codecs-proprietarios.md`."""
-    if caminho in _SONDA:
+    if _SONDA.vale(caminho):
         return _SONDA[caminho]
+    marca = sonda.assinatura(caminho)
     r = {"ok": False}
     try:
         if os.path.getsize(caminho) > 0:
@@ -92,7 +93,7 @@ def sondar(caminho: str) -> dict:
         return {"ok": False, "lento": True}
     except (OSError, ValueError, subprocess.SubprocessError):
         pass
-    _SONDA[caminho] = r
+    _SONDA.guardar(caminho, r, marca)
     return r
 
 
@@ -442,7 +443,15 @@ def casar_um(proxy: str, indice: dict[str, list[str]], projeto: dict | None = No
             fps_c = s.get("fps") or fps
             a = px["tc_quadros"] if px.get("tc_quadros") is not None else _tc_frames(px.get("tc"), fps)
             b = _tc_frames(s.get("tc"), fps_c)
-            if a and b and not _tc_confere(a, fps, b, fps_c):
+            # ⛔ DROP-FRAME (revisão de 2026-12-24): o `tc_quadros` do projeto é CONTÍNUO e o rótulo `;` do original não
+            # — sem o proxy no disco, o original certo de 29,97 DF saía "timecode diferente" (01:00:59;15 = 109677 no
+            # projeto × 109785 contado como non-drop). Vale também a contagem contínua dos dois; a do rótulo continua,
+            # porque a conversão às vezes copia o rótulo e perde só o `;` (BL08, P7).
+            from media.matcher_masters import _tc_em_quadros
+            a_c = px["tc_quadros"] if px.get("tc_quadros") is not None else _tc_em_quadros(px.get("tc"), fps)
+            b_c = _tc_em_quadros(s.get("tc"), fps_c)
+            if a and b and not _tc_confere(a, fps, b, fps_c) \
+                    and not (a_c and b_c and _tc_confere(a_c, fps, b_c, fps_c)):
                 recusados.append((c, f"timecode diferente ({s.get('tc')} × "
                                      f"{px.get('tc') or _tc_texto(a, fps)})"))
                 continue
@@ -580,12 +589,15 @@ def _trecho(px: dict, s: dict) -> dict | None:
         return None
     if px["dur_s"] >= s["dur_s"] - 1.0 / fps_c:
         return None
-    if mesma:                                           # a conta de sempre (BL09): rótulo × rótulo
-        b = _tc_frames(s.get("tc"), fps_c)
-        a = px["tc_quadros"] if px.get("tc_quadros") is not None else _tc_frames(px.get("tc"), fps)
-    else:                                               # o contador do `tmcd` é CONTÍNUO: o rótulo DF do original também
-        from media.matcher_masters import _tc_em_quadros
-        b, a = _tc_em_quadros(s.get("tc"), fps_c), t["quadro"]
+    # ⛔ (revisão de 2026-12-24) os dois lados em quadros CONTÍNUOS. O `tc_quadros` (o `AlternateStart` do Premiere em
+    # tempo real, o `Timecode.start` do Avid) e o contador do `tmcd` já são; o RÓTULO drop-frame não: contado como
+    # non-drop, cada minuto entre os dois somava 2 quadros (4 em 59,94) ao deslocamento, e o plano saía adiantado.
+    from media.matcher_masters import _tc_em_quadros
+    b = _tc_em_quadros(s.get("tc"), fps_c)
+    if mesma:
+        a = px["tc_quadros"] if px.get("tc_quadros") is not None else _tc_em_quadros(px.get("tc"), fps)
+    else:
+        a = t["quadro"]
     if not a or not b or a < b or (a - b) / fps_c + px["dur_s"] > s["dur_s"] + 0.5 / fps_c:
         return None
     dur_p, dur_c = round(px["dur_s"] * fps), round(s["dur_s"] * fps_c)

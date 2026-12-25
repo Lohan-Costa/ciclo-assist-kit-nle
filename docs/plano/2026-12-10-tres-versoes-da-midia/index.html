@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>As três versões da mídia na Carta</title>
+<meta name="claude:search" content="Proposta técnica de software de edição de vídeo: um catálogo que conhece três versões da mesma mídia (original de câmera, convertido simples e mídia gerenciada) e manda cada programa de edição ao arquivo mais indicado. Mostra o que já foi medido, o que falta, três decisões pendentes e a prova.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@400..700&display=swap">
+<link rel="stylesheet" href="tema.css">
+<style>
+/* VOICE: registro técnico calmo, o do design system do autor.
+   IDEA: a mesma mídia em três prateleiras, e cada programa pega a sua.
+   PICTURE: uma mídia ("A001_03170256_C002") com as três versões e as setas do Premiere e do MC.
+   COLOUR and TYPE: as do tema.css.
+   LAYOUT: capa, o mapa das versões, o que existe, o que falta, as decisões, a prova. */
+.mapa{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.versao{background:var(--surface-card);border:2px solid var(--line);border-radius:12px;padding:16px;display:grid;gap:6px}
+.versao b{font-family:var(--mono,monospace);font-size:13px;overflow-wrap:anywhere}
+.versao .rot{font-size:13px;color:var(--ink-muted)}
+.versao.pr{border-color:var(--teal-line);background:var(--teal-tint)}
+.quem{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}
+.quem span{font-size:12px;border:1px solid var(--teal-line);border-radius:999px;padding:2px 10px}
+@media(max-width:700px){.mapa{grid-template-columns:minmax(0,1fr)}}
+</style>
+</head><body>
+<header class="capa"><div class="wrap">
+  <p class="eyebrow">Carta Aberta · proposta de 10/12/2026</p>
+  <h1>Cada programa no arquivo certo da mesma mídia</h1>
+  <div class="barra"></div>
+  <p class="lead">A Carta passa a conhecer o <strong>original de câmera</strong>, o <strong>convertido simples</strong> e a <strong>OP-Atom</strong> de cada mídia. Na troca de programas, o Premiere lê o convertido e os WAV, e o Media Composer recebe a OP-Atom importada. Sem OP-Atom, o MC linka o arquivo do Premiere.</p>
+  <div class="numeros">
+    <div class="numero"><b>25/25</b><span>convertidos casados (D02)</span></div>
+    <div class="numero"><b>25/25</b><span>originais BRAW casados</span></div>
+    <div class="numero"><b>0</b><span>empates</span></div>
+    <div class="numero"><b>3</b><span>decisões pendentes</span></div>
+  </div>
+</div></header>
+<main class="wrap">
+<section>
+  <div class="cab"><p class="eyebrow">A mesma mídia, três versões</p><h2>O que existe no V-001 para cada plano da PRODUCAO-A</h2></div>
+  <div class="mapa">
+    <div class="versao"><span class="rot">original · forma <code>original</code></span><b>D02_230405/01_CAMERAS/…/A001_03170256_C002.BRAW</b><span class="rot">e o WAV do som direto</span><div class="quem"><span>reserva do Premiere</span><span>reserva do MC (link)</span></div></div>
+    <div class="versao pr"><span class="rot">convertido simples · forma <code>trabalho</code></span><b>CONVERTIDOS/D02_230405/…/A001_03170256_C002.mp4</b><span class="rot">e os WAV</span><div class="quem"><span>Premiere</span><span>MC sem OP-Atom (link)</span></div></div>
+    <div class="versao"><span class="rot">OP-Atom · forma <code>avid</code></span><b>Avid MediaFiles/MXF/0200230405/a001_03170256_C002.mxf</b><span class="rot">um MXF por canal</span><div class="quem"><span>Media Composer (importada)</span></div></div>
+  </div>
+</section>
+<section>
+  <div class="cab"><p class="eyebrow">O que já existe</p><h2>O casamento das versões já funciona</h2></div>
+  <div class="grade">
+    <div class="card"><h3>As formas e o anexar</h3><p>Cada mídia da Carta guarda as suas formas. O <code>anexar</code> varre uma pasta e casa pelo UMID, depois por nome, taxa, TC e quadros. O conteúdo desempata, e o empate fica com o editor.</p></div>
+    <div class="card"><h3>Medido no V-001 (D02)</h3><p>Numa cópia da Carta de teste: os convertidos casaram 25 de 25 em 5 s, e os originais, BRAW incluído, 25 de 25 em 6 s, sem nenhum empate. Os "sem par" são takes que ainda não estão na Carta.</p></div>
+    <div class="card"><h3>O MC já importa a OP-Atom</h3><p>Desde 10/12, a OP-Atom da Avid MediaFiles entra pelo master, nunca linkada. Nada se grava na pasta de mídia.</p></div>
+  </div>
+</section>
+<section>
+  <div class="cab"><p class="eyebrow">O que falta</p><h2>Três peças de desenvolvimento</h2></div>
+  <div class="provas" id="falta"></div>
+</section>
+<section>
+  <div class="cab"><p class="eyebrow">Decisões pendentes</p><h2>Três respostas antes do código</h2></div>
+  <div class="grade">
+    <div class="card acao"><span class="selo">1</span><h3>Premiere sem convertido</h3><p><strong>Recomendada:</strong> cair no original (BRAW) e depois na OP-Atom, sempre avisando.</p><p><strong>Alternativa:</strong> só o convertido, e o que faltar fica offline.</p></div>
+    <div class="card acao"><span class="selo">2</span><h3>MC sem OP-Atom</h3><p><strong>Recomendada:</strong> linkar o convertido, que é leve.</p><p><strong>Alternativa:</strong> linkar o original BRAW, pesado no MC.</p></div>
+    <div class="card acao"><span class="selo">3</span><h3>Como a Carta aprende as pastas</h3><p><strong>A (recomendada):</strong> o editor aponta a pasta da produção uma vez. A Carta propõe a forma de cada subpasta (RAW de câmera → original; "Avid MediaFiles" → OP-Atom; o resto → convertido), e o editor confirma.</p><p><strong>B:</strong> arrastar cada pasta dizendo a forma dela.</p></div>
+  </div>
+</section>
+<section>
+  <div class="cab"><p class="eyebrow">A prova</p><h2>A cena 04 nos dois sentidos, cada um no seu arquivo</h2></div>
+  <div class="tabela"><table class="stack"><thead><tr><th>Caminho</th><th>Conferido por</th></tr></thead><tbody>
+    <tr><td>Carta → Premiere com o MP4 e os WAV, com o merged refeito sobre o WAV polifônico</td><td>27/27 cortes pelo mesmo leitor; nenhum arquivo da Avid MediaFiles no projeto</td></tr>
+    <tr><td>Carta → MC pela OP-Atom importada</td><td>os masters pelo MobID; nada novo na Avid MediaFiles</td></tr>
+    <tr><td>Carta → MC sem a OP-Atom de uma mídia (só no teste)</td><td>o MC linka o convertido dessa mídia, e só dela</td></tr>
+  </tbody></table></div>
+</section>
+<footer class="rodape"><span>Ciclo Assist · Carta Aberta</span><span>Proposta de 10/12/2026 · <code>docs/plano/2026-12-10-tres-versoes-da-midia/</code></span></footer>
+</main>
+<script>{
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const F=[["A forma pelo destino","Hoje a ida ao Premiere pede a OP-Atom primeiro. A proposta é que o Premiere peça convertido, depois original, depois OP-Atom, e que o MC peça OP-Atom importada, depois convertido, depois original, os dois últimos linkados.","ordem das formas por programa"],
+["O merged no Premiere com MP4 + WAV","Hoje o merged só é escrito com OP-Atom, um MXF por canal. Com o convertido, imagem e som entrariam soltos. O Sincronizar já escreve merged com WAV de vários canais, e essa parte é reaproveitada.","a peça mais trabalhosa"],
+["O gesto de apresentar a produção","O editor aponta a pasta da produção, a Carta classifica as subpastas, e o anexar casa cada versão com a sua mídia. Empate fica com o editor.","usa o anexar que já existe"]];
+document.getElementById("falta").innerHTML=F.map((f,i)=>`<div class="prova"><div class="n">${String(i+1).padStart(2,"0")}</div><div class="corpo"><h3>${esc(f[0])}</h3><p class="pergunta">${esc(f[1])}</p><p class="medido">${esc(f[2])}</p></div></div>`).join("");
+}</script>
+</body></html>

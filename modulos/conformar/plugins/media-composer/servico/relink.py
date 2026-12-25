@@ -265,6 +265,39 @@ def filtrar_masters(masters: list, so_importados: bool, so_offline: bool,
     return mantidos, contagem
 
 
+def conferir_taxas(casamentos: list, por_caminho: dict) -> int:
+    """O original de OUTRA taxa que a do master não entra sozinho no Media Composer: vira sugestão, com as duas taxas no
+    motivo. Devolve quantos.
+
+    ⛔ (revisão de 2026-12-24) O ponto de entrada da bin conta quadros do MASTER; o relink só troca o master. O `start`
+    120 de um offline a 23,976 (5 s) num original a 59,94 são 2 s: o plano mostrava outro momento, com confiança 1,0. O
+    editor ainda pode confirmar. O que chega sem taxa no índice (banco, mapa da Carta) é conferido na bin, pela taxa do
+    master que o MC criou (`avb_bin.remap.recusados`)."""
+    from prproj.originais import sondar
+
+    n = 0
+    for c in casamentos:
+        m = c.master
+        taxa_m, achado = getattr(m, "edit_rate", None), por_caminho.get(c.arquivo) or {}
+        try:
+            taxa_o = float(achado.get("frame_rate") or 0)
+        except (TypeError, ValueError):
+            taxa_o = 0.0
+        if m.e_audio or not (c.arquivo and taxa_m and taxa_o) or abs(taxa_o - float(taxa_m)) <= 0.01:
+            continue
+        # o MediaInfo do índice erra a taxa de alguns formatos (a metade, no OP-Atom): a sondagem do casador desempata
+        s = sondar(c.arquivo)
+        taxa_o = float(s.get("fps") or 0) or taxa_o
+        if abs(taxa_o - float(taxa_m)) <= 0.01:
+            continue
+        c.sugestao, c.arquivo = c.arquivo, None
+        c.motivo = (f"o original está em {taxa_o:.3f} e a timeline conta este plano em {float(taxa_m):.3f} quadros por "
+                    f"segundo".replace(".", ",") + ": trocado direto, o corte mostraria outro quadro — confirme"
+                    + (f" ({c.motivo})" if c.motivo else ""))
+        n += 1
+    return n
+
+
 def preparar(trabalho: Trabalho, progresso: Progresso | None = None) -> Trabalho:
     """Do AAF às decisões: masters, índice das pastas e match."""
     p = progresso or Progresso()
@@ -397,6 +430,9 @@ def preparar(trabalho: Trabalho, progresso: Progresso | None = None) -> Trabalho
         trabalho.masters, indice,
         progresso=lambda f, t, n: p("casando", f, t, n))
     mapa_da_carta.marcar(trabalho.casamentos, trabalho.do_mapa, discordam)
+    if trabalho.rota in ("aaf", "avb"):
+        # só quando quem aplica é o Media Composer: o Resolve e o Baselight (rota `carta`) convertem a taxa
+        conferir_taxas(trabalho.casamentos, {a.get("path"): a for a in indice["files"]})
 
     # O que não casou pode já estar online (Avid MediaFiles, ou um link AMA feito por fora do app): a lista diz isso
     # e a _SEQ não o põe à vista. Acessório: falhar aqui só deixa tudo como "sem mídia", como antes.

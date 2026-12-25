@@ -108,6 +108,11 @@ def _hex_da_urn(urn: str) -> str:
     return str(urn or "").lower().replace("urn:smpte:umid:", "").replace(".", "").replace("-", "")
 
 
+def na_avid_mediafiles(arq: str) -> bool:
+    """O arquivo está DENTRO de uma pasta `Avid MediaFiles` (de qualquer volume)."""
+    return "avid mediafiles" in [x.lower() for x in Path(str(arq).replace("\\", "/")).parts]
+
+
 def gerenciados(plano: dict) -> dict:
     """{arquivo: URN do master} dos planos de MÍDIA GERENCIADA: o segmento traz `master_gerenciado` (a URN que a Carta
     guardou da bin do Avid) E o índice da pasta (`msmFMID.pmr`) lista o arquivo sob ESSE master. Esses não se linkam:
@@ -121,7 +126,13 @@ def gerenciados(plano: dict) -> dict:
     achados: dict[str, str] = {}
     for s in plano["segmentos"]:
         urn, arq = s.get("master_gerenciado"), s.get("mob_id")
-        if not urn or not arq or arq in achados or str(arq).startswith(do_prproj.OFFLINE):
+        # ⛔⛔ (autor, 2026-12-10) NADA de dentro de uma `Avid MediaFiles` vai ao `LinkFile`: o MC grava um `<arquivo>.aaf`
+        #    ao lado de cada MXF que linka (o `MSP_MXF Plug-In`) — arquivo que não é OP-Atom DENTRO da pasta de mídia, e
+        #    um deles caiu no V-001, que é só leitura. A OP-Atom de lá vem SEMPRE pelo master do índice (ou do arquivo),
+        #    mesmo sem a URN da Carta (a timeline que veio do Premiere, C3)
+        if not arq or arq in achados or str(arq).startswith(do_prproj.OFFLINE):
+            continue
+        if not urn and not na_avid_mediafiles(str(arq)):
             continue
         pasta = os.path.dirname(str(arq))
         if pasta not in indices:
@@ -134,9 +145,36 @@ def gerenciados(plano: dict) -> dict:
             #   os traz com o MobID certo. PRODA_CORTE: 7 → 0 offline.
             m, _essencia = pmr._ler_do_arquivo(Path(str(arq)))
             indices[pasta][nome] = _hex_da_urn(m) if m else ""
-        if indices[pasta].get(nome) == _hex_da_urn(urn):
+        if urn and indices[pasta].get(nome) == _hex_da_urn(urn):
             achados[str(arq)] = urn
+        elif not urn and indices[pasta].get(nome):
+            achados[str(arq)] = indices[pasta][nome]
     return achados
+
+
+def _criar_clipes(mc, destino: str, pasta: str, arqs: list[str]) -> None:
+    """Os masters dos arquivos `arqs` (OP-Atom de `pasta`, já no `Avid MediaFiles`) na bin `destino` (relativa, ABERTA).
+
+    Nos MCs com a API: `CreateClipsFromAvidMediaFilesFolder`. ⭐ No MC 2021 (sem ela, 2026-12-01): um AAF de MASTERS
+    (`pyaaf2 link_external_mxf`: o master ganha o UMID de material do MXF, os canais do mesmo clipe num master só — a
+    operação 5 do ensaio, `cicloassist/avid/importar_opatom.py`) importado por dentro (`aro.importar`). Diferente do
+    `CreateClips`, só entra o master de cada arquivo — nenhum "que sobra"."""
+    if mc.tem("CreateClipsFromAvidMediaFilesFolder") or not hasattr(mc, "importar"):
+        mc._chamar("CreateClipsFromAvidMediaFilesFolder", _timeout=120, bin_path=destino, media_folder_path=pasta,
+                   media_file_path=[os.path.basename(a) for a in arqs])
+        return
+    # ⛔ a trava 1 da operação 5 (31/10, um crash do MC): MXF mais novo que o `msmMMOB.mdb` da pasta (ou pasta sem ele)
+    #    ainda não foi indexado, e o master nasceria apontando para um mob de arquivo sem `data_offset` — vão pelo link
+    mdb = os.path.join(pasta, "msmMMOB.mdb")
+    if not os.path.isfile(mdb) or any(os.path.getmtime(a) > os.path.getmtime(mdb) for a in arqs):
+        raise RuntimeError(f"a pasta {pasta} ainda não foi indexada pelo Media Composer")
+    import aaf2
+
+    aaf = Path(tempfile.mkdtemp(prefix="ciclo_masters_")) / "masters.aaf"
+    with aaf2.open(str(aaf), "w") as f:
+        for a in arqs:
+            f.content.link_external_mxf(str(a))
+    mc.importar([str(aaf)], destino, prazo=180.0)
 
 
 def trazer_gerenciados(mc, achados: dict, destino: str, p) -> tuple[dict, list, set]:
@@ -155,8 +193,7 @@ def trazer_gerenciados(mc, achados: dict, destino: str, p) -> tuple[dict, list, 
     for k, (pasta, arqs) in enumerate(sorted(por_pasta.items())):
         p("trazendo a mídia do Avid", k, len(por_pasta), os.path.basename(pasta))
         try:
-            mc._chamar("CreateClipsFromAvidMediaFilesFolder", _timeout=120, bin_path=destino, media_folder_path=pasta,
-                       media_file_path=[os.path.basename(a) for a in arqs])
+            _criar_clipes(mc, destino, pasta, arqs)
         except Exception as e:  # noqa: BLE001 — a pasta que falha vai pelo link
             log.warning("o MC não trouxe os clipes de %s (%s): vão pelo link", pasta, e)
     na_bin = set()
@@ -208,8 +245,7 @@ def _pelas_outras_copias(mc, faltam: dict, destino: str, p) -> set:
         for pasta, arqs in sorted(por_pasta.items()):
             p("trazendo a mídia do Avid por outra cópia", k, len(faltam), os.path.basename(arq))
             try:
-                mc._chamar("CreateClipsFromAvidMediaFilesFolder", _timeout=120, bin_path=destino,
-                           media_folder_path=pasta, media_file_path=[os.path.basename(a) for a in arqs])
+                _criar_clipes(mc, destino, pasta, arqs)
             except Exception as e:  # noqa: BLE001
                 log.warning("o MC não trouxe %s pela cópia em %s (%s)", os.path.basename(arq), pasta, e)
                 continue
@@ -304,21 +340,26 @@ def montar(mc, analise: dict, pasta_projeto: str, pasta_trabalho: str, nome_bin:
     acoes.criar_bin(nome_midias, sub)
     destino = f"{sub}/{midias.name}" if sub else midias.name    # ⛔ relativo ao projeto (relink_avb.aplicar)
     mapa_gerenciado, voltam, sobram = trazer_gerenciados(mc, externos, destino, p) if externos else ({}, [], set())
-    for arq in voltam:                                         # o que o MC não trouxe: pelo link, como sempre
+    for arq in voltam:                                         # o que o MC não trouxe: volta ao plano…
         v0, a0 = devolver[arq]
         if v0 is not None:
             plano["video"][arq] = v0
         if a0 is not None:
             plano["audio"][arq] = a0
-    v = trazer_video(mc, acoes, {a: a for a in plano["video"]}, destino, midias, projeto, (str(midias),),
-                     pasta_trabalho, nome_bin, fps, p)
-    falhas = list(v["falhas"])
+    # …mas o de dentro de uma `Avid MediaFiles` NUNCA vai ao link nem ao áudio injetado: fica OFFLINE, dito (autor)
+    proibidos = {a for a in list(plano["video"]) + list(plano["audio"]) if na_avid_mediafiles(a)}
+    v = trazer_video(mc, acoes, {a: a for a in plano["video"] if a not in proibidos}, destino, midias, projeto,
+                     (str(midias),), pasta_trabalho, nome_bin, fps, p)
+    falhas = list(v["falhas"]) + [
+        {"arquivo": a, "erro": "OP-Atom da Avid MediaFiles que o MC não trouxe pelo master: fica OFFLINE "
+                               "(arquivo de dentro da Avid MediaFiles nunca se linka)"} for a in sorted(proibidos)]
 
     # ── 2) o ÁUDIO injetado (o LinkFile do BWF abre o modal "Audio Start-Time Options") ─────────────────────────
     bin_audio = Path(pasta_trabalho) / f"{nome_bin} (audio).avb"
     r_audio = {"clipes": 0, "mapa": {}, "pulados": [], "sem_template": [], "esticados": [], "curtos_demais": []}
-    if plano["audio"]:
-        r_audio = avb_audio.autorar_masters(sorted(plano["audio"]), str(bin_audio), fps=fps, minimos=plano["audio"],
+    audio_livre = {a: x for a, x in plano["audio"].items() if a not in proibidos}
+    if audio_livre:
+        r_audio = avb_audio.autorar_masters(sorted(audio_livre), str(bin_audio), fps=fps, minimos=audio_livre,
                                             progresso=lambda feito, tot, n: p("preparando o áudio", feito, tot, n))
         for nome, erro in r_audio["pulados"]:
             falhas.append({"arquivo": nome, "erro": erro})
@@ -359,6 +400,21 @@ def montar(mc, analise: dict, pasta_projeto: str, pasta_trabalho: str, nome_bin:
             if m is not None:
                 mob_hex[chave] = m.mob_id.bytes_le.hex()
         online = {str(por_texto[str(n)].mob_id) for n in mapa.values() if str(n) in por_texto}
+        # ⭐ o master LINKADO/AUTORADO leva o nome que a origem deu à mídia (`analise["nomes_dos_masters"]`, {arquivo:
+        #   nome}; a Carta manda, autor 2026-12-10): sem isso o WAV entrava como CENA/TAKE do BWF (`PRODUCAO-A -
+        #   05-04/001`) e não como na Carta. Nunca o gerenciado (o master do MC, trazido pelo MobID); sem a chave, nada muda
+        nomes = analise.get("nomes_dos_masters") or {}
+        renomeados, nomes_pyavb = 0, {}
+        for arq, novo in {**v["mapa"], **{a: m for a, m in r_audio["mapa"].items() if m}}.items():
+            m, nome = por_texto.get(str(novo)), nomes.get(arq)
+            if m is not None and nome and m.name != nome:
+                m.name = nome
+                renomeados += 1
+            if m is not None and nome:
+                # ⚠️ o master que o MC CRIOU no LinkFile ele guarda na memória com o nome dele: o arquivo renomeado não
+                #   basta (medido 2026-12-10, o MP4 da cena 04 voltou "A001_…"). Quem copia para a bin do editor
+                #   renomeia pela API (`SetMobInfo`, `arrasto_saida.completar`)
+                nomes_pyavb[str(m.mob_id)] = nome
         # a _MIDIAS mostra os masters (o offline é o que o editor procura)
         for it in fm.content.property_data.get("items") or []:
             it.property_data["user_placed"] = avb_percurso.e_master(getattr(it, "mob", None))
@@ -443,6 +499,8 @@ def montar(mc, analise: dict, pasta_projeto: str, pasta_trabalho: str, nome_bin:
         # B109: escala digitada para outra mídia / proporção de outro arquivo — a tela pede para conferir
         "de_outra_midia": do_prproj.de_outra_midia(plano, analise),
         "reescalados": sum(1 for m in marcas if "ajustada" in m["nota"]), "marcadores": marcados,
+        "masters_renomeados": renomeados,
+        "nomes_api": {a: n for x, n in nomes_pyavb.items() for a in _api_de([x])},
     }
     if resultado["efeitos_fora"]:
         log.warning("efeitos do Premiere que não foram para o Avid: %s", resultado["efeitos_fora"])

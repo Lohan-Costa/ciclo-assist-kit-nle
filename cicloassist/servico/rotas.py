@@ -88,6 +88,7 @@ from .http import (
     Pedido,
     Resposta,
     rota,
+    veio_do_painel,
 )
 
 log = logging.getLogger("cicloassist.servico.rotas")
@@ -99,6 +100,9 @@ VERSAO = (Path(__file__).resolve().parent.parent.parent / "VERSION").read_text(
 ROTA_DO_MCP = f"/mcp/{SEGREDO_DO_MCP}"
 ROTA_DO_MCP_DOS_FLUXOS = ROTA_DO_MCP + "/fluxos"
 ROTA_DO_MCP_DA_OFICINA = ROTA_DO_MCP + "/oficina"
+#: O app do Claude pela ponte stdio (`tools/ponte_mcp_stdio.py`, serviço sem janela): o editor fala DIRETO com o modelo
+#: dele; o que ele escreve ou arrasta no chat de lá autoriza a pasta (`mcp/ferramentas/anexos.py`, 2026-12-08).
+ROTA_DO_MCP_EXTERNO = ROTA_DO_MCP + "/externo"
 
 #: Quando este processo subiu. O painel mostra isto quando descobre que está falando com
 #: um serviço velho — "reinicie" é mais fácil de seguir com a hora na frente.
@@ -376,18 +380,25 @@ def _fio() -> dict:
 
 
 @rota("GET", "/saude", exige_painel=False)
-def saude(_: Pedido) -> Resposta:
+def saude(pedido: Pedido) -> Resposta:
     """O loader bate aqui até achar. A resposta diz PARA ONDE ir.
 
     ⚠️ Sem porteiro de propósito: o loader vem de `avpi://` e esta rota não faz nada
     além de confirmar que o serviço existe. Exigir credencial para dizer "estou de pé"
     deixaria o painel sem como explicar que está tudo bem.
     """
+    so_a_prova = _prova_para_a_ponte(pedido)
+    if so_a_prova is not None:
+        return so_a_prova
     # O caminho do log vai aqui porque é a primeira coisa que o suporte pergunta,
     # e o editor não tem como saber onde ele fica.
+    from . import aplicativo as _aplicativo_da_janela
     return Resposta.de_json({
         "ok": True, "ui": "/painel", "versao": VERSAO,
         "logs": str(diario.pasta()),
+        # ⭐ Se este serviço foi subido por uma JANELA do app (`--app`). O sem janela (o do app do Claude, a ponte MCP)
+        #   não sabe abrir a Carta nem os Fluxos: a janela que abre depois o troca pelo dela (`lib.rs`, 2026-12-09).
+        "janela": bool(_aplicativo_da_janela.nome_do_exe()),
         # ⭐⭐ **O que este processo sabe fazer**, e existe por um modo de falha medido
         #    em 2026-09-11: o painel vem do DISCO e as rotas vivem na MEMÓRIA. Dar
         #    Reload no painel — que é o caminho recomendado para iterar na interface —
@@ -413,7 +424,44 @@ def saude(_: Pedido) -> Resposta:
         # ⭐ Os travamentos da janela que ninguém leu (`travamento.nao_lidos`): o painel avisa ao
         #   abrir, senão o dump fica esquecido numa pasta. Uma listagem de pasta, sem custo.
         "travamentos": _travamentos_nao_lidos(),
+        # ⭐ P1 (vermelho × azul de 12/12): `?desafio=<hex>` → a prova de que este é o serviço que gravou o plugin-token
+        **_prova_de_identidade(pedido),
     })
+
+
+#: De onde fala o loader da ponte (a página `file://` da extensão). ⚠️ `file://` foi medido no Windows; no Mac falta
+#: medir (matriz de plataforma), e o Chromium comum serializa essa origem como `null`.
+ORIGENS_DA_PONTE = ("file://", "null")
+
+
+def _origem_da_ponte(pedido: Pedido) -> str:
+    origem = pedido.cabecalho("origin").strip().lower()
+    return origem if origem in ORIGENS_DA_PONTE else ""
+
+
+def _prova_para_a_ponte(pedido: Pedido) -> Resposta | None:
+    """`/saude?desafio=` vindo do loader: SÓ a prova, com o CORS que o deixa lê-la (CAD-1, 2026-12-24).
+
+    ⛔ `null` é também a origem de um iframe `sandbox` de qualquer site; por isso o resto da `/saude` (pasta do log, fio da
+    conversa) não sai por aqui. E a prova sozinha não serve de oráculo:
+    - não se volta dela ao token (256 bits sorteados por arranque), e ela não abre rota nenhuma: o porteiro pede o TOKEN;
+    - quem confere sorteia 128 bits a cada vez, então prova colhida antes não responde ao desafio seguinte;
+    - a prova leva a PORTA de quem responde: a de outro motor do app, repassada por quem ocupasse a 7824, não confere;
+    - o que a ponte avalia é assinado com HMAC sobre outro texto (`nucleo.assinar`), que esta rota nunca produz."""
+    prova = _prova_de_identidade(pedido)
+    origem = _origem_da_ponte(pedido) if prova else ""
+    if not origem:
+        return None
+    r = Resposta.de_json(prova)
+    r.extras.update({"Access-Control-Allow-Origin": origem, "Vary": "Origin", "Cache-Control": "no-store"})
+    return r
+
+
+def _prova_de_identidade(pedido: Pedido) -> dict:
+    from . import nucleo
+    d = (getattr(pedido, "consulta", None) or {}).get("desafio")
+    # ⛔ a porta do socket entra na prova (V-PORTAS-1, 2026-12-24); chamada por dentro não tem porta, e não prova nada
+    return {"prova": nucleo.prova(d, pedido.porta)} if nucleo.desafio_valido(d) and pedido.porta else {}
 
 
 @rota("GET", "/conversa/historico")
@@ -546,7 +594,9 @@ def rota_oficina_executar(pedido: Pedido) -> Resposta:
     if motivo:
         return Resposta.de_json({"ok": False, "motivo": motivo})
     try:
-        f = _fluxo.criar(plano, origem=f"receita:{r.nome}")
+        # ⭐ O botão não tem turno, e o NLE global é o do último (ou o de fábrica): vale o programa ABERTO (2026-12-24).
+        with _nle.do_cliente_de_fora():
+            f = _fluxo.criar(plano, origem=f"receita:{r.nome}")
     except (_fluxo.PlanoInvalido, _fluxo.FluxoOcupado) as e:
         return Resposta.de_json({"ok": False, "motivo": str(e)})
     try:
@@ -554,7 +604,7 @@ def rota_oficina_executar(pedido: Pedido) -> Resposta:
     except _fluxo.FluxoOcupado as e:
         _fluxo.descartar(f.id)      # não começou: não pode ficar "pausado" bloqueando o próximo
         return Resposta.de_json({"ok": False, "motivo": str(e)})
-    return Resposta.de_json({"ok": True, "fluxo": f.como_dicionario()})
+    return Resposta.de_json({"ok": True, "fluxo": _fluxo.na_tela(f)})
 
 
 @rota("POST", "/oficina/salvar")
@@ -652,6 +702,14 @@ def rota_servico_sair(_: Pedido) -> Resposta:
     return Resposta.de_json({"ok": True})
 
 
+@rota("GET", "/app/trabalhos")
+def rota_app_trabalhos(_: Pedido) -> Resposta:
+    """O que fechar o app agora interromperia: a janela pergunta antes de fechar (`app/src-tauri/src/fechar.rs`)."""
+    from . import aplicativo
+
+    return Resposta.de_json({"trabalhos": aplicativo.trabalhos()})
+
+
 @rota("POST", "/app/fechar")
 def rota_app_fechar(_: Pedido) -> Resposta:
     """Fechar o app (e o serviço junto: é o app quem o sobe e quem o desce)."""
@@ -694,13 +752,21 @@ def painel(_: Pedido) -> Resposta:
 # ── a conversa ───────────────────────────────────────────────────────────────
 
 
-def _com_recados(pergunta: str, turno_id: str, qual: str = "chat") -> str:
-    """A pergunta com o que aconteceu entre um turno e outro na frente ("entretanto: …")."""
+def _com_recados(pergunta: str, turno_id: str, qual: str = "chat", colhidos: list | None = None) -> str:
+    """A pergunta com o que aconteceu entre um turno e outro na frente ("entretanto: …").
+
+    `colhidos`: recebe os recados que foram, para quem chama marcá-los como contados só quando o turno TERMINA bem
+    (`pendencias.contados`). Sem ele, contam já."""
     # ⭐ O que o editor aprovou entre um turno e outro entra aqui, e não num turno só
     #   para isso (ADR 0008). Sem este recado o modelo não sabe que o corte foi montado —
     #   ele viu a própria chamada ser negada — e ofereceria montar de novo, ou pior,
     #   montaria: duas sequências iguais na bin, e a culpa parecendo do editor.
-    recados = _pendencias.recados(qual)
+    por_contar = _pendencias.recados_por_contar(qual)
+    recados = [texto for _, texto in por_contar]
+    if colhidos is None:
+        _pendencias.contados(por_contar)
+    else:
+        colhidos.extend(por_contar)
     # ⭐ O fluxo parado vai SÓ para a conversa da aba Fluxos (2026-11-03): é ela que tem
     #   `continuar_fluxo`. No chat ele virava assunto de toda pergunta, sem ferramenta para agir.
     if qual == "fluxos" and (estado_do_fluxo := _fluxo.recado()):
@@ -828,8 +894,9 @@ def rota_conversar(pedido: Pedido) -> Fluxo:
             #   feito") entrou na primeira pergunta da conversa nova: o modelo concluiu que o
             #   trabalho já tinha rodado, conferiu, achou o MC fechado e parou para não
             #   converter duas vezes — "o chat identifica a função e trava".
-            pergunta_do_turno = _com_recados(pergunta, turno.id, qual)
-            if not de_fluxos:
+            colhidos: list[tuple[str, str]] = []
+            pergunta_do_turno = _com_recados(pergunta, turno.id, qual, colhidos)
+            if not de_fluxos and not turno.limpo:
                 _turno.lembrar_da_conversa(turno.texto_do_editor)
                 registro = _historico.Registro(turno.id, turno.texto_do_editor or pergunta)
                 turno.registro = registro
@@ -860,7 +927,14 @@ def rota_conversar(pedido: Pedido) -> Fluxo:
 
             fracao = None
             contexto = 0
-            for tipo, dado in conversa.perguntar(texto):
+            # ⛔ Parar clicado antes de o modelo ser chamado (2026-12-24): nada subiu ainda, e nada sobe.
+            parado = iter([("cancelado", {"duracao_s": 0, "houve_texto": False})]) if turno.parado else None
+            for tipo, dado in parado or conversa.perguntar(texto):
+                if turno.parado and parado is None:
+                    conversa.cancelar()      # o clique caiu entre a pergunta acima e o começo do turno
+                if tipo == "fim":
+                    # ⭐ Só agora o modelo LEU os recados: turno que falha ou é parado os deixa para o próximo.
+                    _pendencias.contados(colhidos)
                 if registro is not None:
                     registro.evento(tipo, dado)
                 if tipo == "uso":
@@ -873,7 +947,7 @@ def rota_conversar(pedido: Pedido) -> Fluxo:
             #   como saber que o fio continuava inteiro — "tela em branco, contexto
             #   cheio". `Sessao.turnos` sozinho não serve: reiniciar o serviço zera o
             #   contador com a conversa intacta.
-            if not de_fluxos:
+            if not de_fluxos and not turno.limpo:
                 _config.gravar_estado({"fio": {
                     "id": conversa.id, "turnos": conversa.turnos, "fracao": fracao,
                     "contexto": contexto,
@@ -898,7 +972,10 @@ def rota_conversar(pedido: Pedido) -> Fluxo:
     return Fluxo(turno.eventos())
 
 
-@rota("POST", "/responder")
+# ⭐ `paciente` (2026-12-24): a ferramenta roda DENTRO deste pedido, e um sync leva minutos; o WebView do Mac desiste de um
+#   pedido ocioso aos 60 s, e o cartão dizia "não consegui falar com o serviço" de uma ação que terminou bem. As marcas
+#   por thread (`_executando`, o NLE da pendência) nascem dentro do `decidir`, na mesma thread da ferramenta.
+@rota("POST", "/responder", paciente=True)
 def rota_responder(pedido: Pedido) -> Resposta:
     """O editor clicou em permitir ou recusar — e é AQUI que a ação acontece.
 
@@ -1110,9 +1187,11 @@ def rota_pendencias(_: Pedido) -> Resposta:
     o Media Composer, ou de o serviço reiniciar. Sem esta rota, "responda quando quiser"
     valeria só enquanto a página estivesse aberta — e a promessa seria mentira na primeira
     vez que ele fechasse o Avid.
+
+    ⭐ O que está SENDO feito e o que ficou no meio (`estado`) vêm também (2026-12-24): sem botão de autorizar.
     """
     return Resposta.de_json({
-        "pendencias": [p.para_o_painel() for p in _pendencias.abertas()],
+        "pendencias": [p.para_o_painel() for p in _pendencias.para_mostrar()],
     })
 
 
@@ -1134,6 +1213,17 @@ def rota_andamento_da_acao(_: Pedido) -> Resposta:
     return Resposta.de_json(_pendencias.andamento())
 
 
+def _parar_o_turno(qual: str, limpar: bool = False) -> bool:
+    """Marca o turno vivo DAQUELA conversa como parado, haja ou não um processo (2026-12-24). Devolve se havia turno."""
+    t = _turno.atual()
+    if t is None or not t._vivo or t.conversa != qual:
+        return False
+    if limpar:
+        t.limpo = True
+    t.parado = True
+    return True
+
+
 @rota("POST", "/conversar/parar")
 def rota_parar_a_conversa(pedido: Pedido) -> Resposta:
     """O editor pediu para interromper o turno em andamento.
@@ -1147,7 +1237,9 @@ def rota_parar_a_conversa(pedido: Pedido) -> Resposta:
     dado e a escrita na bin roda na thread do `/mcp`. O botão diz isso em palavras.
     """
     _qual_nle(pedido)
-    parou = _sessao.cancelar(_chave_da_conversa(_qual_conversa(pedido.json() or {})))
+    qual = _qual_conversa(pedido.json() or {})
+    marcado = _parar_o_turno(qual)       # ANTES da sessão: quem ainda vai subir o processo lê a marca
+    parou = _sessao.cancelar(_chave_da_conversa(qual)) or marcado
     log.info("conversa interrompida pelo editor (havia turno: %s)", parou)
     return Resposta.de_json({"ok": True, "havia_turno": parou})
 
@@ -1170,6 +1262,7 @@ def rota_limpar(pedido: Pedido) -> Resposta:
     """
     _qual_nle(pedido)
     qual_limpar = _qual_conversa(pedido.json() or {})
+    _parar_o_turno(qual_limpar, limpar=True)
     if qual_limpar != "chat":
         limpou = _sessao.recomecar(_chave_da_conversa(qual_limpar))
         _pendencias.descartar_recados(qual_limpar)
@@ -1237,6 +1330,29 @@ def rota_ponte_do_premiere(_: Pedido) -> Resposta:
                     "text/html; charset=utf-8", {"Cache-Control": "no-store"})
 
 
+@rota("POST", "/premiere/ponte/recusou", exige_painel=False)
+def rota_ponte_recusou(pedido: Pedido) -> Resposta:
+    """A ponte achou o serviço e NÃO se conectou: por quê (CAD-1, 2026-12-24). Ela é invisível; quem mostra é o app.
+
+    ⚠️ Sem o porteiro do painel porque o loader fala de `file://`; só a origem dele ou a nossa página. A lista de motivos é
+    fechada: o pior que um intruso consegue é um aviso errado na tela, nunca um texto dele."""
+    if not (_origem_da_ponte(pedido) or veio_do_painel(pedido)):
+        return Resposta.de_json({"erro": "só a ponte do Premiere"}, 403)
+    corpo = pedido.json() or {}
+    if not isinstance(corpo, dict) or not _ponte.recusou(corpo.get("motivo"), corpo.get("codigo")):
+        return Resposta.de_json({"erro": "motivo desconhecido"}, 400)
+    return Resposta.de_json({"ok": True})
+
+
+def _assinada(pedido: Pedido, r: Resposta) -> Resposta:
+    """O que a ponte vai avaliar sai assinado para o desafio do pedido (`nucleo.assinar`; CAD-1, 2026-12-24)."""
+    from . import nucleo
+    d = pedido.consulta.get("desafio")
+    if nucleo.desafio_valido(d):
+        r.extras[nucleo.HEADER_DA_PROVA] = nucleo.assinar(pedido.caminho, d, r.corpo)
+    return r
+
+
 @rota("GET", "/conexao")
 def rota_conexao(_: Pedido) -> Resposta:
     """Que editores estão ligados agora — para a JANELA do app saber de qual NLE fala.
@@ -1256,7 +1372,13 @@ def rota_conexao(_: Pedido) -> Resposta:
         detalhe_avid = {}
         if avid:
             try:
-                aberto = _escopo.projeto_aberto()
+                # ⛔ O cache do projeto só se renovava quando a BUSCA relia as bins: o topo ficou "PRODUCAO-A" com o
+                #   MC já no "TESTE AUTOMACAO MC 0112C" (2026-12-02, 21.12, >10 min). Relê a cada `_RELER_PROJETO_S`
+                #   (no 25.x custa ~0,5 s); o `escopo.agora()` compara a lista guardada com este cache e nota a troca.
+                reler = agora - _projeto_relido[0] >= _RELER_PROJETO_S
+                if reler:
+                    _projeto_relido[0] = agora
+                aberto = _escopo.projeto_aberto(recarregar=reler)
                 detalhe_avid = {"versao": mc.info().get("versao", ""),
                                 # ⛔ "sem-projeto" é marcador interno, não nome: o topo mostrava-o
                                 "projeto": "" if aberto == _escopo.SEM_PROJETO else Path(aberto or "").name}
@@ -1285,7 +1407,7 @@ def rota_conexao(_: Pedido) -> Resposta:
     # ⭐ O Baselight (proposta 2026-11-22-baselight-no-app, etapa 1): só RECEBE. Aberto = a interface (os serviços dele
     #   ficam no ar com ela fechada); o detalhe é a versão, do nome do .app.
     baselight_det = _baselight.detalhe()
-    corpo = {"premiere": premiere, "avid": avid, "resolve": resolve, "baselight": bool(baselight_det),
+    corpo = {"premiere": premiere, "ponte_recusou": _ponte.recusa(), "avid": avid, "resolve": resolve, "baselight": bool(baselight_det),
              "detalhe": {"avid": detalhe_avid, "premiere": detalhe_premiere,
                          "resolve": _detalhe_do_resolve() if resolve else {}, "baselight": baselight_det}}
     _conexao_guardada[:] = [agora, corpo]
@@ -1295,6 +1417,9 @@ def rota_conexao(_: Pedido) -> Resposta:
 #: A última resposta da `/conexao` e quando ela foi montada (ver a rota).
 _conexao_guardada: list = []
 _CONEXAO_S = 5.0
+#: quando a `/conexao` releu o projeto do MC pela última vez (ver a rota)
+_projeto_relido: list = [float("-inf")]
+_RELER_PROJETO_S = 30.0
 
 #: O detalhe do Resolve (versão e projeto) e quando foi lido; `None` = ainda não.
 _resolve_guardado: list = [0.0, {}]
@@ -1337,21 +1462,21 @@ def rota_selecao_do_premiere(_: Pedido) -> Resposta:
 
 
 @rota("GET", "/premiere/host.jsx")
-def rota_host_do_premiere(_: Pedido) -> Resposta:
+def rota_host_do_premiere(pedido: Pedido) -> Resposta:
     """O ExtendScript que o painel avalia ao abrir. Servido, e não embutido na extensão:
     mudar o que se lê do Premiere é Reload no painel, sem reinstalar nada."""
     from ..nle import premiere as _premiere
-    return Resposta(200, _premiere.host_jsx_inteiro(),
-                    "text/plain; charset=utf-8", {"Cache-Control": "no-store"})
+    return _assinada(pedido, Resposta(200, _premiere.host_jsx_inteiro(),
+                                      "text/plain; charset=utf-8", {"Cache-Control": "no-store"}))
 
 
 @rota("GET", "/premiere/pedido")
-def rota_pedido_do_premiere(_: Pedido) -> Resposta:
+def rota_pedido_do_premiere(pedido: Pedido) -> Resposta:
     """O long-poll do painel: segura até haver o que rodar no Premiere (`nle/premiere/ponte`).
 
     ⛔ Com porteiro: quem busca pedido é quem EXECUTA ExtendScript — só a nossa página.
     """
-    return Resposta.de_json(_ponte.proximo())
+    return _assinada(pedido, Resposta.de_json(_ponte.proximo()))
 
 
 @rota("POST", "/premiere/resposta")
@@ -2558,7 +2683,8 @@ def analisar(corpo: dict, nle: str) -> Resposta:
             try:
                 feito = _identidade.aproveitar(clipe["arquivo_premiere"], _nle.PREMIERE,
                                                rotulo={"nome": nome})
-            except (_identidade.IdentidadeErro, _cache.ChaveInvalida, OSError) as e:
+            except (_identidade.IdentidadeErro, _cache.ChaveInvalida, OSError,
+                    subprocess.SubprocessError) as e:   # 2026-12-24: prazo vencido não para a fila
                 log.warning("não consegui preparar %s: %s", nome, e)
                 falharam += 1
                 continue
@@ -2661,7 +2787,7 @@ def analisar(corpo: dict, nle: str) -> Resposta:
                 break
             except (_analise.AnaliseFalhou, _vetores.ModeloIndisponivel,
                     _decupador.DecupagemFalhou, MotorIndisponivel, OSError,
-                    _cortes.DeteccaoFalhou) as e:
+                    _cortes.DeteccaoFalhou, subprocess.SubprocessError) as e:
                 # Uma mídia quebrada não pode parar a fila: são horas de trabalho, e o
                 # editor não está olhando.
                 log.warning("não consegui %s %s: %s", estagio, nome, e)
@@ -2710,6 +2836,14 @@ def rota_mcp_dos_fluxos(pedido: Pedido) -> Resposta:
 def rota_mcp_da_oficina(pedido: Pedido) -> Resposta:
     """O MESMO endpoint MCP, para o chat da janela Fluxos e Agentes."""
     with _servidor_mcp.com_papel("oficina"):
+        return rota_mcp(pedido)
+
+
+@rota("POST", ROTA_DO_MCP_EXTERNO, exige_painel=False)
+def rota_mcp_externo(pedido: Pedido) -> Resposta:
+    """O MESMO endpoint MCP, para o app do Claude (a ponte stdio). Sem turno do app, o editor é o que está
+    ABERTO (`nle.do_cliente_de_fora`), e não o Avid de fábrica."""
+    with _servidor_mcp.com_papel("externo"), _nle.do_cliente_de_fora():
         return rota_mcp(pedido)
 
 
@@ -3369,7 +3503,7 @@ def rota_recortes_do_projeto(pedido: Pedido) -> Resposta:
 def rota_fluxo(_: Pedido) -> Resposta:
     """O fluxo aberto, ou o último que terminou. Barata: memória e, na 1ª vez, o disco."""
     f = _fluxo.ultimo()
-    return Resposta.de_json({"fluxo": f.como_dicionario() if f else None})
+    return Resposta.de_json({"fluxo": _fluxo.na_tela(f)})
 
 
 def _gesto_no_fluxo(acao: str) -> Resposta:
@@ -3388,7 +3522,7 @@ def _gesto_no_fluxo(acao: str) -> Resposta:
     except (_fluxo.FluxoOcupado, _fluxo.PlanoInvalido) as e:
         return Resposta.de_json({"ok": False, "motivo": str(e)})
     atual = _fluxo.ultimo()
-    return Resposta.de_json({"ok": True, "fluxo": atual.como_dicionario() if atual else None})
+    return Resposta.de_json({"ok": True, "fluxo": _fluxo.na_tela(atual)})
 
 
 @rota("POST", "/fluxo/pausar")
@@ -3419,7 +3553,7 @@ def rota_fluxo_responder(pedido: Pedido) -> Resposta:
         f = _fluxo.responder((pedido.json() or {}).get("respostas"))
     except (_fluxo.PlanoInvalido, _fluxo.FluxoOcupado, KeyError) as e:
         return Resposta.de_json({"ok": False, "motivo": str(e)})
-    return Resposta.de_json({"ok": True, "fluxo": f.como_dicionario()})
+    return Resposta.de_json({"ok": True, "fluxo": _fluxo.na_tela(f)})
 
 
 @rota("POST", "/fluxo/confirmar")
@@ -3430,10 +3564,10 @@ def rota_fluxo_confirmar(pedido: Pedido) -> Resposta:
         f = _fluxo.confirmar(corpo.get("gravar") is True, str(corpo.get("producao") or ""), corpo.get("apelido") is True)
     except (_fluxo.PlanoInvalido, _fluxo.FluxoOcupado, KeyError) as e:
         return Resposta.de_json({"ok": False, "motivo": str(e)})
-    return Resposta.de_json({"ok": True, "fluxo": f.como_dicionario()})
+    return Resposta.de_json({"ok": True, "fluxo": _fluxo.na_tela(f)})
 
 
-@rota("POST", "/fluxo/conselho")
+@rota("POST", "/fluxo/conselho", paciente=True)      # o modelo leva até 120 s; o WebView do Mac desiste aos 60 (2026-12-24)
 def rota_fluxo_conselho(_: Pedido) -> Resposta:
     """Um passo falhou: o modelo diz o que fazer, num turno MAGRO (`motor/conselho.py`).
 
@@ -3450,12 +3584,27 @@ def rota_fluxo_conselho(_: Pedido) -> Resposta:
     if p is not None and p.tentativas > _fluxo.CONSELHOS_POR_PASSO:
         return Resposta.de_json({"ok": False, "teto": True,
                                  "motivo": "este passo já falhou de novo depois dos conselhos; a decisão é sua"})
+    # ⛔ O conselho é sobre ESTA falha (2026-12-24): enquanto o modelo pensa (até 2 min), o editor pode ter pulado,
+    #   tentado de novo ou cancelado, e o "pular" atrasado caía no passo seguinte.
+    pergunta = _sobre_o_que_e_o_conselho()
     try:
         c = _conselho.aconselhar(f, _fluxo.condicoes_da_receita(f))
     except _conselho.ConselhoFalhou as e:
         return Resposta.de_json({"ok": False, "motivo": f"não consegui o conselho do modelo: {e}"})
+    if _sobre_o_que_e_o_conselho() != pergunta:
+        log.info("conselho descartado: o fluxo andou enquanto o modelo pensava")
+        return Resposta.de_json({"ok": False, "motivo": "o fluxo andou enquanto o modelo pensava; o conselho não vale mais"})
     c["ok"], c["aplicado"] = True, False
-    if c["acao"] != "esperar" and _config.ler().get("auto"):
+    # ⛔ O que o clique vai trocar, de → para, e de que falha se fala (2026-12-24, IA-2): o botão dizia só "Tentar de
+    #   novo" e mandava outro projeto e outro destino.
+    from .legivel import visivel
+    mudancas = _fluxo.mudancas(f, c["args"])
+    c["mudancas"], c["sobre"] = visivel(mudancas), _fluxo.alvo_da_decisao(f)
+    c["explicacao"] = visivel(c["explicacao"])
+    if mudancas and _config.ler().get("auto"):
+        # ⛔ O automático dispensa a pergunta do que o editor pediu; um argumento trocado pelo modelo ele nunca viu.
+        c["motivo"] = "o automático não troca argumento sozinho: confira o que muda e clique"
+    elif c["acao"] != "esperar" and _config.ler().get("auto"):
         try:
             _fluxo.decidir(c["acao"], c["args"])
             c["aplicado"] = True
@@ -3464,17 +3613,27 @@ def rota_fluxo_conselho(_: Pedido) -> Resposta:
     return Resposta.de_json(c)
 
 
+def _sobre_o_que_e_o_conselho() -> tuple:
+    """Que falha está esperando agora: o fluxo, o passo e a tentativa (com os argumentos dela)."""
+    f = _fluxo.em_aberto()
+    p = f.passos[f.atual] if f is not None and f.atual < len(f.passos) else None
+    return (f.id if f else "", f.estado if f else "", p.id if p else "", p.tentativas if p else 0,
+            json.dumps(p.args, sort_keys=True, default=str) if p else "")
+
+
 @rota("POST", "/fluxo/decidir")
 def rota_fluxo_decidir(pedido: Pedido) -> Resposta:
     """O botão do conselho (`{acao, args}`): gesto da janela, como Pausar — sem cartão."""
     corpo = pedido.json() or {}
     args = corpo.get("args") if isinstance(corpo.get("args"), dict) else None
+    if corpo.get("sobre") is not None and not _fluxo.ainda_vale(corpo["sobre"]):
+        return Resposta.de_json({"ok": False, "motivo": "o fluxo andou desde este conselho; ele não vale mais"})
     try:
         _fluxo.decidir(str(corpo.get("acao") or ""), args)
     except (_fluxo.PlanoInvalido, _fluxo.FluxoOcupado, KeyError) as e:
         return Resposta.de_json({"ok": False, "motivo": str(e)})
     atual = _fluxo.ultimo()
-    return Resposta.de_json({"ok": True, "fluxo": atual.como_dicionario() if atual else None})
+    return Resposta.de_json({"ok": True, "fluxo": _fluxo.na_tela(atual)})
 
 
 @rota("GET", "/receitas")
@@ -3561,8 +3720,9 @@ def rota_receitas_preparar(pedido: Pedido) -> Resposta:
         motivo = _ferramenta_fluxo._conferir(plano=plano)
     if motivo:
         return Resposta.de_json({"ok": False, "motivo": motivo})
-    p = _pendencias.abrir("executar_fluxo", f"rodar o fluxo “{plano['nome']}”",
-                          {"plano": plano, "receita_de": r.nome}, conversa="fluxos")
+    with _nle.do_cliente_de_fora():      # sem turno, vale o programa aberto, como em `/oficina/executar`
+        p = _pendencias.abrir("executar_fluxo", f"rodar o fluxo “{plano['nome']}”",
+                              {"plano": plano, "receita_de": r.nome}, conversa="fluxos")
     return Resposta.de_json({"ok": True, "pendencia": p.para_o_painel()})
 
 

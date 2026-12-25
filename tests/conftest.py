@@ -74,3 +74,13 @@ def maquina_descartavel(tmp_path, monkeypatch):
                         lambda *a, **k: _escopo.SEM_PROJETO)
     yield
     _escopo.esquecer()
+
+
+@pytest.fixture(autouse=True)
+def _sem_o_mc_2021_da_maquina(monkeypatch):
+    """⛔ O `MediaComposer()` vira o adaptador do 2021 quando o MC 2021 está ABERTO nesta máquina (`avid/mc2021.py`):
+    medido em 2026-12-01, 6 testes da API gRPC caíram só porque o MC estava aberto. Teste não depende da máquina —
+    quem testa o 2021 cria o `MediaComposer2021` direto."""
+    from cicloassist.avid import mc2021
+
+    monkeypatch.setattr(mc2021, "e_o_2021", lambda: False)

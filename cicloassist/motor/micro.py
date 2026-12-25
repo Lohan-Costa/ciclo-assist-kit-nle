@@ -215,19 +215,22 @@ def _subir_claquete(midia: _cache.Midia, claquete: dict[str, Any]) -> None:
     """
     if claquete.get("confianca") == "hipotese":
         return
-    notas = midia.ler_notas()
-    mudou = False
-    for n in notas:
-        if n.get("escopo") == "midia" and not (n.get("claquete") or {}).get("legivel"):
-            n["claquete"] = claquete
-            for campo in ("cena", "plano", "take"):
-                if claquete.get(campo):
-                    n[campo] = claquete[campo]
-            mudou = True
-    if mudou:
-        _cache.escrever_atomico(midia.pasta / "notas.json",
-                                json.dumps({"notas": notas}, ensure_ascii=False, indent=1)
-                                .encode("utf-8"))
+    # ⛔ Da leitura à escrita na trava de `Midia.anotar` (2026-12-24): sem ela, a nota que a
+    #    conversa gravasse no meio sumia.
+    with _cache._trava_das_notas:
+        notas = midia.ler_notas()
+        mudou = False
+        for n in notas:
+            if n.get("escopo") == "midia" and not (n.get("claquete") or {}).get("legivel"):
+                n["claquete"] = claquete
+                for campo in ("cena", "plano", "take"):
+                    if claquete.get(campo):
+                        n[campo] = claquete[campo]
+                mudou = True
+        if mudou:
+            _cache.escrever_atomico(midia.pasta / "notas.json",
+                                    json.dumps({"notas": notas}, ensure_ascii=False, indent=1)
+                                    .encode("utf-8"))
 
 
 def processar(midia: _cache.Midia, arquivo: str, taxa: Fraction, nome: str, url: str,

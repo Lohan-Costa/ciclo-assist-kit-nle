@@ -47,6 +47,9 @@ def canal_mod(monkeypatch, tmp_path):
 
     def urlopen(req, timeout=None):
         cab = {k.lower(): v for k, v in req.header_items()}
+        if "/saude?desafio=" in req.full_url:      # a prova de identidade (P1, 12/12) antes do token
+            d = req.full_url.split("desafio=")[1]
+            return io.BytesIO(rotas.saude(Pedido("GET", "/saude", cab, b"", {"desafio": d}, mod.PORTA_DO_NUCLEO)).corpo)
         r = rotas.rota_nucleo_avid(Pedido("POST", "/nucleo/avid/chamar", cab, req.data, {}))
         if r.status >= 400:
             raise urllib.error.HTTPError(req.full_url, r.status, "x", {}, io.BytesIO(r.corpo))
@@ -134,20 +137,30 @@ def test_token_velho_e_relido_e_repetido_uma_vez(canal_mod, monkeypatch, tmp_pat
     arquivo = nucleo.caminho(tmp_path)
     arquivo.write_text("token-do-assist-anterior", encoding="utf-8")
 
+    provas = []
+
     def urlopen(req, timeout=None):
+        if "desafio=" in req.full_url:
+            # ⭐ desde a P1 (12/12) é a PROVA que pega o token velho, antes de o token sair: a primeira falha, o canal
+            #   relê o arquivo e a segunda passa
+            provas.append(req.full_url)
+            if len(provas) == 1:
+                nucleo.publicar(tmp_path)  # o Assist novo publica o dele; a prova já tinha saído com o velho
+            return urlopen_de_verdade(req, timeout)
         respostas.append(dict(req.header_items()).get("X-ciclo-token"))
-        if len(respostas) == 1:
-            nucleo.publicar(tmp_path)  # o Assist novo publica o dele; o pedido já tinha saído com o velho
-        return urlopen_de_verdade(req, timeout)  # a rota de verdade: 401 para o velho
+        return urlopen_de_verdade(req, timeout)
 
     monkeypatch.setattr(canal_mod.urllib.request, "urlopen", urlopen)
     monkeypatch.setattr(mcapi, "chamar_cru", lambda *a, **k: [pb.GetAppInfoResponse().SerializeToString()])
     stub = canal_mod.CanalDoNucleo("sincronizar").unary_unary(
         "/mcapi.MCAPI/GetAppInfo", pb.GetAppInfoRequest.SerializeToString, pb.GetAppInfoResponse.FromString)
     stub(pb.GetAppInfoRequest())
-    assert len(respostas) == 2 and respostas[0] != respostas[1], "releu o token antes de repetir"
+    assert len(provas) == 2, "releu o token e provou de novo"
+    assert respostas == [nucleo.token()], "o token velho nunca saiu; o novo saiu uma vez"
 
     def sempre_401(req, timeout=None):
+        if "desafio=" in req.full_url:       # a prova é de verdade, e sai a cada chamada (S7, 24/12): o 401 é do pedido
+            return urlopen_de_verdade(req, timeout)
         respostas.append("x")
         raise urllib.error.HTTPError(req.full_url, 401, "x", {}, io.BytesIO(b"{}"))
 

@@ -156,7 +156,9 @@ def _linha(segs: list[dict], master_ids: dict, master_lengths: dict | None):
     itens = []
     for s in sorted(segs, key=lambda x: int(x["timeline_start_frames"])):
         nome = s["clip_name"]
-        h = master_ids.get(nome)
+        # Pelo CAMINHO primeiro: `C0001.MP4` existe na câmera A e na B, e pelo nome as duas viravam o mesmo master
+        # (2026-12-24). O `resolver` só põe o nome no mapa quando ele é de um arquivo só.
+        h = master_ids.get(s.get("path")) or master_ids.get(nome)
         if not h:
             raise AvbWriteError(
                 f"clipe sem master no Avid: {nome!r}. Sem o MobID o clipe viraria "
@@ -226,7 +228,7 @@ def write_avb(
 ) -> dict:
     """Escreve o `.avb`. Devolve um resumo (nome, duração, tracks).
 
-    `master_ids` — `{nome do clipe: mob_id hex}`. É a ponte entre o que o Órbita
+    `master_ids` — `{caminho do arquivo, ou o nome quando é único: mob_id hex}`. É a ponte entre o que o Órbita
     sincronizou e os masters que já existem no projeto do Avid.
     `master_lengths` — `{mob_id hex: duração em frames}`, para o clamp do OUT.
     `media_bin` — `None` (padrão) escreve SÓ a timeline; um caminho escreve uma

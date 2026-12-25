@@ -63,6 +63,42 @@ def trilhas_do_som_mono(sons) -> list[int]:
     return saida
 
 
+def faixas_da_camera(cameras) -> list[int]:
+    """Em que faixa (0 = a de baixo) cada clipe de UMA câmera entra, na ordem recebida.
+
+    ⛔ NADA de cortar nem de empurrar (autor, 2026-12-23, "se o TC sobrescrever outro clipe, jogue pra track superior").
+    O motor deixa dois clipes da mesma câmera no TC deles mesmo sobrepostos (câmera lenta, relógio repetido); o painel
+    do Premiere já os empilhava, e aqui a bin do Media Composer inteira era recusada pelo writer (2026-12-24).
+    """
+    fins: list[int] = []
+    faixa_de: dict[int, int] = {}
+    for i in sorted(range(len(cameras)), key=lambda k: cameras[k].timeline_start_frames):
+        ini = cameras[i].timeline_start_frames
+        k = next((n for n, fim in enumerate(fins) if ini >= fim), len(fins))
+        if k == len(fins):
+            fins.append(0)
+        fins[k] = ini + cameras[i].duration_frames
+        faixa_de[i] = k
+    return [faixa_de[i] for i in range(len(cameras))]
+
+
+def _trilhas_do_som(sons, real: float) -> list[int]:
+    """Quantas trilhas abaixo cada som começa: a regra do take mono, e quem ainda se sobrepuser (dois gravadores
+    rodando juntos) desce até achar trilhas livres — pelo mesmo motivo das faixas de câmera."""
+    ocupado: dict[int, list[tuple[int, int]]] = {}
+    saida = []
+    for s, base in zip(sons, trilhas_do_som_mono(sons)):
+        n = max(1, int(s.channels or 1))
+        ini = s.timeline_start_frames
+        fim = ini + int(round((s.duration_ms or 0) / 1000 * real))
+        while any(ini < f and i < fim for t in range(base, base + n) for i, f in ocupado.get(t, ())):
+            base += 1
+        for t in range(base, base + n):
+            ocupado.setdefault(t, []).append((ini, fim))
+        saida.append(base)
+    return saida
+
+
 def frames_to_tc(frames: int, nominal: int) -> str:
     """Frames NOMINAIS (non-drop) → 'HH:MM:SS:FF'.
 
@@ -124,7 +160,9 @@ def daily_to_avb_segments(
 
     Layout (o mesmo do Premiere e do Resolve):
 
-      VÍDEO  — uma track por CÂMERA FÍSICA (grupo). V1 = primeiro grupo. Cada clipe
+      VÍDEO  — uma track por CÂMERA FÍSICA (grupo). V1 = primeiro grupo. Se dois
+               clipes dela se sobrepõem, ela ganha uma track a mais logo acima, com o
+               bloco de áudio dessa track (`faixas_da_camera`). Cada clipe
                entra INTEIRO (`source_start=0`), na sua posição de timeline, a 100%.
       ÁUDIO  — o som direto multicanal vira N tracks MONO (A1..An), uma por canal.
                Com `include_camera_audio`, cada câmera física ganha abaixo dele um
@@ -150,19 +188,24 @@ def daily_to_avb_segments(
 
     def _add(seg: dict, path: str) -> None:
         matches.append({"segment_index": len(segments), "matched_path": path})
+        # O caminho é a IDENTIDADE do clipe para achar o master; o nome se repete entre câmeras e cartões.
+        seg["path"] = path
         segments.append(seg)
 
     # ── VÍDEO — uma track por câmera física ──────────────────────────────────
-    for gi, group in enumerate(daily.camera_groups):
-        for cam in group.cameras:
+    faixas = [faixas_da_camera(group.cameras) for group in daily.camera_groups]
+    base_v = 1
+    for group, faixa_de in zip(daily.camera_groups, faixas):
+        for cam, faixa in zip(group.cameras, faixa_de):
             _add(
                 _seg(cam.path.name, cam.timeline_start_frames,
-                     cam.duration_frames, gi + 1, nominal),
+                     cam.duration_frames, base_v + faixa, nominal),
                 str(cam.path),
             )
+        base_v += max(faixa_de, default=0) + 1
 
     # ── ÁUDIO — som direto nas primeiras tracks, um segmento por canal ───────
-    deslocamentos = trilhas_do_som_mono(daily.all_sounds)
+    deslocamentos = _trilhas_do_som(daily.all_sounds, real)
     n_snd_tracks = max((int(s.channels or 1) + deslocamentos[i] for i, s in enumerate(daily.all_sounds)), default=0)
 
     for i_som, snd in enumerate(daily.all_sounds):
@@ -187,23 +230,23 @@ def daily_to_avb_segments(
     # câmera em cima da primeira.
     if include_camera_audio:
         base = SOUND_TRACK_BASE + n_snd_tracks
-        for group in daily.camera_groups:
+        for group, faixa_de in zip(daily.camera_groups, faixas):
             # O bloco é do GRUPO (a câmera física), dimensionado pelo clipe mais
             # rico dele: os clipes de uma mesma câmera compartilham as tracks.
             n_ch = max((int(c.audio_channels or 0) for c in group.cameras), default=0)
             if n_ch <= 0:
                 continue                      # câmera muda não ocupa track nenhuma
-            for cam in group.cameras:
+            for cam, faixa in zip(group.cameras, faixa_de):
                 # Um clipe com MENOS canais que o bloco preenche só o que tem —
                 # emitir um canal que não existe na fonte criaria um segmento
                 # apontando para um slot vazio.
                 for ch in range(1, min(int(cam.audio_channels or 0), n_ch) + 1):
                     _add(
                         _seg(cam.path.name, cam.timeline_start_frames,
-                             cam.duration_frames, base + ch - 1, nominal,
+                             cam.duration_frames, base + faixa * n_ch + ch - 1, nominal,
                              is_audio=True, slot=ch),
                         str(cam.path),
                     )
-            base += n_ch
+            base += n_ch * (max(faixa_de, default=0) + 1)
 
     return segments, matches

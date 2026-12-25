@@ -62,6 +62,62 @@ def e_progresso(titulo: str, ret: tuple[int, int, int, int]) -> bool:
     return 0.75 <= escala <= 1.34 and abs(w / a - p_w / p_a) <= 0.03 * (p_w / p_a)
 
 
+# ── o MAC (2026-12-10): o Premiere não mostra os diálogos dele à Acessibilidade; o Window Server diz dono, camada e tamanho.
+#    Catálogo próprio (`avisos_do_premiere/mac.json`), reconhecido pela GEOMETRIA: sem título, na camada do painel modal
+#    (8) e no tamanho medido (±6 %). ⛔ Só a DECISÃO e o DESCONHECIDO: a vigia do Mac não clica em nada — uma confusão de
+#    reconhecimento vira, no máximo, uma frase errada, nunca um gesto.
+
+CATALOGO_MAC = PASTA / "mac.json"
+#: a camada do painel modal do macOS (`kCGModalPanelWindowLevel`): a dos diálogos do Premiere
+CAMADA_MODAL = 8
+
+
+def _catalogo_mac() -> list[dict]:
+    import json
+    try:
+        return json.loads(CATALOGO_MAC.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        log.warning("catálogo de avisos do Premiere no Mac ilegível (%s)", e)
+        return []
+
+
+def dialogos_mac() -> list[tuple[int, str, tuple[int, int, int, int]]]:
+    """(número da janela, título, retângulo em pontos) dos diálogos MODAIS do Premiere na tela do Mac."""
+    from ...piloto import olhos_mac
+    out = []
+    for w in olhos_mac._todas_cg():
+        r = w["ret"]
+        larg, alt = r[2] - r[0], r[3] - r[1]
+        if (str(w.get("dono") or "").startswith("Adobe Premiere") and w.get("camada") == CAMADA_MODAL
+                and (w.get("alfa") or 0) > 0 and 150 <= larg <= 1400 and 80 <= alt <= 900):
+            out.append((int(w["hwnd"]), str(w.get("titulo") or ""), r))
+    return out
+
+
+def reconhecer_mac(titulo: str, ret: tuple[int, int, int, int], catalogo: list[dict]) -> dict | None:
+    larg, alt = ret[2] - ret[0], ret[3] - ret[1]
+    for e in catalogo:
+        if (e.get("titulo") or "") != (titulo or ""):
+            continue
+        if abs(larg - e["largura"]) <= 0.06 * e["largura"] and abs(alt - e["altura"]) <= 0.06 * e["altura"]:
+            return e
+    return None
+
+
+def _foto_desconhecida_mac(numero: int, titulo: str) -> str:
+    """A foto da janela `numero` (só ela) em `<dados>/piloto/avisos_novos/`, para o autor ensinar."""
+    import subprocess
+    try:
+        from ...servico import config as _config  # noqa: PLC0415
+        pasta = _config.pasta() / "piloto" / "avisos_novos"
+        pasta.mkdir(parents=True, exist_ok=True)
+        f = pasta / f"{time.strftime('%Y%m%d-%H%M%S')}_premiere_{(titulo or 'sem_titulo').replace(' ', '_')[:30]}.png"
+        subprocess.run(["screencapture", "-x", "-o", "-l", str(numero), str(f)], timeout=10, check=False)
+        return str(f) if f.is_file() else ""
+    except Exception:  # noqa: BLE001 — a foto é ajuda, nunca derruba a vigia
+        return ""
+
+
 def _classe(h: int) -> str:
     buf = ctypes.create_unicode_buffer(128)
     ctypes.WinDLL("user32").GetClassNameW(wintypes.HWND(h), buf, 128)
@@ -154,11 +210,36 @@ class Vigia:
                             self.desconhecido["tamanho"])
                 self._dizer("o Premiere está mostrando um aviso que o Ciclo Assist não conhece — responda na tela dele",
                             None, t)
+                from ...piloto import leitura as _leitura
+                self.desconhecido["frase"] = _leitura.dizer("Premiere", foto or "", t, self._dizer)
+
+    def passada_mac(self) -> None:
+        """Uma volta no Mac: a decisão dita ao editor (sem escolher por ele) e o desconhecido fotografado e dito."""
+        cat = _catalogo_mac()
+        for n, t, r in dialogos_mac():
+            if n in self._ditos:
+                continue
+            self._ditos.add(n)
+            e = reconhecer_mac(t, r, cat)
+            if e is not None and e.get("especial") == "andamento":       # "Salvando projeto…": só diz
+                self._dizer(f"o Premiere: {e['acao']}", None, e["nome"])
+                continue
+            if e is not None and e.get("especial") == "decisao":
+                self.decisoes.append({"nome": e["nome"], "acao": e["acao"]})
+                log.info("operação %r: o Premiere pergunta %r — fica para o editor", self.contexto, e["nome"])
+                self._dizer(f"o Premiere está perguntando ({e['acao']}) — responda na tela dele", None, e["nome"])
+                continue
+            foto = _foto_desconhecida_mac(n, t)
+            self.desconhecido = {"hwnd": n, "titulo": t, "foto": foto, "tamanho": f"{r[2] - r[0]}x{r[3] - r[1]}"}
+            log.warning("operação %r: aviso DESCONHECIDO do Premiere no Mac (%r %s) — foto em %s", self.contexto, t,
+                        self.desconhecido["tamanho"], foto)
+            self._dizer("o Premiere está mostrando um aviso que o Ciclo Assist não conhece — responda na tela dele",
+                        None, t)
 
     def _correr(self) -> None:
         while not self._parar.is_set():
             try:
-                self.passada()
+                self.passada_mac() if sys.platform == "darwin" else self.passada()
             except maos.Parado:
                 return
             except Exception as e:  # noqa: BLE001 — a vigia nunca derruba a operação
@@ -166,7 +247,7 @@ class Vigia:
             self._parar.wait(self.intervalo)
 
     def __enter__(self) -> "Vigia":
-        if sys.platform == "win32":
+        if sys.platform in ("win32", "darwin"):
             self._thread.start()
         return self
 

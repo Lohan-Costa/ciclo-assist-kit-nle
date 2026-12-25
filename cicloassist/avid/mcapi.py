@@ -219,6 +219,13 @@ class McApiFechado(McApiErro):
     """Não há Media Composer escutando. É o caso NORMAL de não estar aberto."""
 
 
+class McApiSemResposta(McApiErro):
+    """O prazo estourou (MC ocupado, ou com um diálogo na tela): NÃO se sabe se o que foi pedido aconteceu.
+
+    ⛔ Separada do `McApiErro` em 2026-12-24: quem fecha a bin antes de mexer no arquivo ignorava qualquer erro do
+    `CloseBin` porque "bin já fechada" também responde erro — e seguia com a bin ABERTA (o MC grava por cima)."""
+
+
 class McApiNaoImplementado(McApiErro):
     """Este Media Composer não tem esse rpc — **diferença de VERSÃO, não defeito**.
 
@@ -235,6 +242,16 @@ class ItemDeBin:
 
 class MediaComposer:
     """Sessão com o Media Composer aberto. Use como context manager."""
+
+    def __new__(cls, *args, **kwargs):
+        # ⭐ MC 2021 (sem a API gRPC, 2026-12-01): a MESMA cara, pelo canal interno (`avid/mc2021.py`) — as operações
+        #   do Assist não mudam. A versão vem do executável do MC aberto (guardada por 15 s).
+        if cls is MediaComposer:
+            from . import mc2021
+
+            if mc2021.e_o_2021():
+                return super().__new__(mc2021.MediaComposer2021)
+        return super().__new__(cls)
 
     def __init__(self, endereco: str = BACKEND, timeout: float = TEMPO_DE_CONSULTA_S):
         self.endereco = endereco
@@ -342,8 +359,8 @@ class MediaComposer:
             # SERVER-STREAMING e foi feita como unária, que é como este erro apareceu na
             # primeira vez. Dizer "está aberto?" mandaria depurar o lugar errado.
             if _dialogo_na_tela():
-                return McApiErro(f"{metodo} não respondeu porque há um diálogo do Media Composer na tela, e a API dele fica muda enquanto ele estiver aberto. Resolva o diálogo e tente de novo.")
-            return McApiErro(
+                return McApiSemResposta(f"{metodo} não respondeu porque há um diálogo do Media Composer na tela, e a API dele fica muda enquanto ele estiver aberto. Resolva o diálogo e tente de novo.")
+            return McApiSemResposta(
                 f"{metodo} não respondeu no prazo. O Media Composer pode estar ocupado — "
                 f"ou a chamada é de fluxo e foi feita como unária."
             )

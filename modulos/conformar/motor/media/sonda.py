@@ -17,8 +17,10 @@ não lê) fica no cache como `{}`.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import threading
+import time
 
 from media import fftools
 from media.fftools import SEM_JANELA
@@ -32,7 +34,56 @@ CAMPOS = ("stream=index,codec_type,codec_name,codec_tag_string,width,height,r_fr
 #: leituras simultâneas num HD USB.
 LIMITE_S = 60
 
-_CACHE: dict[str, dict] = {}
+#: Por quanto tempo o tamanho/data de um arquivo vale sem outro `stat`: um pedido pergunta do mesmo arquivo dezenas de
+#: vezes (o casador, o writer, cada cache), e num disco de rede cada `stat` é uma ida ao servidor.
+VALIDADE_S = 5.0
+
+_VISTOS: dict[str, tuple] = {}                 # {caminho: (quando, (tamanho, mtime_ns) ou None)}
+
+
+def assinatura(caminho: str) -> tuple | None:
+    """`(tamanho, mtime_ns)` do arquivo, ou None se ele não está lá — no máximo um `stat` a cada `VALIDADE_S`."""
+    agora = time.monotonic()
+    visto = _VISTOS.get(caminho)
+    if visto and agora - visto[0] < VALIDADE_S:
+        return visto[1]
+    try:
+        st = os.stat(caminho)
+        marca = (st.st_size, st.st_mtime_ns)
+    except (OSError, ValueError):
+        marca = None
+    _VISTOS[caminho] = (agora, marca)
+    return marca
+
+
+class PorArquivo(dict):
+    """Um cache `{caminho: valor}` que vale enquanto o ARQUIVO for o mesmo (tamanho e data).
+
+    ⛔ (revisão de 2026-12-24) A chave era só o caminho, e o serviço fica no ar o dia inteiro: um original medido no meio
+    da cópia continuava "incompleto" depois de a cópia terminar, e um arquivo regravado no mesmo caminho entrava na
+    timeline com a duração e o TC do antigo, até reiniciar. O que se põe direto (`cache[p] = v`, os metadados do Avid para
+    a mídia OFFLINE) não tem arquivo a conferir e vale sempre."""
+
+    def __init__(self):
+        super().__init__()
+        self._marcas: dict[str, tuple | None] = {}
+
+    def __setitem__(self, caminho, valor):
+        self._marcas.pop(caminho, None)
+        super().__setitem__(caminho, valor)
+
+    def guardar(self, caminho: str, valor, marca: tuple | None) -> None:
+        """`marca`: a `assinatura` tirada ANTES de ler (o que mudar durante a leitura é relido depois)."""
+        super().__setitem__(caminho, valor)
+        self._marcas[caminho] = marca
+
+    def vale(self, caminho: str) -> bool:
+        if caminho not in self:
+            return False
+        return caminho not in self._marcas or self._marcas[caminho] == assinatura(caminho)
+
+
+_CACHE = PorArquivo()
 _TRAVA = threading.Lock()
 #: Quantas leituras de verdade (processos do ffprobe) — para o perfil e o teste.
 leituras = 0
@@ -42,8 +93,9 @@ def ler(caminho: str) -> dict:
     """O JSON do ffprobe (`{"streams": [...], "format": {...}}`) do arquivo; `{}` se ele não lê.
     Lança `subprocess.TimeoutExpired` sem guardar nada."""
     global leituras
-    if caminho in _CACHE:
+    if _CACHE.vale(caminho):
         return _CACHE[caminho]
+    marca = assinatura(caminho)
     with _TRAVA:
         leituras += 1
     try:
@@ -56,7 +108,7 @@ def ler(caminho: str) -> dict:
         raise
     except (OSError, ValueError, subprocess.SubprocessError):
         j = {}
-    _CACHE[caminho] = j
+    _CACHE.guardar(caminho, j, marca)
     return j
 
 
@@ -91,3 +143,4 @@ def taxa_variavel(caminho: str) -> tuple[float, float] | None:
 
 def esquecer(caminho: str) -> None:
     _CACHE.pop(caminho, None)
+    _VISTOS.pop(caminho, None)

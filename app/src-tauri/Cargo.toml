@@ -22,6 +22,8 @@ tauri-plugin-single-instance = "2"
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# P1 do vermelho × azul (2026-12-12): a prova de identidade dos motores. A MESMA versão que o Tauri já traz no lock.
+sha2 = "0.10"
 
 # O alvo de arrasto (`src/arrasto_win.rs`). ⚠️ As MESMAS versões que o wry (o Tauri) já usa — sem compilar uma
 # segunda cópia do `windows`.
@@ -45,6 +47,7 @@ windows = { version = "0.62", features = [
     "Win32_System_Memory",
     "Win32_System_Ole",
     "Win32_System_SystemServices",
+    "Win32_System_Threading",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",

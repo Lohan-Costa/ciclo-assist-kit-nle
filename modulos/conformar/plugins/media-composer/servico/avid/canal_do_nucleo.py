@@ -61,6 +61,10 @@ class _TokenRecusado(Exception):
     """O núcleo respondeu 401: o token lido era de um Assist anterior (ele sorteia um a cada arranque)."""
 
 
+class _NaoProvou(_TokenRecusado):
+    """Quem atende a 7824 não provou ser o Ciclo Assist com o token lido (P1, 12/12): relê e tenta uma vez mais."""
+
+
 def pasta_do_ciclo() -> Path:
     """A pasta de dados do Ciclo Assist (a do `plugin-token`) — a mesma conta de `cicloassist/servico/config.py`."""
     explicita = os.environ.get("CICLOASSIST_DADOS")
@@ -87,6 +91,8 @@ class CanalDoNucleo:
             try:
                 return self._pedir_uma_vez(rota, tipo, pedido, prazo)
             except _TokenRecusado as e:
+                if tentativa == 2 and isinstance(e, _NaoProvou):
+                    raise ErroDoNucleo("UNAVAILABLE", str(e), ASSIST_FORA) from None
                 if tentativa == 2:
                     raise ErroDoNucleo("INTERNAL", f"o Ciclo Assist recusou o pedido ao Media Composer (401): {e}") \
                         from None
@@ -97,6 +103,11 @@ class CanalDoNucleo:
             token = (pasta_do_ciclo() / "plugin-token").read_text(encoding="utf-8").strip()
         except OSError:
             raise ErroDoNucleo("UNAVAILABLE", "sem o plugin-token do Ciclo Assist", ASSIST_FORA) from None
+        provou = nucleo_provado(token, PORTA_DO_NUCLEO)
+        if provou is None:
+            raise ErroDoNucleo("UNAVAILABLE", "o Ciclo Assist não respondeu", ASSIST_FORA)
+        if not provou:
+            raise _NaoProvou(NAO_PROVOU.format(porta=PORTA_DO_NUCLEO))   # relê o token e tenta uma vez mais
         corpo = json.dumps({"modulo": self.modulo, "rota": rota, "tipo": tipo, "prazo": prazo,
                             "pedido": base64.b64encode(pedido).decode("ascii")}).encode("utf-8")
         req = urllib.request.Request(f"http://127.0.0.1:{PORTA_DO_NUCLEO}/nucleo/avid/chamar", data=corpo,
@@ -141,3 +152,41 @@ class CanalDoNucleo:
 
     def close(self) -> None:
         pass
+
+
+# ── P1 do vermelho × azul (2026-12-12): provar que quem atende a porta é o Ciclo Assist ANTES de mandar o token ──────
+# ⛔ Um programa que ocupa a 7824 antes do Assist recebia o `X-Ciclo-Token` de todo módulo. Agora o módulo manda um
+#    desafio a `/saude` e só segue se a resposta for `sha256(token:desafio:porta)` — só o serviço que gravou o
+#    `plugin-token` (0600) sabe. ⛔ A prova não se guarda (S7, 2026-12-24): valia 30 s, e quem tomasse a porta nesse meio
+#    tempo recebia o token. Custa ~1 ms por chamada.
+# ⛔ A `porta` (V-PORTAS-1, 2026-12-24): a do socket em quem responde, a discada em quem confere. Sem ela, o impostor numa
+#    porta repassava o desafio a outro motor de verdade e devolvia a resposta dele.
+import hashlib as _hashlib  # noqa: E402
+import hmac as _hmac  # noqa: E402
+import http.client as _http_client  # noqa: E402
+import secrets as _secrets  # noqa: E402
+
+NAO_PROVOU = ("quem responde na porta {porta} não provou ser o Ciclo Assist, e nada foi mandado. Feche o Ciclo Assist e "
+              "abra de novo (pode ser a versão anterior ainda no ar); se repetir, outro programa está usando a porta")
+
+
+def prova(token: str, desafio: str, porta: int) -> str:
+    return _hashlib.sha256(f"{token}:{desafio}:{porta}".encode("utf-8")).hexdigest()
+
+
+def nucleo_provado(token: str, porta: int = 7824, rota: str = "/saude") -> bool | None:
+    """`True` provou · `False` respondeu sem a prova certa (impostor, ou o token lido é de um Assist anterior: releia)
+    · `None` ninguém atendeu, ou não a tempo. ⛔ Só `True` libera o token."""
+    desafio = _secrets.token_hex(16)
+    try:
+        req = urllib.request.Request(f"http://127.0.0.1:{porta}{rota}?desafio={desafio}",
+                                     headers={"Sec-Fetch-Site": "same-origin"})
+        with urllib.request.urlopen(req, timeout=5) as r:
+            d = json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError:
+        return False
+    except OSError:                      # antes do `HTTPException`: `RemoteDisconnected` é dos dois, e é queda
+        return None
+    except (ValueError, _http_client.HTTPException):
+        return False
+    return isinstance(d, dict) and _hmac.compare_digest(str(d.get("prova") or ""), prova(token, desafio, porta))

@@ -397,6 +397,10 @@ class Fluxo:
     #: Quantas vezes cada volta já rodou, e a saída da rodada anterior de quem manda voltar.
     voltas: dict[str, int] = field(default_factory=dict)
     saidas_da_volta: dict[str, Any] = field(default_factory=dict)
+    #: ⛔ O programa em que o fluxo NASCEU (2026-12-24): a thread do fluxo lia o NLE global, que é o do último turno
+    #: (ou o Avid de fábrica). Um passo que abre outro programa muda os seguintes (`_nle_do_passo`). Vazio (fluxo
+    #: gravado antes deste campo) = o global, como era.
+    nle: str = ""
 
     @property
     def atual(self) -> int:
@@ -521,6 +525,7 @@ def criar(plano: dict[str, Any], origem: str = "modelo") -> Fluxo:
         passos=[Passo(id=str(p["id"]), op=str(p["op"]), args=dict(p.get("args") or {}), depois_de=p.get("depois_de"), se=p.get("se"), volta=p.get("volta"))
                 for p in plano["passos"]],
         origem=origem,
+        nle=_nle_atual(),
     )
     f.autorizados = _caminhos_autorizados([f.parametros, [q.args for q in f.passos]])
     with _trava:
@@ -528,6 +533,30 @@ def criar(plano: dict[str, Any], origem: str = "modelo") -> Fluxo:
     _gravar(f)
     log.info("fluxo %s criado: %s, %d passos (%s)", f.id, f.nome, len(f.passos), origem)
     return f
+
+
+def _nle_atual() -> str:
+    from .. import nle as _nle
+    return _nle.atual()
+
+
+def _nle_do_passo(f: Fluxo, i: int) -> str:
+    """O NLE em que o passo `i` roda: o do último programa que o fluxo abriu antes dele; senão, o de onde ele nasceu.
+
+    ⛔⛔ MEDIDO em 2026-12-24 com a receita "preparar a diária no Premiere": ela abre o Premiere e sincroniza, e o sync
+    ia pelo caminho do Media Composer, porque ninguém contava à thread do fluxo que o programa era outro.
+    ⭐ Lido dos passos, e não guardado: vale igual ao retomar, ao voltar e quando o editor PULA a abertura (abriu à mão)."""
+    from .. import nle as _nle
+    for p in reversed(f.passos[:i]):
+        if p.op != "abrir_programa" or p.estado not in ("feito", "pulado"):
+            continue
+        try:
+            programa = _argumentos(f, p).get("programa")
+        except PlanoInvalido:       # um pulado pode citar a saída de quem também não rodou
+            programa = p.args.get("programa")
+        if programa in ("premiere", "media_composer"):
+            return _nle.PREMIERE if programa == "premiere" else _nle.AVID
+    return f.nle
 
 
 def _textos(valor: Any) -> Iterator[str]:
@@ -644,6 +673,13 @@ def _argumentos(f: Fluxo, passo: Passo, args: dict[str, Any] | None = None) -> d
                     frozenset(p.id for p in f.passos if p.estado in ("pulado", "fora")), frozenset(p.id for p in depois))
 
 
+def recusa_da_rede(args: dict[str, Any]) -> str:
+    """⛔ A trava do caminho de rede, nos argumentos JÁ RESOLVIDOS (releitura do azul, 2026-12-24). O portão lê o plano
+    como veio, e dois pedaços inocentes (`"/{p}"` com `p = "/host/x"`, ou a saída de um passo) só viram `//host/x` aqui."""
+    from . import arrastados as _arrastados
+    return _arrastados.rede_nos_argumentos(args)
+
+
 def _sem_dialogo_no_mc(passo: Passo) -> None:
     """⭐ Antes de um passo que fala com o MC, um diálogo no caminho é assunto do agente do piloto: com ele aberto a API fica muda, e o passo só saberia dizer "não respondeu".
 
@@ -673,6 +709,13 @@ def _sem_dialogo_no_mc(passo: Passo) -> None:
 
 
 def _rodar_passo(f: Fluxo, passo: Passo) -> None:
+    """O passo, com o NLE dele valendo nesta thread: a conferência e o revisor também o leem."""
+    from . import pendencias as _pendencias
+    with _pendencias.no_editor(_nle_do_passo(f, f.passos.index(passo))):
+        _rodar_passo_no_nle(f, passo)
+
+
+def _rodar_passo_no_nle(f: Fluxo, passo: Passo) -> None:
     """Um passo: referências → conferência → ação. Grava o resultado no `passo`."""
     from . import pendencias as _pendencias
 
@@ -685,6 +728,8 @@ def _rodar_passo(f: Fluxo, passo: Passo) -> None:
         if ferramenta is None:
             raise PlanoInvalido(f"a operação {passo.op!r} não existe mais nesta versão")
         args = _argumentos(f, passo)
+        if motivo := recusa_da_rede(args):
+            raise PlanoInvalido(motivo)
         with _pendencias.relatando_para(_relator(f), cancelar=lambda: f.pedido == "cancelar"):
             _sem_dialogo_no_mc(passo)
         if ferramenta.conferir is not None:
@@ -825,11 +870,13 @@ def confirmar(gravar: bool, producao: str = "", apelido: bool = False) -> Fluxo:
             raise PlanoInvalido("Diga de que produção é esta diária.")
         _reautorizar(f)      # o clique pode vir depois de o serviço reiniciar, e a conferência relê a pasta
         projeto = str(cartao.get("projeto_aberto") or "")
+        from . import pendencias as _pendencias
         try:
             # ⭐ O mesmo caminho do chat: a ferramenta confere de novo nos arquivos antes de gravar.
-            r = _ferramentas()[OP_GRAVAR_NA_MEMORIA].funcao(
-                producao=nome, regras=[{"forma": x["forma"], "molde": x["molde"]} for x in cartao.get("regras") or []], nao_se_sabe=cartao.get("nao_se_sabe") or [],
-                apelidos=[projeto] if apelido and projeto and projeto != nome else [], **(cartao.get("origem") or {}))
+            with _pendencias.no_editor(_nle_do_passo(f, f.atual)):
+                r = _ferramentas()[OP_GRAVAR_NA_MEMORIA].funcao(
+                    producao=nome, regras=[{"forma": x["forma"], "molde": x["molde"]} for x in cartao.get("regras") or []], nao_se_sabe=cartao.get("nao_se_sabe") or [],
+                    apelidos=[projeto] if apelido and projeto and projeto != nome else [], **(cartao.get("origem") or {}))
         except Exception as e:  # noqa: BLE001 — o programa fechado na hora do clique não pode virar erro 500: o editor abre e clica de novo
             raise PlanoInvalido(f"Não consegui conferir as regras agora: {e}") from e
         if r.get("erro"):
@@ -864,6 +911,18 @@ def _voltar(f: Fluxo, i: int) -> str:
     return ""
 
 
+def _parar_no_passo(f: Fluxo, estado: str = "esperando") -> None:
+    """O fluxo parou neste passo: espera uma decisão, a não ser que o editor já a tenha tomado.
+
+    ⛔ MEDIDO em 2026-12-24: Cancelar com um passo em curso só valia se o passo terminasse BEM. Se ele falhava, o fluxo
+    virava `esperando`, e o conselho automático tentava de novo o que o editor tinha acabado de cancelar.
+    ⭐ Sob a trava de `pedir`: um Cancelar que chegue agora acha o fluxo `correndo` (vale aqui) ou parado (vale lá)."""
+    with _trava:
+        if f.estado != "cancelado":
+            f.estado = "cancelado" if f.pedido == "cancelar" else estado
+        f.pedido, f.andamento = "", {}
+
+
 def _correr(f: Fluxo, aviso, parar: threading.Event) -> dict[str, Any]:
     """⭐ Com a janela do app à vista o fluxo inteiro (`espaco.a_vista`, autor 2026-10-31)."""
     from ..piloto import espaco as _espaco
@@ -895,7 +954,7 @@ def _correr_a_vista(f: Fluxo, aviso, parar: threading.Event, reafirmar,
                 fora = _fora_do_caminho(f, i)
             except PlanoInvalido as e:
                 passo.estado, passo.motivo = "falhou", str(e)
-                f.estado, f.andamento = "esperando", {}
+                _parar_no_passo(f)
                 _gravar(f)
                 break
             if fora:
@@ -907,12 +966,13 @@ def _correr_a_vista(f: Fluxo, aviso, parar: threading.Event, reafirmar,
             motivo = cortada()
             if motivo:
                 passo.estado, passo.motivo = "falhou", motivo
-                f.estado, f.andamento = "esperando", {}
+                _parar_no_passo(f)
                 _gravar(f)
                 break
             if passo.op in (OP_PERGUNTAR, OP_CONFIRMAR):
                 try:
                     if not (_perguntar if passo.op == OP_PERGUNTAR else _confirmar)(f, passo):
+                        _parar_no_passo(f, "perguntando")
                         _gravar(f)
                         break
                 except PlanoInvalido as e:
@@ -925,7 +985,7 @@ def _correr_a_vista(f: Fluxo, aviso, parar: threading.Event, reafirmar,
                 _gravar(f)
                 break
             if passo.estado == "falhou":
-                f.estado, f.andamento = "esperando", {}
+                _parar_no_passo(f)
                 _gravar(f)
                 break
             # ⭐ Sem nada a perguntar, não há resposta para levar de volta: repetir só gastaria o teto.
@@ -935,7 +995,7 @@ def _correr_a_vista(f: Fluxo, aviso, parar: threading.Event, reafirmar,
                 except PlanoInvalido as e:
                     passo.estado, passo.motivo, parou = "falhou", str(e), str(e)
                 if parou:
-                    f.estado, f.andamento = "esperando", {}
+                    _parar_no_passo(f)
                     _gravar(f)
                     break
             _gravar(f)
@@ -944,7 +1004,7 @@ def _correr_a_vista(f: Fluxo, aviso, parar: threading.Event, reafirmar,
         #   sem isto a tarefa morria e o fluxo ficava "correndo" para sempre — o Retomar não fazia
         #   nada e nenhum fluxo novo era aceito até reiniciar o serviço (revisão de 2026-11-01).
         log.exception("fluxo %s: falhou entre os passos", f.id)
-        f.estado, f.andamento, f.pedido = "esperando", {}, ""
+        _parar_no_passo(f)
         if f.atual < len(f.passos):
             p = f.passos[f.atual]
             p.estado, p.motivo = "falhou", f"o Ciclo Assist falhou entre os passos: {e}"
@@ -1086,6 +1146,62 @@ def corrigir(id_: str, args: dict[str, Any]) -> Fluxo:
 #: ⛔ O TETO do conselho automático (revisão de 2026-11-01): as DUAS primeiras falhas de um passo
 #: chamam o modelo; da terceira em diante a decisão é do editor, pelos botões.
 CONSELHOS_POR_PASSO = 2
+
+
+def _valor_de_agora(f: Fluxo, p: Passo, valor: Any) -> Any:
+    try:
+        return _argumentos(f, p, {"v": valor})["v"]
+    except PlanoInvalido:
+        return valor
+
+
+def mudancas(f: Fluxo, args: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """`[{campo, de, para}]`: o que `args` troca de verdade no passo parado, com os valores que rodariam.
+
+    ⭐ É o que o editor lê antes de aceitar uma correção do modelo (2026-12-24, IA-2: o botão dizia só "Tentar de novo"
+    e trocava o destino). Argumento igual ao de agora não é mudança."""
+    p = f.passos[f.atual] if f.atual < len(f.passos) else None
+    if p is None:
+        return []
+    saida = []
+    for campo, novo in (args or {}).items():
+        de, para = _valor_de_agora(f, p, p.args.get(campo)), _valor_de_agora(f, p, novo)
+        if campo not in p.args or de != para:
+            saida.append({"campo": campo, "de": de, "para": para})
+    return saida
+
+
+def alvo_da_decisao(f: Fluxo) -> dict[str, Any]:
+    """De que falha se está falando: o fluxo, o passo e a tentativa. O nome do passo vai junto, para o cartão."""
+    p = f.passos[f.atual] if f.atual < len(f.passos) else None
+    return {"fluxo": f.nome, "passo": p.id if p else "", "operacao": p.op.replace("_", " ") if p else "",
+            "tentativa": p.tentativas if p else 0, "id": f.id}
+
+
+def ainda_vale(alvo: Any) -> bool:
+    """O fluxo parado agora é o MESMO, no mesmo passo e na mesma tentativa? (2026-12-24, IA-8: um "pular" pedido para o
+    passo que falhou valia dias depois para o seguinte.)"""
+    f = em_aberto()
+    if f is None or not isinstance(alvo, dict):
+        return False
+    agora = alvo_da_decisao(f)
+    return all(alvo.get(k) == agora[k] for k in ("id", "passo", "tentativa"))
+
+
+def na_tela(f: Fluxo | None) -> dict[str, Any] | None:
+    """O fluxo como a janela o recebe. ⚠️ Só as regras do cartão de Confirmar ficam legíveis aqui: o texto das
+    perguntas volta com a resposta e tem de voltar igual."""
+    if f is None:
+        return None
+    from .legivel import visivel
+    d = f.como_dicionario()
+    for p in d["passos"]:
+        c = p["saida"].get("confirmar") if isinstance(p.get("saida"), dict) else None
+        if isinstance(c, dict):
+            for k in ("regras", "nao_se_sabe", "memoria"):
+                if k in c:
+                    c[k] = visivel(c[k])
+    return d
 
 
 def decidir(acao: str, args: dict[str, Any] | None = None) -> Fluxo:

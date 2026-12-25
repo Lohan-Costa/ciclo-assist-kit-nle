@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import subprocess
 import threading
 from fractions import Fraction
@@ -48,6 +49,14 @@ log = logging.getLogger("cicloassist.midia.timecode")
 #: as mídias, como a `sondagem.json`: são 11 bytes por mídia, e um por pasta multiplicaria
 #: a travessia de diretório por nada.
 ARQUIVO = "timecodes.json"
+
+#: Prefixo da marca "este `""` foi lido do arquivo". ⚠️ Uma chave a mais no mesmo arquivo, e
+#: não outro formato: uma versão anterior do app continua lendo tudo e ignora a marca.
+CONFERIDO = "conferido:"
+
+#: Arquivo que está lá e o ffprobe não leu: não se guarda no disco (pode ser passageiro), e
+#: também não se paga um ffprobe a cada busca — vale até o serviço reiniciar.
+_sem_resposta: set[str] = set()
 
 _trava = threading.Lock()
 _lido: dict[str, str] | None = None
@@ -72,12 +81,15 @@ def esquecer() -> None:
     global _lido
     with _trava:
         _lido = None
+        _sem_resposta.clear()
 
 
-def _guardar(chave: str, tc: str) -> None:
+def _guardar(chave: str, tc: str, conferido: bool = False) -> None:
     dados = _ler_tudo()
     with _trava:
         dados[chave] = tc
+        if conferido:
+            dados[CONFERIDO + chave] = "sim"
         copia = dict(dados)
     try:
         _cache.escrever_atomico(_cache.raiz() / ARQUIVO,
@@ -92,27 +104,42 @@ def do_master(midia: "_cache.Midia") -> str:
 
     ⚠️ Guardado para sempre: o TC de fonte de um arquivo não muda. `""` também é guardado —
     material sem TC não pode custar um ffprobe por busca.
+
+    ⛔ 2026-12-24: mas só quando o ffprobe LEU o arquivo. O volume desligado na hora da
+    busca gravava `""`, e o master ficava sem TC para sempre. Os `""` de antes não dizem
+    qual dos dois casos são: cada um é perguntado de novo UMA vez, quando o arquivo está
+    acessível, e aí ganha a marca `CONFERIDO`.
     """
     guardados = _ler_tudo()
-    if midia.chave in guardados:
-        return guardados[midia.chave]
+    tc = guardados.get(midia.chave, "")
+    if tc or CONFERIDO + midia.chave in guardados or midia.chave in _sem_resposta:
+        return tc
 
-    tc = _perguntar_ao_ffprobe(midia)
-    _guardar(midia.chave, tc)
+    tc, respondeu = _perguntar_ao_ffprobe(midia)
+    if tc:
+        _guardar(midia.chave, tc)
+    elif respondeu:
+        _guardar(midia.chave, "", conferido=True)
     return tc
 
 
-def _perguntar_ao_ffprobe(midia: "_cache.Midia") -> str:
+def _perguntar_ao_ffprobe(midia: "_cache.Midia") -> tuple[str, bool]:
+    """`(tc, respondeu)`. `respondeu` é: todo arquivo olhado estava lá e foi lido."""
     arquivos = midia.manifesto().get("arquivos") or []
     if not arquivos:
-        return ""
+        return "", False
     try:
         ffprobe = _binarios.achar("ffprobe")
     except Exception:  # noqa: BLE001 — sem ffprobe a linha fica sem TC, e só
         log.debug("sem ffprobe para ler o timecode", exc_info=True)
-        return ""
+        return "", False
 
+    respondeu = True
     for caminho in arquivos[:3]:
+        if not os.path.isfile(str(caminho)):
+            # Volume desligado: não custa um ffprobe, e não é resposta.
+            respondeu = False
+            continue
         try:
             r = subprocess.run(
                 [ffprobe, "-v", "error", "-show_entries", "stream_tags=timecode",
@@ -121,11 +148,16 @@ def _perguntar_ao_ffprobe(midia: "_cache.Midia") -> str:
             )
         except (OSError, subprocess.SubprocessError):
             log.debug("ffprobe falhou em %s", caminho, exc_info=True)
+            _sem_resposta.add(midia.chave)
+            respondeu = False
             continue
         for linha in (r.stdout or "").split():
             if e_timecode(linha):
-                return linha
-    return ""
+                return linha, True
+        if r.returncode != 0:
+            _sem_resposta.add(midia.chave)
+            respondeu = False
+    return "", respondeu
 
 
 def e_timecode(texto: str) -> bool:

@@ -28,6 +28,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import sys
 import unicodedata
 
 from ... import premiere_app as _premiere
@@ -104,7 +105,7 @@ def _conferir(programa: str = "resolve", projeto: str = "", formato: str = "", v
                     "existir, é criado ali.")
         if not os.path.isdir(os.path.dirname(projeto)):
             return f"A pasta do projeto não existe: {os.path.dirname(projeto)}"
-    if programa == "media_composer":
+    if programa == "media_composer" and sys.platform != "darwin":
         if formato:
             try:
                 _mc.grupo_do_formato(formato)
@@ -128,7 +129,8 @@ _COMO = {"ja_aberto": "já estava aberto", "aberto": "aberto", "criado": "criado
         "outro num fluxo. programa: resolve (projeto = nome) · premiere (projeto = caminho completo "
         "do .prproj; sem versao, o Premiere MAIS NOVO de produção; versao 'beta' só se o editor pediu o beta) · media_composer (projeto = nome; para CRIAR, passe formato no padrão do MC, "
         "ex. '1080p/25', tirado da resolução e da taxa da mídia que vai entrar). No Media Composer "
-        "é o piloto que opera a tela (~1 min, alguns centavos); com OUTRO projeto aberto, ele o "
+        "é o piloto que opera a tela (~1 min, alguns centavos; tela nova ele olha de perto e aprende); se a resposta trouxer "
+        "pergunta_ao_editor, pergunte ao editor e chame de novo com resposta_ao_aviso; com OUTRO projeto aberto, ele o "
         "fecha antes. ⛔ Só chame se o EDITOR nomeou o programa na conversa; se ele não disse qual, "
         "PERGUNTE — mesmo com o modo automático ligado; não deduza pelo tipo do arquivo."
     ),
@@ -142,6 +144,8 @@ _COMO = {"ja_aberto": "já estava aberto", "aberto": "aberto", "criado": "criado
                        "description": "Só Premiere, e só se o editor pediu uma versão: o ano (ex. '2023') ou 'beta'. Vazio = a mais nova de produção."},
             "formato": {"type": "string",
                         "description": "Só Media Composer, e só para CRIAR: '1080p/25', '1080p/23.976', '1080i/50', '720p/50'…"},
+            "resposta_ao_aviso": {"type": "string",
+                                  "description": "Só Media Composer, e só quando uma chamada anterior devolveu uma PERGUNTA sobre uma janela nova: o texto exato do botão que o EDITOR escolheu. Nunca escolha por ele."},
         },
         "required": ["programa", "projeto"],
     },
@@ -150,12 +154,12 @@ _COMO = {"ja_aberto": "já estava aberto", "aberto": "aberto", "criado": "criado
     nles=AMBOS,
 )
 def abrir_programa(programa: str = "resolve", projeto: str = "", formato: str = "",
-                   versao: str = "") -> dict[str, object]:
+                   versao: str = "", resposta_ao_aviso: str = "") -> dict[str, object]:
     marca = _falhas.agora()
-    return _com_falhas(_abrir(programa, projeto, formato, versao), programa, marca)
+    return _com_falhas(_abrir(programa, projeto, formato, versao, resposta_ao_aviso), programa, marca)
 
 
-def _abrir(programa: str, projeto: str, formato: str, versao: str) -> dict[str, object]:
+def _abrir(programa: str, projeto: str, formato: str, versao: str, resposta_ao_aviso: str = "") -> dict[str, object]:
     projeto = (projeto or "").strip()
     try:
         if programa == "resolve":
@@ -175,15 +179,21 @@ def _abrir(programa: str, projeto: str, formato: str, versao: str) -> dict[str, 
             return {"programa": "Premiere Pro (Beta)" if _premiere.e_beta(versao) else "Premiere Pro",
                     "situacao": "já estava aberto" if a["ja_estava"] else f"aberto em {a['segundos']} s",
                     "projeto": a["caminho"], "projeto_foi": _COMO.get(a["como"], a["como"]),
-                    "agora": "O Premiere está com o projeto aberto. Siga o pedido do editor."}
+                    **({"avisos_na_abertura": a["avisos"]} if a.get("avisos") else {}),
+                    "agora": "O Premiere está com o projeto aberto. Siga o pedido do editor."
+                             + (" Conte ao editor o que foi respondido nos avisos." if a.get("avisos") else "")}
         if programa == "media_composer":
-            a = _mc.abrir(projeto, formato, relatar=_contando)
+            a = _mc.abrir(projeto, formato, relatar=_contando, resposta_ao_aviso=resposta_ao_aviso)
             return {"programa": "Media Composer", "situacao": f"pronto em {a['segundos']} s",
                     "projeto": projeto, "projeto_foi": _COMO.get(a["como"], a["como"]),
                     "piloto": {"custo_usd": a.get("custo_usd"), "passos": a.get("passos"), **({"agente_do_piloto": a["agente_do_piloto"]} if a.get("agente_do_piloto") else {})},
                     "agora": f"O Media Composer está com o projeto '{projeto}' aberto. Siga o pedido do editor."}
     except (_resolve.ResolveIndisponivel, _premiere.PremiereNaoAbre, _mc.McNaoAbre) as e:
         log.warning("abrir_programa(%s, %r) falhou: %s", programa, projeto, e)
+        causa = e.__cause__
+        if causa is not None and type(causa).__name__ == "PerguntaAoEditor":
+            # ⭐ não é recusa: a tela pede uma decisão do editor; com ela, a mesma chamada segue (autor, 2026-12-08)
+            return {"pergunta_ao_editor": str(e), "agora": "Pergunte ao editor e chame de novo com a resposta dele."}
         return {"erro": str(e)}
     return {"erro": f"programa desconhecido: {programa}"}
 

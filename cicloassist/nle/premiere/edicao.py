@@ -90,6 +90,11 @@ def leitura(nome: Any, sid: str, fps: Fraction, total: int, pedacos: list[dict[s
     """A resposta do `ler_timeline` — a MESMA forma nas duas vias (MCP e ponte CEP)."""
     q_de = _tc.para_quadros(de, fps) if de else 0
     q_ate = _tc.para_quadros(ate, fps) if ate else None
+    # ⛔ "1:00" ou "00:00:01" viravam None: em `de` derrubava com TypeError, em `ate` lia a timeline INTEIRA como se
+    #   fosse o trecho pedido (2026-12-24).
+    for campo, texto, q in (("de", de, q_de), ("ate", ate, q_ate)):
+        if texto and q is None:
+            raise EdicaoRecusada(f"'{campo}' = {texto!r} não é um timecode: use HH:MM:SS:FF (ex.: 00:01:10:05)")
     so = {t.upper() for t in trilhas or []}
     por_trilha: dict[str, list] = {}
     for p in sorted(pedacos, key=lambda p: (p["tipo"] != "video", p["trilha"], p["ini"])):
@@ -197,13 +202,17 @@ def editar(ref: str, operacoes: list[dict[str, Any]], nome_da_copia: str = "") -
     ops = _validar(operacoes, fps)
     original = _pedacos(pid, item["itemId"], fps)
     nome = nome_da_copia or f"{item.get('name')} - editada"
+    # ⛔⛔ A cópia se acha pelo id que NÃO existia antes, nunca pelo nome (2026-12-24): numa segunda edição da mesma
+    #   sequência, o nome achava a cópia ANTERIOR — a do trabalho do editor —, editava nela e, reprovada, APAGAVA.
+    antes = {i["itemId"] for i in G.itens_do_projeto(pid)}
     M.chamar("moveOrCopyProjectItems", {"agentProjectId": pid, "items": [
         {"itemId": item["itemId"], "copy": True, "name": nome}]})
-    copia = next((i for i in G.itens_do_projeto(pid) if i.get("type") == "sequence" and i.get("name") == nome
-                  and i["itemId"] != item["itemId"]), None)
-    if not copia:
-        raise EdicaoRecusada(f"o Premiere não criou a cópia {nome!r}")
-    sid = copia["itemId"]
+    novas = [i for i in G.itens_do_projeto(pid) if i.get("type") == "sequence" and i["itemId"] not in antes]
+    if len(novas) != 1:
+        raise EdicaoRecusada(f"o Premiere não criou a cópia {nome!r}" if not novas else
+                             f"apareceram {len(novas)} sequências novas ao copiar, e não sei qual é a minha: não editei "
+                             "nem apaguei nenhuma")
+    sid = novas[0]["itemId"]
     deu_certo = False
     try:
         # ⭐ Da ÚLTIMA posição para a primeira: os timecodes são da timeline ORIGINAL, e assim uma
@@ -240,7 +249,7 @@ def editar(ref: str, operacoes: list[dict[str, Any]], nome_da_copia: str = "") -
 def resposta(nome: str, sid: str, n_ops: int, original: Any, conferidos: int) -> dict[str, Any]:
     return {"ok": True, "copia": nome, "id": sid, "operacoes": n_ops, "original": original,
             # ⛔ Só o que a prova CONFERIU: pedaço cortado pela edição não conta como conferido.
-            "prova": (f"{conferidos} pedaço(s) que a edição não toca, conferidos na cópia" if conferidos else
+            "prova": (f"{conferidos} pedaço(s) conferidos na cópia (os que a edição não toca e os inseridos)" if conferidos else
                       "todos os pedaços da original foram tocados pela edição: não sobrou o que provar; "
                       "confira a cópia no play")}
 
@@ -273,14 +282,17 @@ def _inserir(pid: str, sid: str, fps: Fraction, o: dict[str, Any]) -> None:
             G._garantir_trilhas(pid, sid, "audio", precisa_a)
         if precisa_v:
             G._garantir_trilhas(pid, sid, "video", precisa_v)
-        M.chamar("moveOrCopyTrackItems", {"agentProjectId": pid, "sequenceId": fonte, "items": copiar})
+        r = M.chamar("moveOrCopyTrackItems", {"agentProjectId": pid, "sequenceId": fonte, "items": copiar})
+        if (r or {}).get("errorCount"):
+            raise EdicaoRecusada(f"operação {o['n']}: o Premiere recusou pôr o clipe na timeline: {str(r)[:300]}")
     finally:
         M.chamar("deleteProjectItems", {"agentProjectId": pid, "itemIds": [fonte]})
 
 
 def _provar(original: list[dict], copia: list[dict], ops: list[dict]) -> tuple[list[str], int]:
     """Todo pedaço da original INTEIRO fora das regiões editadas reaparece, deslocado do que as
-    operações ANTES dele somaram (abrir/inserir empurram, extrair puxa)."""
+    operações ANTES dele somaram (abrir/inserir empurram, extrair puxa) — e todo pedaço que se mandou INSERIR está
+    lá, na trilha, no quadro, com a entrada e a duração pedidas (2026-12-24: um buraco no lugar dele passava)."""
     def deslocamento(q: int) -> int | None:
         d = 0
         for o in ops:
@@ -317,4 +329,28 @@ def _provar(original: list[dict], copia: list[dict], ops: list[dict]) -> tuple[l
             conferidos += 1
         else:
             falhas.append(f"{_rotulo(p['tipo'], p['trilha'])} {p['clipe']} (em {p['ini']}) não está em {p['ini'] + d}")
+
+    # ⚠️ Sem comparar o nome: o pedido traz id, caminho ou nome do item, e o da timeline pode ser outro.
+    for n, o in enumerate(ops):
+        if o["tipo"] != "inserir":
+            continue
+        lugar = o["pos"]
+        for m, x in enumerate(ops):
+            if x["tipo"] == "extrair":
+                lugar -= x["dur"] if x["pos"] + x["dur"] <= o["pos"] else 0
+            elif x["pos"] < o["pos"] or (x["pos"] == o["pos"] and m > n):   # no mesmo ponto, a de depois empurra
+                lugar += x["dur"]
+        for rotulo in ([o["imagem_em"]] if o["imagem_em"] else []) + list(o["som_em"]):
+            tipo, trilha = _indice(rotulo)
+            achado = next((p for p in sobra if p[:2] == (tipo, trilha)
+                           and p[3:] == (lugar, o["in_no_clipe"], o["dur"])), None)
+            if achado:
+                sobra.remove(achado)
+                conferidos += 1
+            else:
+                perto = next((p for p in sobra if p[:2] == (tipo, trilha) and p[3] == lugar), None)
+                falhas.append(f"operação {o['n']}: o clipe {o['clipe']!r} não entrou em {rotulo} no quadro {lugar} com "
+                              f"{o['dur']} quadros a partir do {o['in_no_clipe']}"
+                              + (f" (veio com {perto[5]} a partir do {perto[4]}: o clipe acaba antes?)" if perto else
+                                 " (a trilha ficou sem ele: trilha travada, ou o clipe não tem esse canal?)"))
     return falhas, conferidos

@@ -24,7 +24,9 @@ function pintarEstado(e) {
   fato("prPonte", p.situacao === "instalada",
        p.situacao === "instalada" ? "A ponte instalada é a desta versão do app."
        : p.situacao === "ausente" ? "A ponte não está instalada neste computador."
-       : "A ponte instalada é de outra versão do app.");
+       // ⛔ O loader antigo navega sem conferir quem atende a porta (CAD-1, 2026-12-24): atualizar é segurança.
+       : "A ponte instalada é de outra versão do app. Ela continua funcionando, mas pode não conferir se quem "
+         + "responde é mesmo o Ciclo Assist. Atualize, depois feche e abra o Premiere.");
   fato("prDepuracao", !!p.modo_depuracao, p.modo_depuracao
        ? "O Premiere aceita extensões sem assinatura (modo de desenvolvedor do CEP ligado)."
        : "O modo de desenvolvedor do CEP está desligado: sem ele o Premiere recusa a ponte, sem avisar.");
@@ -58,6 +60,7 @@ function pintarConexao(c) {
   var d = (c && c.detalhe) || {};
   fato("prConexao", !!(c && c.premiere), c && c.premiere
        ? "Conectada agora: Premiere Pro" + rotulo(d.premiere) + "."
+       : c && c.ponte_recusou ? c.ponte_recusou
        : "Sem conexão agora — o Premiere está fechado, ou foi aberto antes da ponte ser instalada (feche e abra).");
   fato("mcConexao", !!(c && c.avid), c && c.avid ? "Conectado agora: Media Composer" + rotulo(d.avid) + "."
        : "O Media Composer não está aberto.");

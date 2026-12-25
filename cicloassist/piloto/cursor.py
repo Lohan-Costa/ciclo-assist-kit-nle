@@ -15,6 +15,10 @@ Como:
 - `clicar(x, y)` leva o cursor até o ponto (e espera chegar) e mostra um ANEL na ponta: quem chama faz a ação DEPOIS —
   a ação acompanha o cursor, inclusive a que é por MENSAGEM e não mexe no mouse do editor.
 - Parado por `APAGA_S`, ele desvanece; a thread sai depois de `SAI_S` (e volta no próximo uso).
+- ⛔ O gesto que PASSOU não toca (autor, 2026-12-24: "o mouse só aparece e vai pra posição depois, quando a tela de
+  carregamento já está subindo"). MEDIDO: o cursor levava 5,7 s para nascer (a seta redesenhada em cada quadro do anel) e
+  o clique só espera `ESPERA_S`. Agora o desenho é feito uma vez por processo, `aquecer()` o prepara antes da operação, e o
+  gesto cujo clique já saiu é descartado.
 - ⛔⛔ O callback da janela vive no MÓDULO (a lição da `borda.py`, 2026-11-04: o serviço caiu com `0xc0000005` porque a
   classe ficava apontando o callback de uma instância morta).
 
@@ -23,6 +27,7 @@ Como:
 
 from __future__ import annotations
 
+import functools
 import logging
 import math
 import os
@@ -41,6 +46,7 @@ ANEL = (0x5E, 0xE0, 0xCF)          # --on-dark-accent: o anel do clique (aparece
 ROTULO = "Ciclo Assist"
 QUADROS_S = 60
 APAGA_S = 2.5                      # parado tanto tempo, ele desvanece
+ESPERA_S = 2.0                     # quanto o clique espera o cursor chegar
 SAI_S = 30.0                       # apagado tanto tempo, a thread sai
 PONTA = (26, 26)                   # onde fica a ponta da seta dentro da imagem (sobra para o anel)
 TAMANHO = (200, 96)
@@ -101,15 +107,22 @@ def _subir() -> None:
         _thread.start()
 
 
+def aquecer() -> None:
+    """Prepara o cursor (sem mostrar nada) numa thread: quem vai pilotar chama no começo, bem antes do 1º clique."""
+    if ligado():
+        _subir()
+
+
 def ir(x: int, y: int, esperar: bool = True, anel: bool = False) -> None:
     """Leva o cursor do Assist até (x, y) DE TELA. `esperar`: só volta quando ele chegou (a ação vem depois)."""
     if not ligado():
         return
     _subir()
-    pronto = threading.Event()
-    _fila.put(("ir", int(x), int(y), anel, pronto))
-    if esperar:
-        pronto.wait(2.0)
+    pronto, passou = threading.Event(), threading.Event()
+    _fila.put(("ir", int(x), int(y), anel, pronto, passou))
+    if esperar and not pronto.wait(ESPERA_S):
+        passou.set()                       # a ação sai agora: mostrar o cursor indo até lá depois seria mentira
+        log.info("o cursor não chegou a tempo em (%d, %d): o gesto sai sem ele", x, y)
 
 
 def clicar(x: int, y: int) -> None:
@@ -180,14 +193,21 @@ def _borrar(a, r: int):
     return (c[k:, k:] - c[:-k, k:] - c[k:, :-k] + c[:-k, :-k]) / (k * k)
 
 
-def desenhar(texto_alfa=None, anel: float = 0.0):
-    """A imagem BGRA PRÉ-MULTIPLICADA (uint8, `TAMANHO`) do cursor; `anel` 0–1 = o anel do clique crescendo."""
+@functools.lru_cache(maxsize=1)
+def _camadas():
+    """(contorno, miolo, sombra) da seta: a parte CARA do desenho, igual em todos os quadros. Só leitura."""
     import numpy as np
     s = 4
     seta_g = _seta(s).astype(np.float32)
     contorno = _reduzir(_dilatar(seta_g, 2 * s), s)                   # ~2 px de branco em volta
     miolo = _reduzir(seta_g, s)
-    sombra = _borrar(np.roll(np.roll(contorno, 2, 0), 1, 1), 3) * 0.45
+    return contorno, miolo, _borrar(np.roll(np.roll(contorno, 2, 0), 1, 1), 3) * 0.45
+
+
+def desenhar(texto_alfa=None, anel: float = 0.0):
+    """A imagem BGRA PRÉ-MULTIPLICADA (uint8, `TAMANHO`) do cursor; `anel` 0–1 = o anel do clique crescendo."""
+    import numpy as np
+    contorno, miolo, sombra = _camadas()
     h, w = miolo.shape
     cor = np.zeros((h, w, 3), np.float32)
     alfa = np.zeros((h, w), np.float32)
@@ -347,6 +367,20 @@ if sys.platform == "win32":
         _u.ReleaseDC(None, dc_t)
         return cob[: max(th, 1), : max(tw, 1)].copy()
 
+    @functools.lru_cache(maxsize=1)
+    def _quadros() -> dict:
+        """Todos os quadros, uma vez por processo: a thread sai depois de `SAI_S` e a volta não redesenha nada."""
+        try:
+            txt = _texto_alfa()
+        except Exception:  # noqa: BLE001 — sem o texto, só a seta
+            txt = None
+        quadros = {k: desenhar(txt, anel=k / 8) for k in range(0, 9)}
+        # a ENTRADA: ampliando com um leve passo além, e a opacidade subindo junto (a saída toca ao contrário)
+        n = QUADROS_DE_ENTRADA
+        for i in range(1, n + 1):
+            quadros[("e", i)] = escalar(quadros[0], entrar_escala(i / n), min(1.0, 1.6 * i / n))
+        return quadros
+
     class _Cursor:
         def __init__(self) -> None:
             self.inst = _k.GetModuleHandleW(None)
@@ -356,15 +390,7 @@ if sys.platform == "win32":
             self.hwnd = _u.CreateWindowExW(_WS_EX, _CLASSE_NOME, "Ciclo Assist — cursor", 0x80000000,
                                            0, 0, TAMANHO[0], TAMANHO[1], None, None, self.inst, None)
             _u.SetWindowDisplayAffinity(self.hwnd, 0x11)    # WDA_EXCLUDEFROMCAPTURE: fora das fotos
-            try:
-                self.txt = _texto_alfa()
-            except Exception:  # noqa: BLE001 — sem o texto, só a seta
-                self.txt = None
-            self.quadros = {k: desenhar(self.txt, anel=k / 8) for k in range(0, 9)}
-            # a ENTRADA: ampliando com um leve passo além, e a opacidade subindo junto (a saída toca ao contrário)
-            n = QUADROS_DE_ENTRADA
-            for i in range(1, n + 1):
-                self.quadros[("e", i)] = escalar(self.quadros[0], entrar_escala(i / n), min(1.0, 1.6 * i / n))
+            self.quadros = _quadros()
             self.pos: tuple[int, int] | None = None
             self.visivel = False
             self.alfa = 0
@@ -412,12 +438,13 @@ if sys.platform == "win32":
                     self._por(("e", i), *self.pos, 255)
                     time.sleep(1 / QUADROS_S)
                 self.alfa = 255
-            passo = 1.0 / QUADROS_S
-            for p in trajeto(self.pos, (x, y)):
-                t = time.monotonic()
-                self._por(0, p[0], p[1], 255)
+            pontos, inicio, i = trajeto(self.pos, (x, y)), time.monotonic(), 0
+            while i < len(pontos):                       # pelo RELÓGIO: com a máquina ocupada pula quadros, não atrasa
+                self._por(0, *pontos[i], 255)
                 self._bombear()
-                time.sleep(max(0.0, passo - (time.monotonic() - t)))
+                proximo = max(i + 1, int((time.monotonic() - inicio) * QUADROS_S))
+                time.sleep(max(0.0, inicio + proximo / QUADROS_S - time.monotonic()))
+                i = proximo
             self.pos = (x, y)
             self._por(0, x, y, 255)
             if anel:
@@ -453,7 +480,8 @@ if sys.platform == "win32":
                         continue
                     if cmd[0] == "ir":
                         try:
-                            self._ir(cmd[1], cmd[2], cmd[3])
+                            if not cmd[5].is_set():
+                                self._ir(cmd[1], cmd[2], cmd[3])
                         finally:
                             cmd[4].set()
                     elif cmd[0] == "esconder":

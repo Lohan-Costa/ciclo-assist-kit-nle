@@ -9,7 +9,7 @@ Como:
 - Cada janela VISÍVEL do MC que não é a principal nem a Select Project é fotografada pelo `PrintWindow` (vale COBERTA por
   outra janela, sem foco) e comparada com o catálogo (`avisos_do_mc/catalogo.json` + a foto de referência `.npy`, em
   cinza): o título igual, a mesma proporção, uma escala de monitor (0,75–1,34) e a diferença média abaixo do limite,
-  sem a barra de título.
+  sem a barra de título. O que leva CLIQUE precisa também ter o mesmo desenho de letras e botões (`semelhanca`).
 - A resposta é um CLIQUE POR MENSAGEM no ponto do catálogo (fração da janela): não precisa de foco nem mexe no cursor.
   MEDIDO (2026-11-30, MC 24.6 Ultimate, Windows, trial): Continue do trial, OK da licença e "Don't warn me again" do
   teclado responderam assim com o terminal por cima; a Select Project chegou em 26 s. Não sumiu em 3 s: foco e o clique
@@ -166,6 +166,40 @@ def diferenca(img: np.ndarray, ref: np.ndarray) -> float | None:
     return float(np.abs(a[corte:] - ref[corte:].astype(np.int16)).mean())
 
 
+#: o mínimo de `semelhanca` para um aviso que leva clique (medido abaixo)
+TRACO = 0.65
+
+
+def _media(a: np.ndarray, raio: int) -> np.ndarray:
+    """A média de cada ponto com os vizinhos até `raio` (borda repetida)."""
+    k, b = 2 * raio + 1, np.pad(a.astype(np.float64), raio, mode="edge")
+    for eixo in (0, 1):
+        c = np.cumsum(b, axis=eixo)
+        c = np.concatenate([np.zeros_like(np.take(c, [0], eixo)), c], eixo)
+        n = c.shape[eixo]
+        b = (np.take(c, range(k, n), eixo) - np.take(c, range(0, n - k), eixo)) / k
+    return b
+
+
+def semelhanca(img: np.ndarray, ref: np.ndarray) -> float:
+    """Correlação (−1 a 1) só do DESENHO (letras, ícones, botões), sem o fundo nem a barra de título.
+
+    ⛔ A diferença média sozinha se engana entre avisos pequenos e escuros: "Effect does not apply" passava por "Leave the
+    application?". MEDIDO (2026-12-24, 619 fotos reais, ESTE redimensionamento): o mesmo aviso, 0,80–1,00 (o piso é o
+    Leave a 125 %); aquele engano, 0,44; os outros pares, até 0,25. ⚠️ O piloto da família redimensiona melhor e usa 0,85."""
+    corte = int(ref.shape[0] * BARRA_DE_TITULO)
+    def traco(a: np.ndarray) -> np.ndarray:
+        a = a[corte:].astype(np.float64)
+        t = _media(np.abs(a - _media(a, 12)), 2)
+        return t - t.mean()
+    y = traco(ref)
+    if float(np.abs(y).max()) < 1e-6:
+        return 1.0                                      # a referência não tem desenho: só a média pode dizer
+    x = traco(_no_tamanho(img, ref.shape[1], ref.shape[0]))
+    norma = float(np.sqrt((x * x).sum() * (y * y).sum()))
+    return float((x * y).sum()) / norma if norma > 1e-6 else 0.0
+
+
 def reconhecer(img: np.ndarray, titulo: str, entradas: list[Entrada], contexto: str = "") -> Entrada | None:
     melhor, nota = None, 1e9
     for e in entradas:
@@ -178,6 +212,9 @@ def reconhecer(img: np.ndarray, titulo: str, entradas: list[Entrada], contexto: 
             continue
         d = diferenca(img, ref)
         if d is not None and d < e.limite and d < nota:
+            # quem só espera ou só avisa (barra, decisão) tem texto que muda e não clica: vale a diferença média
+            if e.clique is not None and semelhanca(img, ref) < TRACO:
+                continue
             melhor, nota = e, d
     return melhor
 
@@ -190,7 +227,7 @@ def _candidatas() -> list[tuple[int, str, tuple[int, int, int, int]]]:
     out = []
     for h, t, r in _janela.janelas(EXE):
         w, a = r[2] - r[0], r[3] - r[1]
-        if w < 100 or a < 60 or t.strip() in NAO_SAO_AVISO or _janela.e_popup(h):
+        if w < 100 or a < 60 or t.strip() in NAO_SAO_AVISO or _janela.e_painel(t) or _janela.e_popup(h):
             continue
         if not _janela.aviso(r) and t.strip() != "Avid Media Composer Activation":
             continue                                   # janela grande = de trabalho (a principal, o Composer…)
@@ -198,7 +235,28 @@ def _candidatas() -> list[tuple[int, str, tuple[int, int, int, int]]]:
     return out
 
 
+def _e_barra(titulo: str, r: tuple[int, int, int, int]) -> bool:
+    """A barra de carregar do MC tem o MESMO título do aviso de teclado ("AvidMediaComposer"); a forma separa: barra
+    402×125 (3,2:1), aviso 518×190 (2,7:1) — `abrir._forma_de_barra`. ⛔ Com TEXTO ("Reading 'Ciclo Media Settings'",
+    MC 21.12, 2026-12-02) ela passa do filtro de foto vazia e era guardada como aviso DESCONHECIDO a cada abertura."""
+    return titulo.strip() == "AvidMediaComposer" and (r[2] - r[0]) / max(r[3] - r[1], 1) >= 3.0
+
+
 _desconhecidas_guardadas: dict[int, Path | None] = {}
+
+#: há quanto tempo o aviso precisa estar na tela sem ser reconhecido para virar "desconhecido". MEDIDO (2026-12-24, MC
+#: 24.6): em 2 de 6 aberturas o trial foi fotografado antes de terminar de desenhar; 0,4 s depois era reconhecido.
+PERSISTE_S = 1.0
+_sem_nome_desde: dict[int, float] = {}
+
+
+def _persistiu(vistas: set[int]) -> set[int]:
+    """Das janelas sem nome NESTA passada, as que já estão assim há `PERSISTE_S`. A que saiu (sumiu ou foi reconhecida)
+    recomeça do zero: o Windows reusa o número da janela."""
+    agora = time.monotonic()
+    for h in [h for h in _sem_nome_desde if h not in vistas]:
+        del _sem_nome_desde[h]
+    return {h for h in vistas if agora - _sem_nome_desde.setdefault(h, agora) >= PERSISTE_S}
 
 
 def _guardar_desconhecida(hwnd: int, titulo: str, img: np.ndarray) -> Path | None:
@@ -290,12 +348,14 @@ def _responder_start_time(h: int, r: tuple[int, int, int, int], taxa: str, relat
 
 def resolver(contexto: str = "", relatar=None, taxa: str = "") -> list[str]:
     """Uma passada: cada aviso CONHECIDO na tela é respondido (por mensagem; se não sumir, foco e clique de verdade).
-    Devolve as ações feitas (ex. ["trial: Continue"]). O desconhecido MODAL é guardado em foto e fica na tela."""
+    Devolve as ações feitas (ex. ["trial: Continue"]). O desconhecido MODAL que persiste (`PERSISTE_S`) é guardado em
+    foto e fica na tela."""
     if sys.platform != "win32":
         return []
     entradas = catalogo()
     titulos = {e.titulo.strip() for e in entradas} | set(TITULOS_DE_AVISO)
     feitos: list[str] = []
+    sem_nome: dict[int, tuple[str, np.ndarray]] = {}
     for h, t, r in _candidatas():
         if t.strip() not in titulos:
             continue              # painel solto ("Bins.3", "Timeline"…): nem foto — a vigia roda a cada 0,7 s
@@ -304,9 +364,9 @@ def resolver(contexto: str = "", relatar=None, taxa: str = "") -> list[str]:
             continue          # sem foto, ou ainda SEM DESENHO (toda preta: medido na barra de carregar, 2026-11-30)
         e = reconhecer(img, t, entradas, contexto)
         if e is None:
-            if _janela.habilitada(h) and t.strip() in ("Avid Media Composer", "AvidMediaComposer",
+            if not _e_barra(t, r) and _janela.habilitada(h) and t.strip() in ("Avid Media Composer", "AvidMediaComposer",
                                                        "Avid Media Composer Activation"):
-                _guardar_desconhecida(h, t, img)
+                sem_nome[h] = (t, img)
             continue
         if e.especial == "taxa_do_projeto":
             if _responder_start_time(h, r, taxa, relatar):
@@ -332,6 +392,8 @@ def resolver(contexto: str = "", relatar=None, taxa: str = "") -> list[str]:
                 log.warning("o aviso %r continua na tela depois do clique em %s", e.nome, e.acao)
                 continue
         feitos.append(f"{e.nome}: {e.acao}")
+    for h in _persistiu(set(sem_nome)):
+        _guardar_desconhecida(h, *sem_nome[h])
     return feitos
 
 
@@ -372,7 +434,7 @@ def modal_desconhecido(entradas: list[Entrada] | None = None, contexto: str = ""
     if principal and _janela.habilitada(principal):
         return None                                     # nada bloqueando: um painel solto, a barra que só anda
     for h, t, _r in _candidatas():
-        if t.strip() not in TITULOS_DE_AVISO or not _janela.habilitada(h):
+        if t.strip() not in TITULOS_DE_AVISO or not _janela.habilitada(h) or _e_barra(t, _r):
             continue
         img = foto_da_janela(h)
         if img is None or float(img.std()) < 3.0:
@@ -428,6 +490,8 @@ class Vigia:
                     if self.relatar:
                         self.relatar("o Media Composer está mostrando um aviso que o Ciclo Assist não conhece — "
                                      "responda na tela dele", None, d[1])
+                    from ..piloto import leitura as _leitura  # noqa: PLC0415
+                    self.desconhecido["frase"] = _leitura.dizer("Media Composer", foto or "", d[1], self.relatar)
             except maos.Parado:
                 return
             except Exception as e:  # noqa: BLE001 — a vigia nunca derruba a operação

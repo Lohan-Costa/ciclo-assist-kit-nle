@@ -44,14 +44,23 @@ def criar(proj: Projeto, pasta: str | Path, nome: str, identidade: dict, entrou_
     from . import bins
     b = bins.resolver(proj, pasta)
     base = _nome_de_arquivo(nome)
-    for e in (bins.lida(b) or {}).get("entradas", []):
-        d = e.get("dados") or {}
-        if (bool(e.get("oculta")) == oculta and d.get("carta_aberta") == FORMATO and not distinta
-                and d.get("identidade") == identidade and _nome_de_arquivo(d.get("nome") or "") == base):
-            return bins.lugar(b, e["arquivo"], oculta), d
+
+    def a_que_ja_ha(entradas: list[dict]) -> tuple[Path, dict] | None:
+        for e in entradas:
+            d = e.get("dados") or {}
+            if (bool(e.get("oculta")) == oculta and d.get("carta_aberta") == FORMATO and not distinta
+                    and d.get("identidade") == identidade and _nome_de_arquivo(d.get("nome") or "") == base):
+                return bins.lugar(b, e["arquivo"], oculta), d
+        return None
+    ja = a_que_ja_ha((bins.lida(b) or {}).get("entradas", []))
+    if ja:
+        return ja
     dados = {"carta_aberta": FORMATO, "id": uuid.uuid4().hex, "nome": nome,
              "tipo": identidade.get("tipo", ""), "identidade": identidade, "entrou_por": entrou_por}
     with bins.editar(proj, b) as ed:
+        ja = a_que_ja_ha(ed.dados["entradas"])      # de novo, com a bin presa: outro pedido pode tê-la criado agora
+        if ja:
+            return ja
         arq = dados["id"] + SUFIXO if oculta else ed.livre(base, SUFIXO)
         destino = ed.por(arq, dados, oculta)
     return destino, dados
@@ -60,7 +69,7 @@ def criar(proj: Projeto, pasta: str | Path, nome: str, identidade: dict, entrou_
 def ler(caminho: Path) -> dict | None:
     try:
         d = json.loads(Path(caminho).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError, RecursionError):
         return None
     return d if isinstance(d, dict) and d.get("carta_aberta") == FORMATO and d.get("id") else None
 

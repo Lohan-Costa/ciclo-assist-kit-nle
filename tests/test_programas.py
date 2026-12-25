@@ -81,6 +81,8 @@ def test_premiere_pede_o_caminho_do_prproj(turno, monkeypatch, tmp_path):
     assert "não existe" in P._conferir(programa="premiere", projeto=str(tmp_path / "x" / "d.prproj"))
 
 
+@pytest.mark.skipif(__import__("sys").platform == "darwin",
+                    reason="no Mac o formato não medido é achado pela tela e aprendido (abrir_mac, 2026-12-08)")
 def test_mc_recusa_formato_que_nao_conhece_antes_da_tela(turno):
     turno.texto_do_editor = "crie no Media Composer"
     assert "não sei criar" in P._conferir(programa="media_composer", projeto="X", formato="4K/25")
@@ -227,3 +229,9 @@ def test_falhas_ilegiveis_nao_derrubam(turno, monkeypatch):
     monkeypatch.setattr(R, "projeto", lambda nome: {"versao": "19", "projeto": nome, "como": "criado"})
     monkeypatch.setattr(F, "desde", lambda *a, **k: 1 / 0)
     assert P.abrir_programa(programa="resolve", projeto="X")["projeto"] == "X"
+
+
+@pytest.mark.skipif(__import__("sys").platform != "darwin", reason="só o Mac aprende o formato pela tela")
+def test_mac_nao_recusa_formato_nao_medido(turno):
+    turno.texto_do_editor = "crie no Media Composer"
+    assert P._conferir(programa="media_composer", projeto="X", formato="4K/25") == ""

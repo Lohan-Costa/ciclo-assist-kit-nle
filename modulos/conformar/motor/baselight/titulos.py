@@ -84,12 +84,11 @@ def detalhar(tits: list[dict], leitura: dict) -> list[dict]:
     por_ini = {}
     from .entrega import _rate, _tc_quadros
     base, _ = _rate(float(leitura["timeline_fps"]))
-    df = bool(leitura.get("timeline_drop_frame"))
     for seg in leitura["segments"]:
         t = next(((e.get("params") or {}).get("titulo") for e in seg.get("effects") or []
                   if (e.get("params") or {}).get("titulo")), None)
         if t and not seg.get("disabled"):
-            por_ini[(_tc_quadros(seg["timeline_tc_in"], base, df), int(seg.get("track") or 1))] = t["caixas"][0]
+            por_ini[(_tc_quadros(seg["timeline_tc_in"], base, False), int(seg.get("track") or 1))] = t["caixas"][0]
     out = []
     for t in tits:
         cx = por_ini[(t["inicio"], t["trilha"])]

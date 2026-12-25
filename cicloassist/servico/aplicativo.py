@@ -96,19 +96,69 @@ def presente() -> bool:
     return _exe is not None
 
 
+#: ⛔ Recados que só fazem sentido NA ORDEM (2026-12-24, IF-10). Cada um é um processo, e o sistema não promete que o
+#:   primeiro a nascer é o primeiro a entregar: num passo curto o `--espera-fim` chegava antes do `--espera` (1 em 300),
+#:   e a janela de espera ficava presa por cima do NLE.
+_EM_ORDEM = ("--espera", "--espera-fim")
+#: Quanto um recado espera o anterior sair. ⚠️ Curto: um executável preso não pode prender a janela na tela.
+PRAZO_DA_VEZ_S = 3.0
+_trava_da_ordem = threading.Lock()
+_na_fila: list[str] = []
+_ultimo_em_ordem: subprocess.Popen | None = None
+_ordenando = False
+
+
+def _lancar(argumento: str) -> subprocess.Popen:
+    extra = {}
+    if os.name == "nt":
+        extra["creationflags"] = 0x0800_0000  # CREATE_NO_WINDOW
+    return subprocess.Popen([_exe, argumento], stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **extra)
+
+
+def _lancar_na_vez(argumento: str) -> None:
+    """O recado sai já, se o anterior terminou; senão entra na fila de uma thread, e quem chamou segue o trabalho."""
+    global _ultimo_em_ordem, _ordenando
+    with _trava_da_ordem:
+        if not _ordenando and (_ultimo_em_ordem is None or _ultimo_em_ordem.poll() is not None):
+            _ultimo_em_ordem = _lancar(argumento)
+            return
+        _na_fila.append(argumento)
+        if _ordenando:
+            return
+        _ordenando = True
+    threading.Thread(target=_escoar_a_fila, name="recados-em-ordem", daemon=True).start()
+
+
+def _escoar_a_fila() -> None:
+    global _ultimo_em_ordem, _ordenando
+    while True:
+        try:
+            if _ultimo_em_ordem is not None:
+                _ultimo_em_ordem.wait(PRAZO_DA_VEZ_S)
+        except subprocess.TimeoutExpired:
+            log.warning("o recado anterior ao aplicativo não saiu em %.0f s; o próximo vai assim mesmo", PRAZO_DA_VEZ_S)
+        with _trava_da_ordem:
+            if not _na_fila:
+                _ordenando = False
+                return
+            argumento = _na_fila.pop(0)
+            try:
+                _ultimo_em_ordem = _lancar(argumento)
+            except OSError as e:
+                log.warning("não consegui chamar o aplicativo (%s %s): %s", _exe, argumento, e)
+
+
 def chamar(argumento: str) -> dict:
     """Reinvoca o executável com um argumento; o `single_instance` entrega à instância viva.
 
     ⚠️ `Popen` e não `run`: a segunda execução só carrega o recado e morre, e quem decide
-    isso é o outro lado. Esperar por ela penduraria o painel numa decisão que não é nossa."""
+    isso é o outro lado. Esperar por ela penduraria o painel numa decisão que não é nossa.
+    ⭐ Os de `_EM_ORDEM` esperam um pelo outro, numa thread."""
     if not _exe:
         return {"janela": False, "motivo": "sem aplicativo"}
-    extra = {}
-    if os.name == "nt":
-        extra["creationflags"] = 0x0800_0000  # CREATE_NO_WINDOW
     try:
-        subprocess.Popen([_exe, argumento], stdin=subprocess.DEVNULL,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **extra)
+        (_lancar_na_vez if argumento in _EM_ORDEM else _lancar)(argumento)
     except OSError as e:
         log.warning("não consegui chamar o aplicativo (%s %s): %s", _exe, argumento, e)
         return {"janela": False, "motivo": str(e)}
@@ -147,10 +197,25 @@ def app_vivo(pid: int) -> Callable[[], bool] | None:
 
 
 def ocupado() -> bool:
-    """Há trabalho que encerrar agora perderia: um turno do modelo, ou a fila de fundo."""
-    from . import tarefas, turno
+    """Há trabalho que encerrar agora perderia (ver `trabalhos`)."""
+    return bool(trabalhos())
 
-    return turno.atual() is not None or tarefas.ha_tarefa_viva()
+
+def trabalhos() -> list[str]:
+    """O que está em andamento, em frases para o editor: a janela pergunta ao fechar (autor, 2026-12-24: "avisar e
+    deixar eu escolher") e a vigia espera. Um turno do modelo, a fila de fundo (varredura, fluxo), o cartão que o
+    editor aprovou e está rodando, e as operações da Carta."""
+    from . import andamento, pendencias, tarefas, turno
+
+    frases = []
+    if turno.atual() is not None:
+        frases.append("o assistente está respondendo no chat")
+    t = tarefas.atual()
+    if t is not None and t.viva:
+        frases.append(f"em andamento: {t.tipo}" + (f" ({t.alvo})" if t.alvo else ""))
+    frases += [f"em andamento: {p.rotulo or p.ferramenta}" for p in pendencias.para_mostrar() if p.estado == "executando"]
+    frases += [f"Carta Aberta: {titulo}" for titulo in andamento.andando()]
+    return frases
 
 
 def vigiar(pid: int, parar: threading.Event, intervalo_s: float = 2.0,

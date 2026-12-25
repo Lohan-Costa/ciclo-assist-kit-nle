@@ -18,10 +18,13 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import subprocess
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .. import binarios as _binarios
 from ..midia import identidade as _id
 from . import diario, referencias
 from .projeto import Projeto
@@ -59,8 +62,10 @@ def _e_op_atom(arq: Path) -> bool:
     if arq.suffix.lower() != ".mxf":
         return False
     try:
-        r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format_tags=operational_pattern_ul",
-                            "-of", "json", str(arq)], capture_output=True, timeout=30)
+        # `achar`: o app aberto pelo Finder não herda o PATH do terminal, e a OP-Atom passava por mídia inteira (2026-12-24)
+        r = subprocess.run([_binarios.achar("ffprobe") or "ffprobe", "-v", "error",
+                            "-show_entries", "format_tags=operational_pattern_ul",
+                            "-of", "json", "file:" + os.path.abspath(str(arq))], capture_output=True, timeout=30)
         tags = (json.loads(r.stdout or b"{}").get("format") or {}).get("tags") or {}
     except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
         return False
@@ -89,6 +94,14 @@ def _meus_arquivos(formas_da_ref: list[dict]) -> list[Path]:
     """Os arquivos que a referência já tem NESTA máquina e que existem: a base de toda conferência de conteúdo."""
     return [Path(a) for f in formas_da_ref if f.get("maquina") == diario.maquina()
             for a in (f.get("arquivos") or [f.get("arquivo")]) if a and Path(a).exists()]
+
+
+#: ⛔ (2026-12-24) dois pedidos com o mesmo arquivo olhavam a Carta juntos, não achavam nada e criavam DUAS mídias (10 de
+#:   10 rodadas). Quem vai criar relê e cria um por vez. A ordem é esta trava → a da bin, nunca o contrário: ninguém
+#:   chama `_referencia` nem `itens.criar` (que usa esta mesma) segurando uma bin, nem um de dentro do outro. Entre MÁQUINAS a corrida continua possível.
+_CRIANDO = threading.Lock()
+#: {id: o arquivo que a criou}: só vale enquanto o vínculo não está no diário; o conteúdo do homônimo se compara com ele
+_DE_ONDE_NASCEU: dict[str, Path] = {}
 
 
 def _referencia(proj: Projeto, pasta: str, nome: str, ident: dict, entrou_por: dict, conta: Conta,
@@ -131,6 +144,8 @@ def _referencia(proj: Projeto, pasta: str, nome: str, ident: dict, entrou_por: d
         return None
     if existentes and not pela_chave and arquivo is not None:
         meus = _meus_arquivos(diario.formas(proj).get(existentes[0]["id"], []))
+        if not meus and existentes[0]["id"] in _DE_ONDE_NASCEU:
+            meus = [_DE_ONDE_NASCEU[existentes[0]["id"]]]
         if meus and Path(arquivo).resolve() not in {m.resolve() for m in meus}:
             try:
                 medida, piso, fonte = _id._conferir(Path(arquivo), _ident(existentes[0]), meus)
@@ -156,12 +171,19 @@ def _referencia(proj: Projeto, pasta: str, nome: str, ident: dict, entrou_por: d
         else:
             conta.ja_estavam.append(nome)
         return ref
-    if visivel:
-        _, ref = referencias.criar(proj, pasta, nome, ident, entrou_por)
-    else:
-        # ⭐ Entrou só porque um ITEM a usa (o master de um subclipe que o editor mandou): oculta, como o fecho da bin do
-        #    Avid (autor, 2026-11-13). "Mostrar clipes referenciados" a revela.
-        _caminho, ref = referencias.criar(proj, pasta, nome, ident, entrou_por, oculta=True)
+    with _CRIANDO:
+        vistas = {d["id"] for d in refs}
+        chegaram = [d for _, d in referencias.todas(proj) if d["id"] not in vistas]
+        ja = _pela_chave(chegaram, ident) or [
+            d for d in chegaram if _id.e_candidato(_ident(d), {**ident, "nome_da_fonte": ident.get("nome_da_fonte") or nome})]
+        if not ja:
+            # ⭐ Oculta: entrou só porque um ITEM a usa (o master de um subclipe que o editor mandou), como o fecho da bin
+            #    do Avid (autor, 2026-11-13). "Mostrar clipes referenciados" a revela.
+            _caminho, ref = referencias.criar(proj, pasta, nome, ident, entrou_por, oculta=not visivel)
+            if arquivo is not None:
+                _DE_ONDE_NASCEU[ref["id"]] = Path(arquivo)
+    if ja:                                         # nasceu enquanto este pedido olhava: decide de novo, com ela à vista
+        return _referencia(proj, pasta, nome, ident, entrou_por, conta, arquivo, visivel, arquivos)
     conta.novas.append(nome)
     return ref
 
@@ -249,6 +271,8 @@ def _vincular(proj: Projeto, midia: str, forma: str, arquivo: Path, por: str, co
               impressao: bool = True) -> None:
     """`origem`: o porquê de esta ser a cópia que o NLE de origem usa (o fato leva `origem`; a resolução de cada
     máquina a põe na frente, `entrega_premiere._forma_aqui`)."""
+    if forma != "avid" and diario.na_avid_mediafiles(str(arquivo)):
+        forma = "avid"                          # o lugar diz a forma: OP-Atom da Avid MediaFiles (2026-12-10)
     lugar = referencias.onde(arquivo)
     if arquivos:
         lugar["arquivos"] = arquivos            # a OP-Atom: um arquivo por trilha
@@ -421,7 +445,7 @@ def _quadros_e_tc(arquivo: str) -> tuple[int | None, str]:
     try:
         r = subprocess.run([_binarios.achar("ffprobe") or "ffprobe", "-v", "error", "-select_streams", "v:0",
                             "-show_entries", "stream=nb_frames,r_frame_rate,duration:stream_tags=timecode:format_tags=timecode",
-                            "-of", "json", str(arquivo)], capture_output=True, text=True, timeout=30,
+                            "-of", "json", "file:" + os.path.abspath(str(arquivo))], capture_output=True, text=True, timeout=30,
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         d = _json.loads(r.stdout or "{}")
     except (OSError, ValueError, subprocess.TimeoutExpired):

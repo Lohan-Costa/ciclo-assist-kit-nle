@@ -133,7 +133,21 @@ def _ler_exato(fluxo, n: int) -> bytes:
     return b"".join(partes)
 
 
-def _passada(arquivo: Path) -> dict[str, Any]:
+def _quadros_esperados(arquivo: Path, taxa: Fraction | None) -> int:
+    """Quantos quadros o contêiner diz ter; 0 quando não dá para saber.
+
+    ⚠️ DNxHD e ProRes em OP-Atom não dizem (`avg_frame_rate` = `0/0`): aí é a duração vezes
+    a taxa de quem pediu."""
+    from . import identidade as _identidade
+    try:
+        sonda = _identidade.sondar(arquivo)
+        return int(sonda.get("quadros")
+                   or float(sonda.get("duracao_s") or 0) * float(taxa or 0))
+    except (_identidade.IdentidadeErro, OSError):
+        return 0
+
+
+def _passada(arquivo: Path, taxa: Fraction | None = None) -> dict[str, Any]:
     """Uma decodificação: as séries do pixel (em fluxo) e os achados do `scdet`."""
     from .frames import achar_ffmpeg
     w, h = LADO
@@ -223,6 +237,18 @@ def _passada(arquivo: Path) -> dict[str, Any]:
             f"que saiu do ar: {' | '.join(cauda)[-200:]}")
     if n == 0:
         raise DeteccaoFalhou(f"o ffmpeg não leu {arquivo.name}: {' | '.join(cauda)[-300:]}")
+    # ⛔ 2026-12-24: o volume que cai no meio não trava, ele ACABA — o ffmpeg sai com erro e
+    #    a série fica pela metade do mesmo jeito (medido: 100 quadros de 480, gravados como a
+    #    mídia inteira). ⚠️ Sair com erro só no FIM é comum em arquivo bom, e por isso quem
+    #    decide é a conta de quadros, não o código de saída.
+    if proc.returncode:
+        esperados = _quadros_esperados(arquivo, taxa)
+        if n < esperados - max(24, esperados * 0.02):
+            raise DeteccaoFalhou(
+                f"o ffmpeg parou no quadro {n} de {esperados} em {arquivo.name}: "
+                f"{' | '.join(cauda)[-300:]}")
+        log.warning("o ffmpeg saiu com erro em %s depois de %d quadro(s) de %s; aceito",
+                    arquivo.name, n, esperados or "não sei quantos")
     series_D = {}
     for k in ESCALAS:
         arr = np.zeros(n, np.float32)
@@ -307,7 +333,7 @@ def _cortes_do_scdet(achados: list[tuple[float, float]], taxa: Fraction) -> list
 
 def detectar(arquivo: str | Path, taxa: Fraction) -> tuple[list[dict], dict[str, Any]]:
     """As fronteiras de `arquivo` — `[{quadro, fim, tipo, fonte, medida}]` — e as séries."""
-    s = _passada(Path(arquivo))
+    s = _passada(Path(arquivo), taxa)
     pixel = _cortes_do_pixel(s["d1"], s["dz"])
     cortes = sorted(set(pixel))
     for q in _cortes_do_scdet(s["scdet"], taxa):

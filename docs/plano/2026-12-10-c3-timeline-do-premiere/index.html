@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>C3 · a timeline do Premiere na Carta</title>
+<meta name="claude:search" content="Proposta técnica de uma etapa de software de edição de vídeo: levar a sequência do Premiere para um catálogo compartilhado, reaproveitando um leitor que já existe. Mostra o caminho em quatro passos, o que foi medido numa cena de teste, três decisões pendentes com a recomendada e a prova de ida e volta.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@400..700&display=swap">
+<link rel="stylesheet" href="tema.css">
+<style>
+/* VOICE: registro técnico calmo, o do design system do autor.
+   IDEA: a timeline de um NLE — trilhas V e A com os planos da cena medida.
+   PICTURE: a cena 04 desenhada como timeline (V1 com 1 solto + 4 merged, A1–A5).
+   COLOUR and TYPE: as do tema.css (verde-água, âmbar só no contraste; Space Grotesk / Plex).
+   LAYOUT: capa com números, a timeline, o caminho, as decisões, a prova. */
+.tl{display:grid;gap:6px;padding:18px;background:var(--surface-card);border:2px solid var(--line);border-radius:12px}
+.tl .linha{display:grid;grid-template-columns:44px 1fr;gap:8px;align-items:center}
+.tl .rot{font:500 13px var(--mono);color:var(--ink-muted)}
+.tl .faixa{display:flex;gap:3px;height:30px}
+.tl .p{flex:var(--w) 1 0;border-radius:5px;font:500 12px/30px var(--mono);padding:0 8px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.tl .solto{background:var(--teal-tint);border:2px solid var(--teal-line);color:var(--ink)}
+.tl .mg{background:var(--teal-fill,#2a7f77);color:#fff}
+.tl .som{background:var(--teal-tint);border:1px solid var(--teal-line);color:var(--ink-muted)}
+.tl .vazio{border:1px dashed var(--line);color:var(--ink-muted)}
+.tl .leg{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:13px;color:var(--ink-muted);margin-top:6px}
+.tl .leg i{display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-2px;margin-right:6px}
+@media(max-width:600px){.tl .p{font-size:0}}
+</style>
+</head><body>
+
+<header class="capa"><div class="wrap">
+  <p class="eyebrow">Carta Aberta · C3 · proposta de 10/12/2026</p>
+  <h1>A timeline do Premiere entra na Carta pelo leitor que já existe</h1>
+  <div class="barra"></div>
+  <p class="lead">Hoje a sequência comum do Premiere é recusada; a do Media Composer entra. A proposta: ler a timeline com o leitor do Conformar (o da rota Premiere → Avid) e gravá-la <strong>no mesmo formato da timeline do MC</strong>, para que as saídas que já existem sirvam sem mudança.</p>
+  <div class="numeros">
+    <div class="numero"><b>0</b><span>leitor novo</span></div>
+    <div class="numero"><b>30</b><span>segmentos lidos na cena 04</span></div>
+    <div class="numero"><b>4 de 5</b><span>planos são merged</span></div>
+    <div class="numero"><b>3</b><span>decisões pendentes</span></div>
+  </div>
+</div></header>
+
+<main class="wrap">
+
+<section>
+  <div class="cab"><p class="eyebrow">Medido na cena 04</p><h2>O que o leitor do Conformar tira da sequência</h2>
+    <p class="muted"><code>teste import carta.prproj</code>, Premiere 26.0 · 23,976 qps · TC 01:00:00:00 · 1920×1080 · a numeração de trilhas igual à do MC.</p></div>
+  <div class="tl" id="tl"></div>
+  <div class="grade" style="margin-top:16px">
+    <div class="card"><h3>O Motion que não muda nada sai</h3><p>Todo plano traz um Motion <strong>neutro</strong> (escala 1, posição 0). Guardado, ele voltaria como "efeito" no destino.</p></div>
+    <div class="card aviso"><h3>O merged chega achatado</h3><p>O leitor desce até os arquivos e a camada do merged some. Ele já reconhece o merged (<code>eh_merged</code>): basta anotar a passagem. É a Decisão 1.</p></div>
+    <div class="card"><h3>O que esta cena não prova</h3><p>Ela não tem transição, velocidade nem volume. A prova desses vem de outra sequência, depois.</p></div>
+  </div>
+</section>
+
+<section>
+  <div class="cab"><p class="eyebrow">O caminho</p><h2>Quatro passos, três deles já existem</h2></div>
+  <div class="provas" id="caminho"></div>
+</section>
+
+<section>
+  <div class="cab"><p class="eyebrow">Decisões pendentes</p><h2>Três respostas antes do código</h2></div>
+  <div class="grade">
+    <div class="card acao"><span class="selo">1</span><h3>O merged na timeline</h3>
+      <p><strong>A (recomendada):</strong> o plano aponta para o sincronizado que a Carta já tem, como o subclipe do MC aponta para o item dele. A volta ao Premiere refaz o merged, e o MC recebe o sincronizado.</p>
+      <p><strong>B:</strong> achatado nos arquivos. É mais simples, mas a volta chega com vídeo e som soltos.</p></div>
+    <div class="card acao"><span class="selo">2</span><h3>O que vai além dos cortes</h3>
+      <p><strong>Recomendada:</strong> tudo o que o leitor já lê: velocidade, transições, volume e ganho, o enquadramento quando muda algo e os efeitos guardados como dado. É a regra "guardar tudo" da timeline do MC (13/11): quem decide o que dá para levar é a entrega, e ela diz o que ficou de fora.</p>
+      <p><strong>Alternativa:</strong> só cortes e canais na primeira versão.</p></div>
+    <div class="card acao"><span class="selo">3</span><h3>O merged que ainda não está na Carta</h3>
+      <p><strong>Recomendada:</strong> entra junto, oculto, como o subclipe do MC.</p>
+      <p><strong>Alternativa:</strong> recusar e dizer qual mandar antes.</p></div>
+  </div>
+</section>
+
+<section>
+  <div class="cab"><p class="eyebrow">A prova</p><h2>A cena 04 vai e volta com os mesmos cortes</h2></div>
+  <div class="tabela"><table class="stack"><thead><tr><th>Ida e volta</th><th>Conferido por</th></tr></thead><tbody>
+    <tr><td>Premiere → Carta → Premiere, num projeto novo e versionado (nunca sobrescrever)</td><td>O mesmo leitor nos dois lados, segmento a segmento: TC, entrada, saída e canal</td></tr>
+    <tr><td>Carta → Media Composer</td><td>A sequência na bin e os masters online, como na timeline do MC de hoje</td></tr>
+  </tbody></table></div>
+  <p class="muted">Carta de teste: <code>MIDIAS DE TESTES/9 SAIDAS DOS APPS/_CICLO ASSIST/CICLO - CARTA ABERTA</code> (bins CORTE 01 e CENA 04). Fora desta etapa: Time Remapping dentro de nest (o leitor avisa e não traduz), Lumetri e Fusion só como dado.</p>
+</section>
+
+<footer class="rodape"><span>Ciclo Assist · Carta Aberta · C3</span><span>Proposta de 10/12/2026 · <code>docs/plano/2026-12-10-c3-timeline-do-premiere/</code></span></footer>
+</main>
+
+<script>{
+const V=[["C001 solto","solto",11620],["C002 merged","mg",12795],["C003 merged","mg",12338],["C004 merged","mg",10379],["C005 merged","mg",10668]];
+const A=n=>[[n<3?"C001 canal "+n:"(vazio)",n<3?"som":"vazio",11620],["C4 P1-T001 A0"+n,"som",12795],["C4 P1-T002 A0"+n,"som",12338],["C4 P2-T001 A0"+n,"som",10379],["C4 P2-T002 A0"+n,"som",10668]];
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const faixa=(r,ps)=>`<div class="linha"><span class="rot">${r}</span><div class="faixa">${ps.map(p=>`<span class="p ${p[1]}" style="--w:${p[2]}" title="${esc(p[0])}">${esc(p[0])}</span>`).join("")}</div></div>`;
+document.getElementById("tl").innerHTML=faixa("V1",V)+[1,2,3,4,5].map(n=>faixa("A"+n,A(n))).join("")+
+ `<div class="leg"><span><i class="mg" style="background:var(--teal-fill,#2a7f77)"></i>merged (câmera + som direto)</span><span><i style="background:var(--teal-tint);border:2px solid var(--teal-line)"></i>câmera solta / um MXF por canal</span><span><i style="border:1px dashed var(--line)"></i>sem som</span></div>`;
+const C=[["Ler","O leitor do Conformar (prproj/leitura.py), o mesmo da rota Premiere → Avid: desce até o arquivo atravessando nest e multicâmera e lê velocidade, transições, volume, Motion, Lumetri e títulos.","já existe"],
+["Traduzir","timeline.trilhas_de_segmentos, o mesmo do MC e do AAF ('um leitor, um escritor'). O item sai igual ao do MC: timeline, fps, TC de início, duração e trilhas.","já existe"],
+["Ligar à Carta","Cada arquivo vira a referência pelo diário desta máquina, como os merged de hoje; cada merged vira o sincronizado que a Carta já tem, pelo uid da sequência.","novo: a anotação do merged"],
+["Registrar","itens.do_premiere grava o item no lugar da recusa; as saídas para o Premiere e para o MC já leem esse formato.","já existe"]];
+document.getElementById("caminho").innerHTML=C.map((c,i)=>`<div class="prova"><div class="n">${String(i+1).padStart(2,"0")}</div><div class="corpo"><h3>${c[0]}</h3><p class="pergunta">${esc(c[1])}</p><p class="medido">${c[2]}</p></div></div>`).join("");
+}</script>
+</body></html>

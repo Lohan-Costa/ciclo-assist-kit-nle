@@ -58,7 +58,7 @@ def _roteiro_do_arquivo(caminho: str) -> tuple[list[_mapa.Fala], str]:
     descricao=(
         "Numera as falas de um roteiro que o editor arrastou, na ordem em que estão "
         "escritas. Chame ANTES de montar uma cena por roteiro: os números são o que "
-        "conferir_o_mapa usa para garantir que nada saia de ordem nem entre duas vezes. "
+        "garante que nada saia de ordem nem entre duas vezes. "
         "Devolve quem fala e o texto de cada fala."
     ),
     esquema={
@@ -76,6 +76,11 @@ def estruturar_o_roteiro(arquivo: str) -> dict[str, object]:
     falas, erro = _roteiro_do_arquivo(arquivo)
     if erro:
         return {"erro": erro}
+    # ⛔ 2026-12-24: `conferir_o_mapa` só existe na conversa do Media Composer. No Premiere o
+    #    modelo recebia a ordem de chamar uma ferramenta que ele não tem.
+    from ... import nle as _nle
+    conferencia = ("releia o mapa contra eles" if _nle.qual() == _nle.PREMIERE
+                   else "confira com conferir_o_mapa")
     return {
         "arquivo": Path(arquivo).name,
         "falas": [{"n": f.n, "personagem": f.personagem, "texto": f.texto}
@@ -83,7 +88,7 @@ def estruturar_o_roteiro(arquivo: str) -> dict[str, object]:
         "quantas": len(falas),
         "como_usar": (
             "Estes números são a ORDEM. Monte o mapa fala por fala, do 1 ao "
-            f"{len(falas)}, e confira com conferir_o_mapa antes de chamar montar_corte. "
+            f"{len(falas)}, e {conferencia} antes de chamar montar_corte. "
             "Um corte pode cobrir várias falas seguidas, e uma fala longa pode ser "
             "coberta por dois planos colados — o que não pode é voltar atrás."
         ),

@@ -83,7 +83,9 @@ def resumir(nome: str, entrada: dict[str, Any] | None) -> str:
             pedaco += f", {len(de_fora)} {'item' if len(de_fora) == 1 else 'itens'} de fora"
         destino = str(entrada.get("acrescentar_em") or "").strip()
         if destino:
-            pedaco += f", em {Path(destino).stem}"
+            # ⛔ Só o `.avb` sai (2026-12-24): com o `.stem`, o cartão dizia "em C07 v1" para a bin `C07 v1.2`.
+            bin_ = Path(destino).name
+            pedaco += f", em {bin_[:-4] if bin_.lower().endswith('.avb') else bin_}"
         return f"Separa as falas da cena {cena}{pedaco}" if cena else f"Separa as falas{pedaco}"
     if curto in ("ler_timeline", "conferir_a_edicao", "editar_timeline"):
         seq = str(entrada.get("sequencia") or "").strip()

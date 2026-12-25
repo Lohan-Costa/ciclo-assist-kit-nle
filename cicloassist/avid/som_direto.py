@@ -84,6 +84,25 @@ def audios_da_pasta(pasta: str | Path) -> list[Path]:
     return achados
 
 
+def homonimos(audios: list[Path], por_nome_sem_extensao: bool = False) -> str:
+    """A frase que recusa arquivos que cairiam no MESMO nome de saída; vazio = não há (2026-12-24).
+
+    ⛔ Dois gravadores (ou dois dias) com `T001.WAV` em subpastas: as cópias vão para uma pasta só, e o segundo
+    arquivo sobrescrevia o primeiro calado — dois masters do mesmo som. No gerenciado o nome é o do MXF, sem a
+    extensão, então `T001.wav` e `T001.aif` também colidem. Sem diferença de maiúscula: o disco não a faz.
+    """
+    por_nome: dict[str, list[Path]] = {}
+    for a in audios:
+        por_nome.setdefault((a.stem if por_nome_sem_extensao else a.name).casefold(), []).append(a)
+    grupos = [g for g in por_nome.values() if len(g) > 1]
+    if not grupos:
+        return ""
+    lista = "; ".join(" e ".join(str(a) for a in g) for g in grupos[:5])
+    resto = f"; e mais {len(grupos) - 5} nome(s) repetido(s)" if len(grupos) > 5 else ""
+    return (f"Há arquivos de som com o mesmo nome, e um tomaria o lugar do outro: {lista}{resto}. "
+            "Nada foi gravado. Mande uma pasta de cada vez (uma bin para cada uma).")
+
+
 def copiar(audios: list[Path], destino: Path) -> list[Path]:
     destino.mkdir(parents=True, exist_ok=True)
     copias = []
@@ -139,6 +158,8 @@ def montar(m, pasta: str | Path, bin_nome: str, *,
     audios = audios_da_pasta(pasta)
     if not audios:
         raise SomDiretoFalhou(f"não há áudio (.wav/.aif) em {pasta}")
+    if repetidos := homonimos(audios):       # de novo aqui: entre o cartão e o clique a pasta pode ter mudado
+        raise SomDiretoFalhou(repetidos)
     projeto = m.projeto(recarregar=True)
     destino = Path(projeto["caminho"]) / f"{bin_nome}.avb"
     if destino.exists():

@@ -43,7 +43,12 @@ _trava = threading.Lock()
 #: lê — e num lugar por onde escrever o que não foi previsto.
 #: ⭐ `alinhador`: a pasta do modelo do alinhador por palavra (Mac), quando ele mora fora da pasta de dados — no SSD de
 #: trabalho, porque o disco interno do Mac encheu em 07/11 (autor, 2026-11-11). Ver `midia/alinhamento.pasta_do_modelo`.
-CHAVES = ("cache", "modelo", "auto", "ollama", "esforco", "alinhador")
+#: ⭐ `siglip`: o servidor de vetores do Mac (busca por frase da Carta, C4 de 2026-12-07); sem ele, o host do `ollama` na
+#: porta 7825 (`carta/vetores.endereco`).
+#: ⭐ `siglip_modelos`: a pasta com a parte de TEXTO do SigLIP para procurar sem o servidor (`carta/texto_siglip.py`;
+#: só no macOS — no Windows vale "modelo local nunca", autor 2026-12-07).
+CHAVES = ("cache", "modelo", "auto", "ollama", "esforco", "alinhador", "siglip", "siglip_modelos",
+          "carta_preferir")    # a mídia preferida da Carta (`carta/preferencia.py`)
 
 #: Os modelos que o painel oferece, do mais capaz ao mais rápido.
 #:

@@ -33,7 +33,7 @@ use serde::Serialize;
 use tauri::Manager;
 
 use super::{
-    diagnosticar, filho_saiu, levar_a_espera, levar_ao_painel, matar_filho, pasta_dados, porta_ocupada, registrar, subir_motor,
+    diagnosticar, filho_saiu, impostor_na_porta, levar_a_espera, levar_ao_painel, matar_filho, pasta_dados, porta_ocupada, registrar, subir_motor,
     Modulo,
 };
 
@@ -197,7 +197,8 @@ fn pulsar(app: &tauri::AppHandle) -> bool {
     let mut subindo = false;
     for m in Modulo::TODOS {
         let Some((porta, _)) = m.motor() else { continue };
-        let no_ar = porta_ocupada(porta);
+        // ⛔ P1 (12/12): porta com quem não provou ser o motor conta como FORA do ar (a aba não vai ao painel dele)
+        let no_ar = porta_ocupada(porta) && !impostor_na_porta(porta);
         let saiu = if no_ar { None } else { filho_saiu(app, m) };
         let ocupado = if no_ar || saiu.is_some() { None } else { ocupado_agora(app, m) };
         let st = app.state::<Supervisor>();

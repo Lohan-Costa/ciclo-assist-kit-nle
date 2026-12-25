@@ -82,6 +82,20 @@ def escolher_principal(achadas: list[tuple[int, str, tuple[int, int, int, int]]]
     return max(pool, key=lambda a: area(a[2]))[0] if pool else None
 
 
+#: os painéis que o MC solta como janela de topo com o NOME no título (+ ".N" ao reabrir) — nunca são aviso
+PAINEIS_DO_MC = ("Bins", "Timeline", "Composer", "Audio Mixer", "Effect Palette", "Effect Editor", "Source Browser",
+                 "Project")
+
+
+def e_painel(titulo: str) -> bool:
+    """⛔ MEDIDO (2026-12-02, MC 21.12, PRODUCAO-A): ao abrir o projeto o MC reabre ~22 janelas "Bins.N" SOLTAS,
+    pequenas e habilitadas, com a principal ainda DESABILITADA (carregando): o `socorro._modal` tomou a "Bins.21" por
+    um modal inesperado e o abrir chamou o agente do piloto, em toda abertura desse projeto."""
+    import re
+
+    return bool(re.fullmatch(rf"(?:{'|'.join(map(re.escape, PAINEIS_DO_MC))})(?:\.\d+)?", titulo.strip()))
+
+
 def do_painel(exe: str, titulo: str) -> int | None:
     """A janela de um painel FLUTUANTE, pelo título exato ("Timeline", "Bins", "Composer"…).
 
@@ -160,7 +174,13 @@ def _area_do_monitor(ret) -> int:
 
 
 def aviso(ret: tuple[int, int, int, int]) -> bool:
-    """`pequena` contra o monitor REAL onde a janela está."""
+    """`pequena` contra o monitor REAL onde a janela está, e com tamanho de aviso.
+
+    ⛔ MEDIDO (2026-12-24, MC 24.6): a DICA amarela da lista Location é uma janela "AvidMediaComposer" habilitada de 117×46
+    (232×40 com o caminho inteiro). Contada como aviso, o abrir perguntou duas vezes ao modelo pelo botão dela. O menor
+    aviso medido tem 238×117."""
+    if ret[2] - ret[0] < 100 or ret[3] - ret[1] < 60:
+        return False
     return sys.platform == "win32" and pequena(ret, _area_do_monitor(ret))
 
 
@@ -212,6 +232,18 @@ def janelas(exe: str) -> list[tuple[int, str, tuple[int, int, int, int]]]:
 
 def exe_da_janela(hwnd: int) -> str:
     return _exe_da_janela(hwnd) if sys.platform == "win32" and hwnd else ""
+
+
+def raiz_em(x: int, y: int) -> int | None:
+    """A janela de TOPO sob o ponto de tela (x, y) — quem recebe um clique ali (`WindowFromPoint` + `GA_ROOT`)."""
+    if sys.platform != "win32":
+        return None
+    _u.WindowFromPoint.argtypes = [wintypes.POINT]
+    _u.WindowFromPoint.restype = wintypes.HWND
+    _u.GetAncestor.argtypes = [wintypes.HWND, ctypes.c_uint]
+    _u.GetAncestor.restype = wintypes.HWND
+    h = _u.WindowFromPoint(wintypes.POINT(int(x), int(y)))
+    return _u.GetAncestor(h, 2) if h else None
 
 
 def da_frente() -> int | None:

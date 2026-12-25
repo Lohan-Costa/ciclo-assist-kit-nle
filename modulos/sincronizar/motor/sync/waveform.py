@@ -278,16 +278,22 @@ def _zncc(reference: np.ndarray, signal: np.ndarray, rate: float) -> np.ndarray:
     return out
 
 
+#: A "confiança" de um pico que não teve com quem ser comparado: o som é tão curto que não há outro lugar medível.
+#: ⚠️ NÃO rebaixar o 99 na escolha do som (2026-12-24): medido no D04 da PRODUCAO-A, a A009_C014 tem 99 no som CERTO e
+#: 2,9 num errado. O que dá para fazer é marcar para o editor conferir (`weak_match`, no fim do `_sincronizar`).
+SEM_CONCORRENTE = 99.0
+
+
 def _confidence(zncc: np.ndarray, peak_idx: int, rate: float) -> float:
     """Razão pico / melhor concorrente distante. Alto = match inequívoco."""
     sep = int(_PEAK_SEPARATION_S * rate)
     rest = zncc.copy()
     rest[max(0, peak_idx - sep) : peak_idx + sep + 1] = -np.inf
     if not np.isfinite(rest).any():
-        return 99.0
+        return SEM_CONCORRENTE
     second = float(np.max(rest[np.isfinite(rest)]))
     peak = float(zncc[peak_idx])
-    return (peak / second) if second > 1e-6 else 99.0
+    return (peak / second) if second > 1e-6 else SEM_CONCORRENTE
 
 
 def _refine(ref_pcm: np.ndarray, cam_pcm: np.ndarray,

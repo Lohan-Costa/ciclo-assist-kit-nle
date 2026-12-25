@@ -91,7 +91,7 @@ def sondar(arquivo: Path) -> dict[str, Any]:
     """{taxa, largura, altura} do primeiro vídeo do arquivo, pelo ffprobe."""
     from .binarios import achar
     p = subprocess.run([achar("ffprobe") or "ffprobe", "-v", "error", "-select_streams", "v:0",
-                        "-show_entries", "stream=r_frame_rate,width,height", "-of", "json", str(arquivo)],
+                        "-show_entries", "stream=r_frame_rate,width,height", "-of", "json", "file:" + os.path.abspath(str(arquivo))],
                        capture_output=True, text=True, encoding="utf-8", stdin=subprocess.DEVNULL, timeout=30)
     s = (json.loads(p.stdout or "{}").get("streams") or [{}])[0]
     return {"taxa": s.get("r_frame_rate"), "largura": s.get("width"), "altura": s.get("height")}
@@ -300,7 +300,7 @@ def conferir_saida(destino: Path, clipes: list[str]) -> dict[str, Any]:
         s = subprocess.run([achar("ffprobe") or "ffprobe", "-v", "error", "-show_entries",
                             "stream=codec_type,codec_name,bits_per_raw_sample,bits_per_sample:stream_tags=timecode"
                             ":format_tags=material_package_name",
-                            "-of", "json", str(p)], capture_output=True, text=True, encoding="utf-8",
+                            "-of", "json", "file:" + os.path.abspath(str(p))], capture_output=True, text=True, encoding="utf-8",
                            stdin=subprocess.DEVNULL, timeout=30)
         itens.append(ler_sonda(p.name, json.loads(s.stdout or "{}")))
     videos = [i for i in itens if i["tipo"] == "video"]

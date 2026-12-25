@@ -35,7 +35,8 @@ def semelhanca(a: bytes, b: bytes) -> float:
 
 def confirmar_pela_imagem(daily: str, candidatos: list[str], dur_s: float | None,
                           quadro=quadro_rgb) -> tuple[str | None, dict | None]:
-    """(o candidato confirmado pela imagem ou None, as notas {candidato: nota}). `quadro` existe para os testes."""
+    """(o candidato confirmado pela imagem ou None, as notas {candidato: nota, ou None = o quadro não se leu}). `quadro`
+    existe para os testes."""
     if not dur_s:
         return None, None
     pontos = [dur_s * f for f in (0.25, 0.5, 0.75)]
@@ -45,7 +46,11 @@ def confirmar_pela_imagem(daily: str, candidatos: list[str], dur_s: float | None
     notas = {}
     for c in candidatos:
         qs = [quadro(c, t) for t in pontos]
-        notas[c] = round(min(semelhanca(a, b) for a, b in zip(ref, qs)), 3) if all(qs) else 0.0
+        # ⛔ (revisão de 2026-12-24) quadro que NÃO SE LÊ (BRAW, R3D, ARRIRAW: o ffmpeg não decodifica) não é "imagem
+        # diferente". Com nota 0 ele perdia, e o convertido do lado, legível, saía "confirmado" no lugar do original.
+        notas[c] = round(min(semelhanca(a, b) for a, b in zip(ref, qs)), 3) if all(qs) else None
+    if any(n is None for n in notas.values()):
+        return None, notas                                # sem comparar todos, o empate é do editor
     ordem = sorted(notas.items(), key=lambda kv: kv[1], reverse=True)
     (melhor, nota), segunda = ordem[0], (ordem[1][1] if len(ordem) > 1 else 0.0)
     if nota >= PISO_IMAGEM and nota - segunda >= MARGEM_IMAGEM:

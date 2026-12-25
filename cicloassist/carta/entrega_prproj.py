@@ -11,7 +11,7 @@ O caminho, em três passos, cada um medido antes do seguinte:
 
 from __future__ import annotations
 
-from .entrega_premiere import ORDEM_DAS_FORMAS, _forma_aqui, trilhas_do_master
+from .entrega_premiere import ORDEM_DAS_FORMAS, _forma_aqui, e_opatom, mapa_da_forma, trilhas_do_master
 from .projeto import CartaErro, Projeto
 
 
@@ -33,8 +33,7 @@ def arquivos_da_timeline(proj: Projeto, item: dict, forma: str = "avid",
             m = c.get("midia") or ""
             if m not in cache:
                 achou = _forma_aqui(proj, m, ordem)
-                cache[m] = None if achou is None else (achou[0], trilhas_do_master(achou[1]) if achou[0] == "avid"
-                                                       else {"V1": achou[1][0], "*": achou[1][0]})
+                cache[m] = None if achou is None else (achou[0], mapa_da_forma(achou))
             if cache[m] is None:
                 offline[m] = offline.get(m, 0) + 1
                 continue
@@ -43,20 +42,25 @@ def arquivos_da_timeline(proj: Projeto, item: dict, forma: str = "avid",
             if a:
                 saida[a] = None
     # ⭐ o subclipe SINCRONIZADO vira merged, e o merged leva os DOIS lados — a câmera e todos os canais dele —, mesmo
-    # o que a timeline não toca (medido: o `11-01-01` da PRODA_CORTE.00.2 só tem o som na timeline)
-    if forma == "avid":
-        from . import itens as _itens
-        usados = {c["item"] for tr in item.get("trilhas", []) for c in tr.get("clipes", []) if c.get("item")}
-        for _, it in _itens.todos(proj):
-            if it["id"] not in usados or it.get("tipo") != "sincronizado":
+    # o que a timeline não toca (medido: o `11-01-01` da PRODA_CORTE.00.2 só tem o som na timeline). ⛔ Em QUALQUER forma
+    # (revisão de 10/12): desde a "mídia preferida" (2026-12-10) a entrega ao Premiere pede `trabalho`/`original`, e o
+    # `if forma == "avid"` de antes deixava a câmera de fora — o merged ia pela mídia nativa.
+    from . import itens as _itens
+    usados = {c["item"] for tr in item.get("trilhas", []) for c in tr.get("clipes", []) if c.get("item")}
+    for _, it in _itens.todos(proj):
+        if it["id"] not in usados or it.get("tipo") != "sincronizado":
+            continue
+        for lado, chaves in (("imagem", ["V1"]), ("som", [f"A{k}" for k in it["som"].get("canais") or [1]])):
+            m = it[lado]["midia"]
+            if m not in cache:
+                achou = _forma_aqui(proj, m, ordem)
+                cache[m] = None if achou is None else (achou[0], mapa_da_forma(achou))
+            if cache[m] is None:
                 continue
-            for lado, chaves in (("imagem", ["V1"]), ("som", [f"A{k}" for k in it["som"].get("canais") or [1]])):
-                achou = _forma_aqui(proj, it[lado]["midia"], ordem)
-                if achou is not None and achou[0] == "avid":
-                    t = trilhas_do_master(achou[1])
-                    for k in chaves:
-                        if t.get(k):
-                            saida[t[k]] = None
+            for k in chaves:
+                a = cache[m][1].get(k) or cache[m][1].get("*")
+                if a:
+                    saida[a] = None
     return list(saida), offline
 
 
@@ -93,7 +97,8 @@ def _ler_prproj(caminho: str) -> ET.Element:
     with open(caminho, "rb") as f:
         dados = f.read()
     if dados[:2] == b"\x1f\x8b":
-        dados = gzip.decompress(dados)
+        from ..descompactar import gunzip
+        dados = gunzip(dados)
     return ET.fromstring(dados.decode("utf-8"))
 
 
@@ -916,21 +921,54 @@ def _os_merged(proj: Projeto, R: ET.Element, por: dict, item: dict, trilhas: lis
         nome = it.get("nome") or iid
         cam, som = arquivos_de(it["imagem"]["midia"]), arquivos_de(it["som"]["midia"])
         canais = list(it["som"].get("canais") or [1])
-        arq_cam = cam[1].get("V1") if cam and cam[0] == "avid" else None
-        arqs_som = [som[1].get(f"A{k}") for k in canais] if som and som[0] == "avid" else []
+        # a câmera: o MXF da imagem (OP-Atom) ou o arquivo inteiro (a forma convertida, o MP4)
+        arq_cam = (cam[1].get("V1") or cam[1].get("*")) if cam else None
         info_cam = midia.get(_norm(arq_cam or "")) or {}
-        infos_som = [(midia.get(_norm(a or "")) or {}).get("audio") for a in arqs_som]
-        if not info_cam.get("mc") or not arqs_som or not all(infos_som):
+        vivos = None
+        if som and e_opatom(som[0], [v for k, v in som[1].items() if k != "*"]):
+            # OP-Atom: um MXF (e um master importado) por canal
+            arqs_som = [som[1].get(f"A{k}") for k in canais]
+            infos_som = [(midia.get(_norm(a or "")) or {}).get("audio") for a in arqs_som]
+            canais_mc = [por[a[0][0]] for a in infos_som] if arqs_som and all(infos_som) else []
+        else:
+            # ⭐ o WAV POLIFÔNICO (a forma convertida, etapa B de `docs/plano/2026-12-10-tres-versoes-da-midia/`): o
+            #   Premiere já o importa com UM `Media` mono por canal (`StreamNumber`) e um clipe por canal no master
+            #   (medido no v07 da C3, 26.0.2 Mac) — cada canal do merged é o master do WAV com o clipe k VIVO
+            arq_som = (som[1].get("*") or som[1].get("A1")) if som else None
+            aud = (midia.get(_norm(arq_som or "")) or {}).get("audio") or []
+            # ⛔ UM master: o mesmo arquivo pode estar em vários (o master e um recorte dele, uma segunda importação —
+            #   medido no projeto da C3: 9 arquivos em 2 masters); misturados, "o canal k" virava o clipe de outro master
+            #   (revisão de 10/12)
+            aud = [x for x in aud if x[0] == aud[0][0]] if aud else []
+            mono = len(aud) > 1 and all(x[3] == 1 for x in aud)
+            if mono and all(1 <= k <= len(aud) for k in canais):
+                canais_mc, vivos = [por[aud[k - 1][0]] for k in canais], [aud[k - 1][2] for k in canais]
+            elif len(aud) == 1 and aud[0][3] == 1 and canais == [1]:
+                # ⛔ só o clipe MONO: o WAV estéreo que o Premiere importa como um clipe de 2 canais entraria numa trilha
+                #   mono do molde como se fosse um canal só (revisão de 10/12) — esse vai pela mídia nativa
+                canais_mc = [por[aud[0][0]]]
+            else:
+                canais_mc = []
+        if not info_cam.get("mc") or not canais_mc or any(c is None for c in canais_mc):
             rel["merged_fora"][nome] = "a mídia de um dos lados não está no projeto (vai pela mídia nativa)"
             continue
-        cam_mc, canais_mc = por[info_cam["mc"]], [por[a[0][0]] for a in infos_som]
-        img_t, som_t, dur_t = int(it["imagem"]["inicio_q"]) * tpf, int(it["som"]["inicio_q"]) * tpf, int(it["duracao_q"]) * tpf
-        r = merged_ja.get(_mp.assinatura_do_merged(cam_mc, canais_mc, por, img_t, som_t, dur_t))
+        cam_mc = por[info_cam["mc"]]
+        dur_q = it.get("duracao_q")
+        if not dur_q:
+            # o sincronizado gravado SEM duração (o merged do Premiere antes de 2026-12-10): o trecho que a timeline usa
+            dur_q = max((int(c.get("entrada_no_item_q") or 0) + int(c["fim_q"]) - int(c["inicio_q"])
+                         for t in trilhas for c in t.get("clipes", []) if c.get("item") == iid), default=0)
+        if not dur_q:
+            rel["merged_fora"][nome] = "o merged não tem duração conhecida (vai pela mídia nativa)"
+            continue
+        img_t, som_t, dur_t = int(it["imagem"]["inicio_q"]) * tpf, int(it["som"]["inicio_q"]) * tpf, int(dur_q) * tpf
+        r = merged_ja.get(_mp.assinatura_do_merged(cam_mc, canais_mc, por, img_t, som_t, dur_t, vivos=vivos))
         if r is not None:                      # ⭐ o projeto já tem este merged: usa o dele (autor, 2026-11-14)
             rel["merged_reaproveitados"] = rel.get("merged_reaproveitados", 0) + 1
         else:
             try:
-                r = _mp.escrever(R, por, m, nome, cam_mc, canais_mc, img_t, som_t, dur_t, piso=prox[0] if prox else 0)
+                r = _mp.escrever(R, por, m, nome, cam_mc, canais_mc, img_t, som_t, dur_t, piso=prox[0] if prox else 0,
+                                 vivos=vivos)
             except CartaErro as e:
                 rel["merged_fora"][nome] = str(e)
                 continue
@@ -938,7 +976,7 @@ def _os_merged(proj: Projeto, R: ET.Element, por: dict, item: dict, trilhas: lis
             if prox:
                 prox[0] = max(prox[0], r["maior"])
         out[iid] = {"V": {"mc": r["camera"][0], "video_clip": r["camera"][1], "frame_rect": info_cam.get("frame_rect")},
-                    "A": {k: {"audio": [(uid, ac, 0, 1)]} for k, (uid, ac) in zip(canais, r["canais"])}}
+                    "A": {k: {"audio": [(uid, ac, grupo, 1)]} for k, (uid, ac, grupo) in zip(canais, r["canais"])}}
         rel["merged"] += 1
     return out
 
@@ -1252,8 +1290,7 @@ def escrever_timeline(proj: Projeto, item: dict, prproj: str, saida: str, sequen
     def arquivos_de(m: str):
         if m not in cache:
             achou = _forma_aqui(proj, m, ordem)
-            cache[m] = None if achou is None else (achou[0], trilhas_do_master(achou[1]) if achou[0] == "avid"
-                                                   else {"V1": achou[1][0], "*": achou[1][0]})
+            cache[m] = None if achou is None else (achou[0], mapa_da_forma(achou))
         return cache[m]
 
     def tempos(tri: ET.Element, ini: int, fim: int) -> None:

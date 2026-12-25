@@ -14,6 +14,7 @@ as composições do Fusion (máscara, blur) a criar depois do import — o DRT n
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import os
 import re
@@ -307,8 +308,36 @@ def _deslocar_trecho(s: dict, trecho: dict | None) -> bool:
     fps = float(s.get("source_fps") or (s.get("media_ref") or {}).get("source_fps") or 0)
     if not fps:
         return False
-    s["source_start_frames"] = int(s.get("source_start_frames") or 0) + int(trecho["desloc_s"] * fps + 0.5)
+    _andar_na_fonte(s, int(trecho["desloc_s"] * fps + 0.5))
     return True
+
+
+def _andar_na_fonte(s: dict, q: int) -> None:
+    """O plano `s` começa `q` quadros da FONTE adiante, com TUDO o que o leitor contou desde o começo do arquivo.
+
+    ⛔ (revisão de 2026-12-24) Só o `source_start_frames` andava. A posição exata (`fonte_exata`, que o Avid usa numa
+    fonte de outra taxa, e `source_start_exato`, a do reverso) e o que é animado (o Motion e o volume, no domínio do
+    `In`; o contorno da máscara, em quadros da fonte) ficavam no trecho: o corte andava e a animação não. A rampa e a
+    grade de nest contam a animação do começo do PLANO (`prproj/leitura.py`) e não andam."""
+    antes = int(s.get("source_start_frames") or 0)
+    s["source_start_frames"] = antes + q
+    razao = float(s.get("speed_ratio") or 1.0)
+    base = float(s["fonte_exata"]) if s.get("fonte_exata") is not None else float(antes)
+    for campo in ("fonte_exata", "source_start_exato"):
+        if s.get(campo) is not None:
+            s[campo] = s[campo] + q
+    no_in = round((base + q) * razao) - round(base * razao)
+    if s.get("volume_kf"):
+        s["volume_kf"] = [(k + no_in, v) for k, v in s["volume_kf"]]
+    s["effects"] = copy.deepcopy(s.get("effects") or [])     # quem chama pode ter só a cópia rasa do segmento da análise
+    for e in s["effects"]:
+        pr = e.get("params") or {}
+        if pr.get("kf") and s.get("motion_effect_type") != "ramp":
+            pr["kf"] = {nome: [(k + no_in, v) for k, v in pts] if pts else pts for nome, pts in pr["kf"].items()}
+        for m in pr.get("mascaras") or []:
+            for qd in m.get("quadros") or []:
+                if "quadro" in qd:
+                    qd["quadro"] += q
 
 
 def no_disco(proxy: str, c: dict) -> str:

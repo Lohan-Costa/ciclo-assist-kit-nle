@@ -33,9 +33,16 @@ def bins() -> dict:
         todas = [b for b in todas if not _DO_APP.match(b)]
         try:
             ordem = [b for b in _saida._bins_na_ordem(m) if not _DO_APP.match(b)]
-        except Exception:  # noqa: BLE001 — sem a ordem das janelas, sem sugestão
-            ordem = []
+        except Exception:  # noqa: BLE001 — sem a ordem das janelas (o MC 2021): a gravada por último no disco
+            ordem = sorted(todas, key=lambda b: -_gravada_em(projeto, b))[:1]
     return {"projeto": projeto, "bins": todas, "sugerida": ordem[0] if ordem else ""}
+
+
+def _gravada_em(projeto: str, rel: str) -> float:
+    try:
+        return os.path.getmtime(os.path.join(projeto, rel))
+    except OSError:
+        return 0.0
 
 
 def nome_de_bin_nova(nome: str) -> str:

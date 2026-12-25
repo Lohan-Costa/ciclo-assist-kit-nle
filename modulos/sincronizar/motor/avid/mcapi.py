@@ -141,6 +141,16 @@ def mob_id_para_pyavb(mob_id_api: str) -> str:
 class MediaComposer:
     """Conexão com um Media Composer aberto. Use como context manager."""
 
+    def __new__(cls, *args, **kwargs):
+        # ⭐ MC 2021 (sem a API gRPC, 2026-12-01): a MESMA cara (`avid/mc2021.py`) — a leitura pelo disco, as ações
+        #   pelo núcleo do Ciclo Assist. A versão vem do executável do MC aberto (guardada por 15 s).
+        if cls is MediaComposer:
+            from . import mc2021
+
+            if mc2021.e_o_2021():
+                return super().__new__(mc2021.MediaComposer2021)
+        return super().__new__(cls)
+
     def __init__(self, endereco: str = BACKEND_PADRAO, timeout: float = 20.0):
         self.endereco = endereco
         self.timeout = timeout

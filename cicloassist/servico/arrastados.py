@@ -31,10 +31,15 @@ num JSON.
 from __future__ import annotations
 
 import logging
+import os
+import re
+import tempfile
 import threading
 import unicodedata
 from pathlib import Path
 from typing import Any
+
+from ..carta import rede as _rede
 
 log = logging.getLogger("cicloassist.servico.arrastados")
 
@@ -62,6 +67,10 @@ _permitidos: dict[str, str] = {}
 
 
 def _chave(caminho: str | Path) -> str:
+    # ⛔ Caminho de rede se compara como TEXTO (2026-12-24, IA-4): no Windows, o `resolve()` de `\\host\x` já abre a
+    #   sessão SMB e entrega o hash do editor ao host, antes de qualquer permissão.
+    if _rede.de_rede(str(caminho)):
+        return "rede:" + _rede._chave(str(caminho))
     # ⚠️ No Windows `D:\X` e `d:/x` são o mesmo arquivo. Sem normalizar, o editor arrasta
     # e a ferramenta recusa o que ele acabou de autorizar.
     # ⚠️ E no macOS o nome chega do Finder DECOMPOSTO (NFD: `c` + cedilha), enquanto o
@@ -172,9 +181,123 @@ def guardar_conteudo(nome: str, dados: bytes) -> dict[str, Any]:
     return autorizar(caminho)
 
 
+#: Dentro de `~/Library`, o que é do EDITOR: o iCloud Drive e as nuvens montadas (Google Drive, Dropbox, OneDrive).
+_NUVENS = ("mobile documents", "cloudstorage")
+
+
+def _do_app(real: Path) -> bool:
+    """Os lugares do próprio app que uma ferramenta lê, e o temporário do sistema (o arrasto de um .zip ou de um
+    e-mail cai lá; no Windows os dois moram dentro de `AppData`). ⛔ A pasta de dados inteira não: ela tem o token."""
+    from ..midia import cache as _cache
+    for lugar in (pasta_dos_anexos(), _cache.raiz(), Path(tempfile.gettempdir())):
+        try:
+            if real.is_relative_to(lugar.resolve()):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def protegido(caminho: str | Path) -> bool:
+    """É da casa do usuário, e não do trabalho: `~/Library`, `AppData` ou uma pasta de ponto (`~/.ssh`, `~/.claude`)?
+
+    ⛔ Vale para TODO papel, o "externo" incluído (2026-12-24, IA-5): a decisão de 08/12 abre a pasta que o editor deu,
+    e chave, senha de navegador e token não são material. Conferido no caminho RESOLVIDO: um atalho não disfarça."""
+    if _rede.de_rede(str(caminho)):
+        return False
+    try:
+        casa, real = Path.home().resolve(), Path(caminho).expanduser().resolve()
+    except (OSError, RuntimeError, ValueError):
+        return True
+    partes = real.relative_to(casa).parts if real.is_relative_to(casa) else ()
+    if not partes:
+        # ⚠️ A mesma pasta por outro nome: `/System/Volumes/Data/Users/x` no Mac, a caixa das letras num disco que não a
+        #   distingue. Quem diz se é a casa é o disco.
+        for pai in real.parents:
+            try:
+                if os.path.samefile(pai, casa):
+                    partes = real.relative_to(pai).parts
+                    break
+            except OSError:
+                continue
+    if not partes:
+        return False
+    primeira = unicodedata.normalize("NFC", partes[0]).casefold()
+    if not (primeira.startswith(".") or primeira in ("library", "appdata")):
+        return False
+    if primeira == "library" and len(partes) > 1 and partes[1].casefold() in _NUVENS:
+        return False
+    return not _do_app(real)
+
+
+#: Um texto que o Windows trataria como lugar na rede. ⚠️ Mais estreito que `rede.de_rede` de propósito: aqui passam
+#: TODOS os argumentos, e "Cena: a porta abre" ou um link `https://` numa nota não são caminho.
+_LUGAR_NA_REDE = re.compile(r"^(?://+[^/\s]|/\?{1,2}/|(?:file|smb|cifs|nfs|afp|davs?|ftp|sftp):/)", re.I)
+
+
+def _confiaveis() -> list[str]:
+    """As raízes de rede que o editor já usa: o que arrastou, as Cartas que abriu e o projeto aberto no programa."""
+    from .. import nle as _nle
+    from . import config as _config
+    raizes = arquivos() + [p for p in (_config.ler_estado().get("carta_projetos") or []) if isinstance(p, str)]
+    try:
+        projeto = str(_nle.projeto_aberto() or "")
+        raizes += [projeto, re.sub(r"[\\/][^\\/]*$", "", projeto)] if projeto.lower().endswith(".prproj") else [projeto]
+    except Exception:  # noqa: BLE001 — o programa não respondeu: valem as outras
+        log.debug("sem o projeto aberto para conferir o caminho de rede", exc_info=True)
+    return [r for r in raizes if r]
+
+
+def rede_nos_argumentos(valor: Any) -> str:
+    """A recusa de um caminho de rede em QUALQUER argumento, ou "". ⛔ Só texto: nada aqui toca no disco (IA-4)."""
+    achados: list[str] = []
+
+    def andar(v: Any) -> None:
+        if isinstance(v, str):
+            t = unicodedata.normalize("NFKC", _rede._INVISIVEL.sub("", v)).strip()
+            if _LUGAR_NA_REDE.match(t.replace("\\", "/")):
+                achados.append(v)
+        elif isinstance(v, dict):
+            for k, x in v.items():
+                andar(k), andar(x)
+        elif isinstance(v, (list, tuple)):
+            for x in v:
+                andar(x)
+
+    andar(valor)
+    if not achados:
+        return ""
+    raizes = _confiaveis()
+    fora = next((c for c in achados if not _rede.aceito(c, raizes)), "")
+    return recusa(fora) if fora else ""
+
+
+def recusa_da_rede(caminho: str | Path) -> str:
+    """A frase, quando `caminho` é de rede e não veio do editor; "" quando a ferramenta pode olhar o disco."""
+    return recusa(caminho) if _rede.de_rede(str(caminho)) and not autorizado(caminho) else ""
+
+
 def autorizado(caminho: str | Path) -> bool:
+    na_rede = _rede.de_rede(str(caminho))
+    if not na_rede and protegido(caminho):
+        return False
     with _trava:
-        return _chave(caminho) in _permitidos
+        if _chave(caminho) in _permitidos:
+            return True
+        permitidos = list(_permitidos.values())
+    # ⭐ App do Claude (papel "externo", 2026-12-08): lá a pasta arrastada chega como ANEXOS e o editor escreve o caminho;
+    #   a pasta que ELE deu (confirmada por `onde_esta_o_que_o_editor_arrastou`) vale para o que está dentro dela. No
+    #   chat do Ciclo Assist (o `claude -p`) continua a regra de cima: só o arquivo arrastado.
+    #   ⭐⭐ E mais (2026-12-08, ensaio do PRODC pelo MODO CÓDIGO do app do Claude): lá o agente é o do próprio editor e já
+    #   lê o disco inteiro pelo terminal dele — exigir o arrasto não protege nada e só fez a 1ª chamada do conform
+    #   falhar na frente da turma. No papel "externo", o caminho que EXISTE vale. O `claude -p` do Ciclo Assist
+    #   (`--tools ""`, sem shell) segue com a regra do arrasto: lá ela é a única porta para o disco.
+    from ..mcp import servidor as _servidor  # noqa: PLC0415
+    if _servidor.papel() != "externo":
+        return False
+    if na_rede:
+        return _rede.aceito(str(caminho), permitidos)       # dentro da pasta de rede que ele deu, pelo texto
+    return Path(caminho).exists()
 
 
 def arquivos() -> list[str]:
@@ -221,6 +344,12 @@ def recusa(caminho: str | Path) -> str:
     outra grafia, outra pasta — e cada tentativa é um turno da assinatura do editor gasto
     numa porta que não vai abrir.
     """
+    if _rede.de_rede(str(caminho)):
+        return (f"{caminho} é um caminho de rede, e eu não abro caminho de rede que o editor não arrastou. Peça a ele "
+                "para arrastar a pasta, ou para usar o volume montado (a letra, no Windows). Não tente outros caminhos.")
+    if protegido(caminho):
+        return (f"{Path(caminho).name} fica numa pasta do sistema ou de configuração do usuário, que o Ciclo Assist não "
+                "abre. Se for material de trabalho, peça ao editor para copiá-lo para outra pasta. Não tente outros caminhos.")
     return (
         f"Não tenho permissão para abrir {Path(caminho).name}. Só consigo ler arquivos "
         f"que o editor arrastou para o chat — peça a ele para arrastar este, se for o "

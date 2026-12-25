@@ -54,6 +54,12 @@ class _SincronizarFalso:
 
             def _atender(self, corpo=None):
                 caminho = self.path.split("?")[0]
+                if caminho == "/health" and "desafio=" in self.path:
+                    # a prova de identidade (P1, 12/12): o servidor de verdade responde com o token dele
+                    import hashlib
+                    d = self.path.split("desafio=")[1].split("&")[0]
+                    return self._responder({"ok": True, "prova": hashlib.sha256(
+                        f"{falso.token_esperado}:{d}:{self.server.server_address[1]}".encode()).hexdigest()})
                 falso.pedidos.append((caminho, corpo))
                 if self.headers.get("X-Ciclo-Token") != falso.token_esperado:
                     return self._responder({"error": "token ausente ou inválido"}, 401)
@@ -137,7 +143,8 @@ def test_token_novo_depois_de_o_sincronizar_reiniciar(sinc, tmp_path):
     falso.token_esperado = "tok-novo"
     (tmp_path / "plugin-token").write_text("tok-novo", encoding="utf-8")
     assert O.saude()["ok"] is True              # releu e passou
-    assert falso.rotas().count("/health") == 2  # a primeira levou 401
+    # ⭐ desde a P1 (12/12) é a prova de identidade que pega o token velho: ele nem sai, e o pedido vai uma vez só
+    assert falso.rotas().count("/health") == 1
 
 
 def test_sincronizar_fechado_diz_onde_ele_mora(sinc, monkeypatch):

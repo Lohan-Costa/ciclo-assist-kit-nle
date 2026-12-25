@@ -115,7 +115,7 @@ def quadros_exatos(arquivo: Path, posicoes: list[int], lado: int = 32):
     """
     import numpy as np
 
-    expr = "+".join(f"eq(n\,{q})" for q in posicoes)
+    expr = "+".join(f"eq(n\\,{q})" for q in posicoes)
     r = subprocess.run(
         ["ffmpeg", "-v", "error", "-i", str(arquivo), "-an",
          "-vf", f"select={expr},scale={lado}:{lado},format=gray",

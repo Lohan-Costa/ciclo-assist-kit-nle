@@ -54,7 +54,9 @@ def test_ferramenta_longa_vira_operacao_e_o_aguardar_entrega(ponte, monkeypatch)
     ponte._atender(_call("aguardar_operacao", {"operacao": op}, id_=9), None)
     assert ponte.saidas[-1]["id"] == 9 and ponte.saidas[-1]["result"]["content"][0]["text"] == "aberto"
     ponte._atender(_call("aguardar_operacao", {"operacao": op}, id_=10), None)
-    assert ponte.saidas[-1]["result"]["isError"]                                       # entregue uma vez só
+    # ⭐ 2026-12-24: o resultado entregue fica guardado um tempo (antes: "entregue uma vez só", e quem perdia a resposta
+    #   perdia o resultado).
+    assert ponte.saidas[-1]["id"] == 10 and ponte.saidas[-1]["result"]["content"][0]["text"] == "aberto"
 
 
 def test_lista_esconde_o_portao_filtra_e_acrescenta_o_aguardar(ponte, monkeypatch):
@@ -74,6 +76,8 @@ def test_fora_da_lista_e_recusada_sem_ir_ao_servico(ponte, monkeypatch):
 
 def test_servico_fora_do_ar_vira_erro_legivel(ponte, monkeypatch):
     monkeypatch.setattr(ponte, "_url", lambda: None)
+    # ⛔ sem isto o teste subia os motores DE VERDADE nas portas do app, e os deixava lá (Windows, 2026-12-24)
+    monkeypatch.setattr(ponte, "_subir_o_servico", lambda: False)
     ponte._atender(_call("listar_bins"), None)
     assert "servico_sem_janela.py iniciar" in ponte.saidas[-1]["result"]["content"][0]["text"]
 

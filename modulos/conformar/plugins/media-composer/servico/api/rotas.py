@@ -48,7 +48,25 @@ def health(ctx):
         "versao": ctx.servico.versao,
         "ui": ROTA_UI,
         "ocupada": ctx.servico.sessao.ocupada,
+        # só quando a janela pergunta, ao fechar (`fechar.rs`, 2026-12-24): a batida de 4 s continua barata
+        **({"trabalho": _ocupado(ctx.servico)} if "trabalho=1" in (ctx.query or "") else {}),
+        **_prova_de_identidade(ctx),
     }
+
+
+def _prova_de_identidade(ctx) -> dict:
+    """⭐ P1 (vermelho × azul de 12/12): `?desafio=<hex>` → `sha256(token:desafio:porta)`, com o `plugin-token` do
+    Ciclo Assist e a porta do NOSSO socket (V-PORTAS-1, 2026-12-24: sem ela a prova servia a quem a repassasse). A janela confere antes de adotar esta porta: só quem lê o arquivo (0600) responde."""
+    import urllib.parse
+    desafio = (urllib.parse.parse_qs(ctx.query or "").get("desafio") or [""])[0]
+    if not (16 <= len(desafio) <= 128 and all(c in "0123456789abcdef" for c in desafio)):
+        return {}
+    from avid.canal_do_nucleo import pasta_do_ciclo, prova
+    try:
+        tok = (pasta_do_ciclo() / "plugin-token").read_text(encoding="utf-8").strip()
+    except OSError:
+        return {}
+    return {"prova": prova(tok, desafio, ctx.porta)} if tok and ctx.porta else {}
 
 
 @rota("GET", "/prontidao")

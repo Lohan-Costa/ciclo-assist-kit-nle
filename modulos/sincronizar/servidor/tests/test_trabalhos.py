@@ -236,3 +236,49 @@ def test_nucleo_fora_vira_err_que_a_pagina_mostra(monkeypatch, tmp_path):
         time.sleep(0.01)
     assert r[0] is True and r[1].startswith("err|") and "Ciclo Assist" in r[1]
     assert ponte.viva() is False
+
+
+def test_o_projeto_do_pedido_viaja_no_trabalho_e_so_quando_vem():
+    """⛔ É por ele que a página recusa montar em outro projeto (revisão de 2026-12-24, N15)."""
+    jid = _job_pronto({"name": "D02", "groups": [{"fps": 24, "takes": []}]})
+    tb.marcar_presenca("premiere")
+    escrever = lambda p: {"arquivo": p["output_path"], "merged": 1, "bins": {}}  # noqa: E731
+    for extra in ({"projeto": "/p/D02.prproj"}, {}):
+        assert S.api_enfileirar_montagem({"job_id": jid, **extra}).status == 200
+        assert tb.pegar_job("premiere").get("projeto") == extra.get("projeto")
+        assert S.api_enfileirar_merged({"job_id": jid, **extra}, escrever).status == 200
+        job = tb.pegar_job("premiere")
+        assert job.get("projeto") == extra.get("projeto")
+        Path(job["arquivo"]).parent.rmdir()
+
+
+def test_a_fila_longa_nao_vence_enquanto_o_programa_monta(monkeypatch):
+    """A página não busca trabalho montando: a 3ª diária espera as duas primeiras, e isso não é programa fechado."""
+    relogio = [10_000.0]
+    monkeypatch.setattr(tb.time, "monotonic", lambda: relogio[0])
+    tb._zerar()
+    for m in ("m1", "m2", "m3"):
+        tb.registrar_montagem(m, "premiere", m)
+        tb.enfileirar_nle([{"id": m}], "premiere")
+    assert tb.pegar_job("premiere")["id"] == "m1"
+    relogio[0] += tb.NLE_JOB_TTL + 60                    # a 1ª levou mais que o prazo inteiro
+    assert tb.montagem("m3")["estado"] == "na_fila"
+    tb.montagem_terminou("m1", True, "ok")
+    assert tb.pegar_job("premiere")["id"] == "m2"
+    tb.montagem_terminou("m2", True, "ok")
+    relogio[0] += tb.NLE_JOB_TTL + 1                     # agora sim: livre, e ninguém buscou
+    assert tb.montagem("m3")["estado"] == "erro" and tb.pegar_job("premiere") is None
+    tb._zerar()
+
+
+def test_o_programa_que_caiu_montando_nao_segura_a_fila_para_sempre(monkeypatch):
+    relogio = [10_000.0]
+    monkeypatch.setattr(tb.time, "monotonic", lambda: relogio[0])
+    tb._zerar()
+    for m in ("m1", "m2"):
+        tb.registrar_montagem(m, "premiere", m)
+        tb.enfileirar_nle([{"id": m}], "premiere")
+    tb.pegar_job("premiere")
+    relogio[0] += tb.MONTANDO_NO_MAXIMO + 1
+    assert tb.montagem("m2")["estado"] == "erro"
+    tb._zerar()

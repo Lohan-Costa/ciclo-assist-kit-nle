@@ -11,7 +11,9 @@ os lugares onde os instaladores do Mac põem as coisas, NESTA ordem — `~/.loca
 do Homebrew, porque o `claude` do Homebrew/npm costuma ser o velho (medido aqui: 2.1.150,
 que recusa `--restricted`, ao lado do 2.1.270 do instalador).
 
-No Windows nada muda: o `shutil.which` já resolve `claude.cmd` e `ffmpeg.exe` pelo PATH.
+No Windows o PATH serve para o `ffmpeg.exe`. ⛔ O `claude` tem conta própria (`achar_o_claude`): só o `.exe`. O npm
+instala um `claude.cmd`, e o `cmd.exe` corta os argumentos na 1ª quebra de linha: a persona engole `--restricted` e
+`--tools ""`, e o chat vira um shell na máquina do editor, sem aviso (medido em 2026-12-24; recusar: decisão do autor).
 """
 
 from __future__ import annotations
@@ -37,6 +39,16 @@ def achar(nome: str) -> str | None:
     if not extras:
         return None
     return shutil.which(nome, path=os.pathsep.join(str(p) for p in extras))
+
+
+def achar_o_claude() -> tuple[str | None, str]:
+    """(o caminho do `claude` que serve, o atalho recusado ou ""). No Windows só o `.exe` serve; ver o topo."""
+    if os.name != "nt":
+        return achar("claude"), ""
+    exe = shutil.which("claude.exe") or shutil.which("claude.exe", path=str(Path.home() / ".local" / "bin"))
+    if exe:
+        return exe, ""
+    return None, shutil.which("claude") or ""
 
 
 def onde_procurei() -> str:

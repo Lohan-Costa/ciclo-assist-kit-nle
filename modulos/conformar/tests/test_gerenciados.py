@@ -51,6 +51,9 @@ class _MC:
     def itens_da_bin(self, destino, flags):
         return list(self.bin)
 
+    def tem(self, metodo):          # os MCs com a API (o 2021 não tem: `_criar_clipes`, 2026-12-01)
+        return True
+
 
 def outras_copias():
     import os

@@ -148,7 +148,7 @@ class DirigidaFalsa:
         # comum. Os testes de clipe pela metade passam `completos` na mão.
         self.completos = completos
 
-    def __call__(self, raizes, alvos, arquivos, on_progress=None):
+    def __call__(self, raizes, alvos, arquivos, on_progress=None, ja_lidos=None):
         self.chamadas += 1
         self.filas.append(list(arquivos))
         self.alvos.append(dict(alvos))

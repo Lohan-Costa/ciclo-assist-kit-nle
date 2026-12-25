@@ -49,7 +49,7 @@ from typing import Iterator
 
 from ..servico import config as _config
 from .claude import (SEM_CONTA, MotorIndisponivel, persona, _traduzir, achar_o_cli, ambiente_do_modelo,
-                     frase_do_erro)
+                     frase_do_erro, limite_de_uso, no_lugar_do_modelo)
 
 log = logging.getLogger("cicloassist.motor.sessao")
 
@@ -141,6 +141,9 @@ class Sessao:
         #: `cancelar()` faz. O evento serve só para o laço saber que o EOF foi pedido, e
         #: não avisar "pronto" para um turno que ninguém terminou.
         self._cancelado = threading.Event()
+        #: Há um turno em andamento, com ou sem processo (2026-12-24): o Parar enquanto o `claude` ainda sobe não
+        #: achava o que matar, respondia "não havia turno", e o turno seguia até o fim.
+        self._em_turno = False
         #: As últimas linhas de stderr do CLI, drenadas de contínuo. Tamanho fixo porque
         #: o que serve a um diagnóstico é o FIM, e um processo que vive horas encheria a
         #: memória com aviso repetido.
@@ -302,10 +305,14 @@ class Sessao:
         saber disso — está escrito no botão.
         """
         proc = self._proc
-        if proc is None or proc.poll() is not None:
+        if not self._em_turno and (proc is None or proc.poll() is not None):
             return False
         self._cancelado.set()
         log.info("sessão %s: cancelada pelo editor", self.id[:8])
+        # ⚠️ Relido DEPOIS da marca: quem sobe o processo o guarda e então confere a marca, e um dos dois sempre vê.
+        proc = self._proc
+        if proc is None or proc.poll() is not None:
+            return True
         try:
             proc.kill()
         except Exception:
@@ -344,10 +351,50 @@ class Sessao:
     def perguntar(self, texto: str) -> Iterator[tuple[str, dict]]:
         """Um turno. Gera eventos `(tipo, dado)` até o `result`, e o processo segue vivo."""
         with self._trava:
-            yield from self._turno(texto, tentativa=1)
+            # ⛔ A marca de Parar é limpa SÓ aqui (2026-12-24): limpa depois de escrever a pergunta, ela apagava o
+            #   clique que chegou enquanto o processo subia.
+            self._cancelado.clear()
+            self._em_turno = True
+            try:
+                yield from self._turno(texto, tentativa=1)
+            finally:
+                self._em_turno = False
+
+    def _parou(self, comeco: float, houve_texto: bool = False) -> Iterator[tuple[str, dict]]:
+        """O fecho do turno que o editor mandou parar."""
+        self._cancelado.clear()
+        self._matar_ja()
+        yield "cancelado", {"duracao_s": round(time.monotonic() - comeco, 2), "houve_texto": houve_texto}
+
+    def _matar_ja(self) -> None:
+        """Sem os 5 s de cortesia do `_matar`: o editor mandou parar, e o processo pode nem ter lido a pergunta."""
+        if self._proc is not None and self._proc.poll() is None:
+            try:
+                self._proc.kill()
+            except Exception:
+                pass
+        self._matar()
+
+    def _erro_do_result(self, falhou: bool, texto_do_result: str, houve_texto: bool, detalhe: str = "") -> dict | None:
+        """O `erro` que o editor lê quando o `result` não é uma resposta; `None` quando o turno acabou bem.
+
+        ⛔⛔ MEDIDO em 2026-12-24: sem conta ou no limite de uso, o PRIMEIRO turno de toda conversa nova terminava em
+        `fim` com a resposta vazia, e o turno que já tinha texto na tela também dizia "pronto". Uma conta só para os dois
+        caminhos (`_turno` e `_turno_ja_de_pe`): duas já tinham divergido."""
+        # ⚠️ Com texto na tela e sem erro, a resposta é do modelo, mesmo que fale de limite ou de login.
+        do_cli = no_lugar_do_modelo(texto_do_result, falhou) if falhou or not houve_texto else ""
+        if do_cli:
+            return {"mensagem": SEM_CONTA if frase_do_erro(do_cli) == SEM_CONTA
+                    else limite_de_uso(do_cli, "Assim que voltar, é só perguntar de novo.")}
+        if not falhou:
+            return None
+        return {"mensagem": f"{self._quem()} parou no meio do turno." if houve_texto
+                            else f"{self._quem()} encerrou sem responder.",
+                "detalhe": (detalhe or texto_do_result)[:400]}
 
     def _turno(self, texto: str, tentativa: int) -> Iterator[tuple[str, dict]]:
-        if not self._vivo():
+        comeco = time.monotonic()
+        if not self._vivo() and not self._cancelado.is_set():
             # ⭐ `--resume` primeiro, SEMPRE. Ver o docstring do módulo: usar
             #    `--session-id` numa sessão existente descarta o fio em silêncio.
             try:
@@ -356,6 +403,9 @@ class Sessao:
                 yield "erro", {"mensagem": str(e)}
                 return
 
+        if self._cancelado.is_set():
+            yield from self._parou(comeco)
+            return
         proc = self._proc
         assert proc is not None
 
@@ -380,14 +430,13 @@ class Sessao:
         yield from self._aviso_do_local()
         houve_texto = False
         falhou = False
-        texto_do_erro = ""
+        texto_do_result = ""
         veio_o_result = False
         #: ⛔⛔ Falhas de API SEGUIDAS, sem nada entre elas. MEDIDO em campo (2026-09-17): o
         #: Ollama do Mac caiu, o CLI ficou repetindo `Connection error` e o turno nunca
         #: terminou — painel em "pensando…" por 40 minutos. O CLI repete até dez vezes e
         #: pode não emitir `result` nenhum; quem tem de desistir e dizer o motivo é a gente.
         falhas_seguidas = 0
-        self._cancelado.clear()
 
         for linha in proc.stdout:
             linha = linha.strip()
@@ -402,7 +451,7 @@ class Sessao:
             if evento.get("type") == "result":
                 veio_o_result = True
                 falhou = bool(evento.get("is_error"))
-                texto_do_erro = str(evento.get("result") or "") if falhou else ""
+                texto_do_result = str(evento.get("result") or "")
                 # ⚠️⚠️ **Traduzir ANTES de sair do laço.** O `result` é o único evento que
                 #    carrega `modelUsage` — contexto usado, janela e custo do turno. Este
                 #    `break` estava acima da tradução, e o medidor de conversa do painel
@@ -442,10 +491,7 @@ class Sessao:
         #    texto e com stderr vazio, o ramo de baixo podia ler o cancelamento como "a
         #    sessão não existia" e RESSUSCITAR o fio com `--session-id`.
         if self._cancelado.is_set():
-            self._cancelado.clear()
-            self._matar()
-            yield "cancelado", {"duracao_s": round(time.monotonic() - comeco, 2),
-                                "houve_texto": houve_texto}
+            yield from self._parou(comeco, houve_texto)
             return
 
         # ⛔⛔ EOF sem `result` é processo MORTO, nunca turno terminado. MEDIDO no macOS
@@ -483,19 +529,16 @@ class Sessao:
             #    do teste lá em cima. Dizer "o Claude encerrou sem responder" a quem
             #    acabou de mandar parar troca a causa — e foi o que ele leu em campo.
             if self._cancelado.is_set():
-                self._cancelado.clear()
-                yield "cancelado", {"duracao_s": round(time.monotonic() - comeco, 2),
-                                    "houve_texto": houve_texto}
+                yield from self._parou(comeco, houve_texto)
                 return
             # ⭐ Sem conta (2026-11-07): o CLI responde "Not logged in · Please run /login" no lugar do modelo — a frase
             #    diz onde entrar, em vez de "encerrou sem responder".
-            if frase_do_erro(texto_do_erro) == SEM_CONTA:
-                yield "erro", {"mensagem": SEM_CONTA}
-                return
-            yield "erro", {
-                "mensagem": f"{self._quem()} encerrou sem responder.",
-                "detalhe": erro[:400],
-            }
+            yield "erro", self._erro_do_result(True, texto_do_result, False, erro)
+            return
+
+        if (dado := self._erro_do_result(falhou, texto_do_result, houve_texto)) is not None:
+            self._matar()
+            yield "erro", dado
             return
 
         self.turnos += 1
@@ -504,6 +547,9 @@ class Sessao:
 
     def _turno_ja_de_pe(self, texto: str) -> Iterator[tuple[str, dict]]:
         """Repete o turno num processo recém-criado, sem tentar `--resume` de novo."""
+        if self._cancelado.is_set():
+            yield from self._parou(time.monotonic())
+            return
         proc = self._proc
         assert proc is not None
         mensagem = {
@@ -515,11 +561,15 @@ class Sessao:
             proc.stdin.write(json.dumps(mensagem, ensure_ascii=False) + "\n")
             proc.stdin.flush()
         except (BrokenPipeError, OSError, ValueError):
+            if self._cancelado.is_set():
+                yield from self._parou(comeco)
+                return
             yield "erro", {"mensagem": f"Não consegui falar com {self._quem().lower()}."}
             return
 
         yield from self._aviso_do_local()
-        veio_o_result = False
+        veio_o_result = falhou = houve_texto = False
+        texto_do_result = ""
         for linha in proc.stdout:
             linha = linha.strip()
             if not linha:
@@ -530,6 +580,8 @@ class Sessao:
                 continue
             if evento.get("type") == "result":
                 veio_o_result = True
+                falhou = bool(evento.get("is_error"))
+                texto_do_result = str(evento.get("result") or "")
                 # ⛔ O mesmo defeito que o `_turno` já pagou: sair sem traduzir jogava fora
                 #    o `modelUsage` do PRIMEIRO turno de toda conversa nova — sem gasto e
                 #    sem janela. MEDIDO em 2026-09-16 (`spikes/o_ollama_como_motor.py`).
@@ -537,23 +589,28 @@ class Sessao:
                     if saida[0] != "erro":
                         yield saida
                 break
-            yield from _traduzir(evento)
+            for saida in _traduzir(evento):
+                houve_texto = houve_texto or saida[0] == "texto"
+                yield saida
+
+        # ⛔⛔ O cancelamento ANTES do erro, como no `_turno`. Este é o caminho do
+        #    PRIMEIRO turno de toda conversa nova, e não tinha a checagem: o editor
+        #    parou um turno do Qwen e leu "O Claude encerrou sem responder" (2026-10-22).
+        if self._cancelado.is_set():
+            yield from self._parou(comeco, houve_texto)
+            return
 
         if not veio_o_result:
-            # ⛔⛔ O cancelamento ANTES do erro, como no `_turno`. Este é o caminho do
-            #    PRIMEIRO turno de toda conversa nova, e não tinha a checagem: o editor
-            #    parou um turno do Qwen e leu "O Claude encerrou sem responder" (2026-10-22).
-            if self._cancelado.is_set():
-                self._cancelado.clear()
-                self._matar()
-                yield "cancelado", {"duracao_s": round(time.monotonic() - comeco, 2),
-                                    "houve_texto": False}
-                return
             # O mesmo buraco do `_turno`: processo morto não é turno terminado.
             erro = self._stderr_do_morto(proc)
             self._matar()
             yield "erro", {"mensagem": f"{self._quem()} encerrou sem responder.",
                            "detalhe": erro[-400:]}
+            return
+
+        if (dado := self._erro_do_result(falhou, texto_do_result, houve_texto, self._ler_stderr())) is not None:
+            self._matar()
+            yield "erro", dado
             return
 
         self.turnos += 1

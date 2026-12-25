@@ -2943,11 +2943,13 @@ window.delapracaArrasto = (n) => {
     pontoNativo = { x: n.x, y: n.y, y_bruto: n.y_bruto, altura: n.altura, alvo: (alvo.id || alvo.className || alvo.tagName || "").toString().slice(0, 60),
                     bloco: bloco ? (bloco.id || "").slice(0, 40) : "", janela: [innerWidth, innerHeight] };
   }
-  if (n.tipo === "bin") {
+  if (n.tipo === "bin" || n.tipo === "avid_antigo") {
     if (n.fase === "soltou") {
       limparRealce();
       ultimoBloco = alvo.closest ? (alvo.closest(".bloco") || null) : null;
-      dizerNoArrasto("a bin do painel lateral não viaja no arrasto — abra a bin e arraste a timeline de dentro dela", false);
+      dizerNoArrasto(n.tipo === "bin"
+        ? "a bin do painel lateral não viaja no arrasto — abra a bin e arraste a timeline de dentro dela"
+        : "o arrasto deste Media Composer não disse qual é a timeline — use Carregar a seleção", false);
     }
     return;
   }

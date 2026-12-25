@@ -24,6 +24,11 @@ JOB_TTL = 120.0
 #: O painel que bateu há menos que isto está "ouvindo".
 NLE_LISTEN_TTL = 15.0
 MONTAGEM_TTL = 600.0
+#: Um pedido que ninguém buscou neste tempo vence (2026-12-24): sem isto, o Premiere aberto horas depois montava
+#: sozinho uma sequência de que o editor já tinha desistido. Folga para esperar a montagem anterior (até ~20 min).
+NLE_JOB_TTL = 1800.0
+#: Uma montagem "em andamento" há mais que isto é de um programa que caiu: não segura mais o prazo dos outros.
+MONTANDO_NO_MAXIMO = 7200.0
 
 #: O contador dos ids (`job_…`, `ponte-…`) — um só, como o `JOB_COUNTER` do Rust.
 _contador = itertools.count()
@@ -64,6 +69,7 @@ def _zerar() -> None:
         _jobs.clear()
     with _nle_trava:
         _pendentes.clear()
+        _entrou.clear()
         _ultimo_poll.clear()
     with _mont_trava:
         _montagens.clear()
@@ -183,13 +189,37 @@ def nle_de(v: Any) -> str:
     return v if v in ("resolve", "avid") else "premiere"
 
 
+#: Quando cada pendente entrou, pelo `id()` do pedido: fora dele, para o painel não receber campo nosso.
+_entrou: dict[int, float] = {}
+
+
 def enfileirar_nle(jobs: list[dict], alvo: str) -> int:
     alvo = nle_de(alvo)
     with _nle_trava:
         for j in jobs:
             j["nle"] = alvo
             _pendentes.append(j)
+            _entrou[id(j)] = time.monotonic()
     return len(jobs)
+
+
+def vencer_pendentes() -> None:
+    """Tira da fila o que passou do prazo e DIZ isso na montagem: quem pergunta não fica no "na fila" para sempre.
+
+    ⛔ O prazo conta desde que o programa ficou LIVRE: a página não busca nada enquanto monta, e as últimas diárias de
+    uma fila longa venciam com "o programa estava fechado?" enquanto ele montava as primeiras (releitura, 2026-12-24)."""
+    agora = time.monotonic()
+    livre = {n: _livre_desde(n, agora) for n in ("premiere", "resolve", "avid")}
+    with _nle_trava:
+        velhos = [j for j in _pendentes
+                  if agora - max(_entrou.get(id(j), agora), livre[nle_de(j.get("nle"))]) >= NLE_JOB_TTL]
+        for j in velhos:
+            _pendentes.remove(j)
+            _entrou.pop(id(j), None)
+    for j in velhos:
+        if isinstance(j.get("id"), str):
+            montagem_terminou(j["id"], False, "err|ninguém buscou o pedido em 30 minutos (o programa de edição estava "
+                                              "fechado?). Nada foi montado; peça a montagem de novo.")
 
 
 def ouvindo(alvo: str) -> bool:
@@ -205,12 +235,14 @@ def marcar_presenca(alvo: str) -> None:
 
 def pegar_job(alvo: str) -> Optional[dict]:
     alvo = nle_de(alvo)
+    vencer_pendentes()
     with _nle_trava:
         _ultimo_poll[alvo] = time.monotonic()
         job = None
         for i, j in enumerate(_pendentes):
             if nle_de(j.get("nle")) == alvo:
                 job = _pendentes.pop(i)
+                _entrou.pop(id(job), None)
                 break
     if job is not None and isinstance(job.get("id"), str):
         montagem_pega(job["id"])
@@ -226,10 +258,18 @@ class Montagem:
     estado: str = "na_fila"
     resumo: str = ""
     terminada: Optional[float] = None
+    pega: Optional[float] = None          # quando o programa a buscou; a que venceu na fila nunca teve
 
 
 _montagens: dict[str, Montagem] = {}
 _mont_trava = threading.Lock()
+
+
+def _livre_desde(alvo: str, agora: float) -> float:
+    """Quando este programa largou a última montagem: agora, se está montando; 0 se não montou nenhuma."""
+    with _mont_trava:
+        return max((v.terminada if v.terminada is not None else agora if agora - v.pega < MONTANDO_NO_MAXIMO else 0.0
+                    for v in _montagens.values() if v.nle == alvo and v.pega is not None), default=0.0)
 
 
 def registrar_montagem(mid: str, nle: str, nome: str) -> None:
@@ -244,7 +284,7 @@ def montagem_pega(mid: str) -> None:
     with _mont_trava:
         v = _montagens.get(mid)
         if v and v.estado == "na_fila":
-            v.estado = "montando"
+            v.estado, v.pega = "montando", time.monotonic()
 
 
 def montagem_terminou(mid: str, ok: bool, resumo: str) -> None:
@@ -255,6 +295,7 @@ def montagem_terminou(mid: str, ok: bool, resumo: str) -> None:
 
 
 def montagem(mid: str) -> Optional[dict]:
+    vencer_pendentes()
     with _mont_trava:
         v = _montagens.get(mid)
         return None if v is None else {"estado": v.estado, "nome": v.nome, "nle": v.nle, "resumo": v.resumo}

@@ -59,7 +59,7 @@ try:
     par = entrada.get("parametros") or (entrada.get("plano") or {}).get("parametros") or {}
     receita = entrada.get("receita_de") or entrada.get("receita") or ""
     certos = {"receita": receita == "preparar-diaria-no-mc",
-              "pasta": str(par.get("pasta", "")).rstrip("\/").lower() == PASTA.lower(),
+              "pasta": str(par.get("pasta", "")).rstrip("\\/").lower() == PASTA.lower(),
               "diaria": par.get("diaria") == "D01", "projeto": par.get("projeto") == PROJETO,
               "formato": par.get("formato") == "1080p/25"}
     repetidas = sum(1 for c in set(chamadas) if chamadas.count(c) > 1)

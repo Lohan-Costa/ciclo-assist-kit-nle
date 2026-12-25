@@ -45,10 +45,13 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import subprocess
 import threading
 import time
+import unicodedata
 from dataclasses import dataclass, field
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
@@ -65,7 +68,8 @@ PRAZO_DA_SONDA = 20
 #: outra regra —, a sondagem velha deixa de valer sozinha e os arquivos são sondados de
 #: novo. Sem isto, um campo acrescentado hoje só apareceria em mídia nova, e a aba diria
 #: "não sei a duração" para sempre no acervo que já está em disco.
-VERSAO_DA_SONDA = 3
+#: 4 (2026-12-24): a taxa passou a ser a `avg_frame_rate` (ver `_sondar`).
+VERSAO_DA_SONDA = 4
 
 #: ⚠️ `-v error` e nada mais: o ffprobe fala muito em stderr e o Windows entrega isso em
 #: cp1252 — texto do console não pode virar exceção no meio de uma varredura.
@@ -124,13 +128,32 @@ class Clipe:
         }
 
 
+def _taxa_do_fluxo(fluxo: dict[str, Any]) -> str:
+    """A taxa da imagem, como fração: `avg_frame_rate`, e só sem ela a `r_frame_rate`.
+
+    ⛔⛔ MEDIDO em 2026-12-24: no OP-Atom MPEG-2 do transcode do Avid a `r_frame_rate` vem
+    pela METADE (12000/1001 num clipe de 24000/1001), e era ela que se guardava. Duração ×
+    taxa dava metade dos quadros: vetores e decupagem só olhavam a primeira metade do
+    clipe, e a micro escrevia os segundos em dobro. Mesma regra de `identidade.sondar`.
+    ⚠️ O recuo é obrigatório: DNxHD e ProRes em OP-Atom trazem `avg_frame_rate` = `0/0`.
+    """
+    for campo in ("avg_frame_rate", "r_frame_rate"):
+        texto = str(fluxo.get(campo) or "")
+        try:
+            if Fraction(texto) > 0:
+                return texto
+        except (ValueError, ZeroDivisionError):
+            continue
+    return ""
+
+
 def _sondar(arquivo: Path) -> dict[str, Any] | None:
     """Um `ffprobe`. Devolve `{chave, nome, tipos}` ou `None` se o arquivo não serve."""
     try:
         # ⚠️ O nome em `COMANDO` é resolvido aqui: com o PATH curto de um launcher do Mac,
         #    "ffprobe" puro não é achado (ver `binarios`).
         r = subprocess.run(
-            [_binarios.achar(COMANDO[0]) or COMANDO[0], *COMANDO[1:], str(arquivo)],
+            [_binarios.achar(COMANDO[0]) or COMANDO[0], *COMANDO[1:], "file:" + os.path.abspath(str(arquivo))],
             capture_output=True,
             timeout=PRAZO_DA_SONDA,
             # ⚠️ Sem isto o Windows abre uma janela de console a cada arquivo — mil e
@@ -176,10 +199,10 @@ def _sondar(arquivo: Path) -> dict[str, Any] | None:
         if tipo in ("video", "audio"):
             tipos[tipo] = tipos.get(tipo, 0) + 1
         if tipo == "video" and not taxa:
-            # ⭐ `r_frame_rate` vem como fração ("24000/1001") e é assim que ela tem de
-            #   ser guardada: virar float aqui perderia o 23,976 exato, e é dele que sai
-            #   a POSIÇÃO do quadro que a gente extrai.
-            taxa = str(fluxo.get("r_frame_rate") or "")
+            # ⭐ A taxa vem como fração ("24000/1001") e é assim que ela tem de ser
+            #   guardada: virar float aqui perderia o 23,976 exato, e é dele que sai a
+            #   POSIÇÃO do quadro que a gente extrai.
+            taxa = _taxa_do_fluxo(fluxo)
         if tipo == "audio" and not amostragem:
             try:
                 amostragem = int(fluxo.get("sample_rate") or 0)
@@ -523,7 +546,48 @@ def ler(raiz: Path | None = None) -> dict[str, Any]:
                 ja.setdefault("por_tipo", {}).setdefault(tipo, []).extend(quais)
             for tipo, quantos in (c.get("tracks") or {}).items():
                 ja["tracks"][tipo] = ja.get("tracks", {}).get(tipo, 0) + quantos
+    for clipe in clipes.values():
+        _sem_repetidos(clipe)
     return {"pastas": pastas, "clipes": clipes}
+
+
+def _sem_repetidos(clipe: dict[str, Any]) -> None:
+    """Tira do clipe o arquivo que entrou duas vezes: o mesmo caminho, ou uma cópia dele.
+
+    ⛔⛔ Revisão de 2026-12-24. Varrer uma pasta e depois uma subpasta dela somava os MESMOS
+    arquivos: dois canais viravam quatro e o `amix` dobrava o som. E a cópia num volume
+    desligado entrava na lista do ffmpeg, que falha inteiro por um arquivo que não abre —
+    com a outra cópia ali, pronta. Entre cópias, fica a que existe agora.
+
+    ⚠️ Cópia é o mesmo NOME de arquivo dentro do mesmo master (o nome do OP-Atom leva a
+    track e um código próprio). Canais de nomes diferentes em pastas diferentes continuam
+    somando: são o som do clipe, espalhado.
+    ⚠️ Só há `stat` quando há repetido — esta leitura é feita a cada pergunta da aba.
+    """
+    def unicos(lista: list[str]) -> list[str]:
+        por_nome: dict[str, str] = {}
+        for caminho in lista:
+            nome = unicodedata.normalize("NFC", re.split(r"[\\/]", str(caminho))[-1]).lower()
+            fica = por_nome.get(nome)
+            if fica is None or (fica != caminho and not os.path.isfile(fica)
+                                and os.path.isfile(caminho)):
+                por_nome[nome] = caminho
+        return list(por_nome.values())
+
+    antes = list(clipe.get("arquivos") or [])
+    depois = unicos(antes)
+    if len(depois) == len(antes):
+        return
+    clipe["arquivos"] = depois
+    clipe["bytes"] = int(clipe.get("bytes", 0) * len(depois) / len(antes))
+    por_tipo = dict(clipe.get("por_tipo") or {})
+    tracks = dict(clipe.get("tracks") or {})
+    for tipo, quais in por_tipo.items():
+        ficam = unicos(list(quais))
+        if tracks.get(tipo) and quais:
+            tracks[tipo] = round(tracks[tipo] * len(ficam) / len(quais))
+        por_tipo[tipo] = ficam
+    clipe["por_tipo"], clipe["tracks"] = por_tipo, tracks
 
 
 def pastas_de_midia(raizes: Iterable[str | Path] | None = None) -> list[Path]:

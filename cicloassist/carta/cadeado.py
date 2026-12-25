@@ -27,6 +27,7 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..troca import trocar
 from .projeto import PARCIAL, maquina
 
 SUFIXO = ".cartalck"
@@ -47,6 +48,12 @@ def do_arquivo(bin_: str | Path) -> Path:
     return b.with_name(b.name[: -len(b.suffix)] + SUFIXO) if b.suffix else b.with_name(b.name + SUFIXO)
 
 
+#: o que se devolve quando o arquivo existe e não se lê — `ilegivel` separa isto de "é de outro" (2026-12-24)
+_ILEGIVEL = {"quem": "", "maquina": "", "desde": "", "n": None, "token": None, "ilegivel": True}
+#: as releituras de um cadeado ilegível: curtas, porque quem confere pode estar segurando a trava da bin
+RELER_S = (0.02, 0.05)
+
+
 def ler(bin_: str | Path) -> dict | None:
     """O que o cadeado diz (quem, máquina, desde, n, token), ou None se a bin está livre. Ilegível = não é livre: um
     arquivo de cadeado que não se lê (sendo gravado agora, ou estragado) é tratado como de alguém sem nome."""
@@ -55,13 +62,24 @@ def ler(bin_: str | Path) -> dict | None:
         texto = arq.read_text(encoding="utf-8")
     except FileNotFoundError:
         return None
-    except OSError:
-        return {"quem": "", "maquina": "", "desde": "", "n": None, "token": None}
+    except (OSError, UnicodeDecodeError):
+        return dict(_ILEGIVEL)
     try:
         d = json.loads(texto)
-    except json.JSONDecodeError:
-        return {"quem": "", "maquina": "", "desde": "", "n": None, "token": None}
-    return d if isinstance(d, dict) else {"quem": "", "maquina": "", "desde": "", "n": None, "token": None}
+    except (ValueError, RecursionError):   # ⛔ RecursionError: JSON fundo (vermelho × azul, 12/12)
+        return dict(_ILEGIVEL)
+    return d if isinstance(d, dict) else dict(_ILEGIVEL)
+
+
+def ler_insistindo(bin_: str | Path) -> dict | None:
+    """`ler`, relendo um instante depois quando não deu (a rede piscou, ou o outro está escrevendo agora)."""
+    d = ler(bin_)
+    for espera in RELER_S:
+        if not (d and d.get("ilegivel")):
+            break
+        time.sleep(espera)
+        d = ler(bin_)
+    return d
 
 
 def _usuario() -> str:
@@ -76,14 +94,14 @@ def _agora() -> str:
 
 
 def _gravar_por_cima(arq: Path, dados: dict) -> None:
-    """Parcial + troca: quem lê vê o antigo ou o novo, nunca a metade. O parcial leva o PID (dois processos não
-    disputam o mesmo temporário)."""
-    tmp = arq.with_name(f"{arq.name}.{os.getpid()}{PARCIAL}")
+    """Parcial + troca: quem lê vê o antigo ou o novo, nunca a metade. O parcial leva um nome único: com o PID só,
+    duas threads do serviço disputavam o mesmo temporário (2026-12-24)."""
+    tmp = arq.with_name(f"{arq.name}.{uuid.uuid4().hex}{PARCIAL}")
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(json.dumps(dados, ensure_ascii=False))
         f.flush()
         os.fsync(f.fileno())
-    os.replace(tmp, arq)
+    trocar(tmp, arq)
 
 
 @dataclass
@@ -97,6 +115,8 @@ class Cadeado:
     desde: str
     n: int = 0
     perdido: bool = False
+    #: a última conferência não conseguiu LER o cadeado: não está confirmado (não grave), mas também não se perdeu
+    ilegivel: bool = False
     renovado_em: float = field(default_factory=time.monotonic)
 
     pid: int = field(default_factory=os.getpid)
@@ -107,10 +127,17 @@ class Cadeado:
                 "desde": self.desde, "n": self.n, "token": self.token, "pid": self.pid}
 
     def conferir(self) -> bool:
-        """Ainda é meu? (lido do disco: assumido por outro ou apagado à mão = perdido, de vez)."""
+        """Ainda é meu? (lido do disco: assumido por outro ou apagado à mão = perdido, de vez).
+
+        ⛔ Não conseguir LER não é ter perdido (2026-12-24): um erro passageiro do disco ou do NAS tirava a bin do
+        editor para sempre, mandava o gesto para uma cópia e o deixava de fora pelo próprio cadeado. Ilegível devolve
+        False (ninguém grava sem posse confirmada) com `ilegivel` ligado e `perdido` desligado."""
         if self.perdido:
             return False
-        d = ler(self.bin)
+        d = ler_insistindo(self.bin)
+        self.ilegivel = bool(d and d.get("ilegivel"))
+        if self.ilegivel:
+            return False
         if not d or d.get("token") != self.token:
             self.perdido = True
         return not self.perdido
@@ -118,7 +145,7 @@ class Cadeado:
     def renovar(self, forcar: bool = False) -> bool:
         """Soma 1 no contador, se já for hora (ou `forcar`). Devolve se o cadeado continua meu."""
         if not self.conferir():
-            return False
+            return self.ilegivel   # não deu para ler agora: não renova, e o próximo ciclo confere de novo
         if not forcar and time.monotonic() - self.renovado_em < RENOVAR_S:
             return True
         self.n += 1
@@ -127,20 +154,24 @@ class Cadeado:
         except OSError:
             return True        # a rede piscou: o próximo ciclo tenta de novo (o cadeado continua no disco)
         self.renovado_em = time.monotonic()
-        return self.conferir()   # alguém assumiu no mesmo instante? quem ficou no disco é o dono
+        return self.conferir() or self.ilegivel   # alguém assumiu no mesmo instante? quem ficou no disco é o dono
 
     def ciclo(self) -> bool:
         """O ciclo de `CONFERIR_S`: conferir sempre, renovar quando for hora."""
         return self.renovar()
 
-    def liberar(self) -> None:
-        """Ao fechar a bin ou o app. Só tira o cadeado se ele ainda for meu (o de outro nunca)."""
+    def liberar(self) -> bool:
+        """Ao fechar a bin ou o app. Só tira o cadeado se ele ainda for meu (o de outro nunca). False = não deu para
+        ler de quem é: ele fica no disco e continua sendo este objeto (2026-12-24)."""
         if self.conferir():
             try:
                 do_arquivo(self.bin).unlink()
             except FileNotFoundError:
                 pass
+        elif self.ilegivel:
+            return False
         self.perdido = True
+        return True
 
 
 def pegar(bin_: str | Path, bin_id: str, quem: str | None = None, maq: str | None = None) -> Cadeado | None:
@@ -202,7 +233,7 @@ def assumir(bin_: str | Path, bin_id: str, visto: dict | None, quem: str | None 
     _gravar_por_cima(do_arquivo(bin_), c._dados())
     if espera_s:
         time.sleep(espera_s)
-    return c if c.conferir() else None
+    return c if c.conferir() or c.ilegivel else None    # ilegível: o que está lá pode ser o meu; quem grava confere
 
 
 # ── a SOBRA desta máquina (autor, 2026-11-29: o app fechado à força deixava a bin "aberta por" o próprio editor) ──────
@@ -265,7 +296,7 @@ def retomar(bin_: str | Path, bin_id: str, visto: dict, quem: str | None = None,
     c = Cadeado(bin=Path(bin_), bin_id=bin_id, token=uuid.uuid4().hex, quem=quem or _usuario(),
                 maquina=maq or maquina(), desde=_agora())
     _gravar_por_cima(do_arquivo(bin_), c._dados())
-    return c if c.conferir() else None
+    return c if c.conferir() or c.ilegivel else None
 
 
 # ── o PEDIDO (autor, 2026-11-29): quem vê o cadeado de outro pede; o dono libera ou mantém ───────────────────────────
@@ -282,7 +313,7 @@ def do_pedido(bin_: str | Path) -> Path:
 def ler_pedido(bin_: str | Path) -> dict | None:
     try:
         d = json.loads(do_pedido(bin_).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
     return d if isinstance(d, dict) else None
 

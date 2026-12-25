@@ -23,7 +23,7 @@ var SINC_TYPE_BIN = 2;
 // contagem ao vivo do botão não passam por ele, e a bin do Premiere aceita still,
 // PSD, LUT e legenda — todos com `getMediaPath()` preenchido.
 var SINC_MEDIA_EXT = ["mp4", "mxf", "mov", "avi", "mkv", "mts", "m2ts", "m2t", "r3d",
-                        "braw", "wav", "aac", "mp3", "aiff"];
+                        "braw", "wav", "aac", "mp3", "aiff", "aif"];   // .aif: o motor o lê e casa (medido, 2026-12-24)
 
 /**
  * O caminho de mídia de um item da bin, ou "" se ele não for câmera/som.
@@ -258,20 +258,46 @@ function sincImportMissing(pathsStr, binName, labelsStr) {
   }
 }
 
-/** Cria uma sequência com as configurações do primeiro clipe e a deixa VAZIA. */
+/** Os `sequenceID` do projeto, para saber depois qual sequência nasceu. */
+function sincIdsDasSequencias() {
+  var ids = {}, seqs = app.project.sequences;
+  for (var i = 0; seqs && i < seqs.numSequences; i++) ids[String(seqs[i].sequenceID)] = true;
+  return ids;
+}
+
+/** A sequência que não existia em `antes`, já ATIVA (o QE só enxerga a ativa); null se nenhuma nasceu ou não ativou. */
+function sincSequenciaNova(antes) {
+  var nova = null, ativa = app.project.activeSequence, seqs = app.project.sequences;
+  if (ativa && !antes[String(ativa.sequenceID)]) return ativa;
+  for (var i = 0; seqs && i < seqs.numSequences; i++) {
+    if (!antes[String(seqs[i].sequenceID)]) nova = seqs[i];
+  }
+  if (!nova) return null;
+  try { app.project.activeSequence = nova; } catch (e) { return null; }
+  ativa = app.project.activeSequence;
+  return ativa && String(ativa.sequenceID) === String(nova.sequenceID) ? ativa : null;
+}
+
+/**
+ * Cria uma sequência com as configurações do primeiro clipe e a deixa VAZIA.
+ *
+ * ⛔ Só se esvazia a que ACABOU DE NASCER (2026-12-24): a ativa era tomada pela nova sem conferir, e se o Premiere não
+ * criasse, ou criasse sem ativar, apagavam-se os clipes da sequência aberta do editor.
+ */
 function sincNewEmptySequence(name, firstItem) {
-  var seq = null;
+  var seq = null, antes = sincIdsDasSequencias();
   // createNewSequenceFromClips herda as settings do clipe (resolução/fps) — bem melhor
   // que a default SD. Ele adiciona o clipe; limpamos depois.
   try {
     if (firstItem && typeof app.project.createNewSequenceFromClips === "function") {
       app.project.createNewSequenceFromClips(name, [firstItem], app.project.rootItem);
-      seq = app.project.activeSequence;
     }
-  } catch (e) { seq = null; }
+  } catch (e) { /* a conferência abaixo diz se nasceu */ }
+  seq = sincSequenciaNova(antes);
   if (!seq) {
-    try { app.project.createNewSequence(name, ""); seq = app.project.activeSequence; }
+    try { app.project.createNewSequence(name, ""); seq = sincSequenciaNova(antes); }
     catch (e2) { return null; }
+    if (!seq) return null;
   }
   // Esvazia todas as tracks (o createFromClips deixou o 1º clipe posto).
   function clearTracks(tracks) {

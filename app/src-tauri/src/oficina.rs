@@ -25,6 +25,10 @@ pub(crate) fn abrir(app: &tauri::AppHandle) -> Result<(), String> {
         let _ = j.set_focus();
         return Ok(());
     }
+    if crate::impostor_na_porta(7824) {
+        // ⛔ P1 (vermelho × azul de 12/12): a janela não carrega a página de quem não provou ser o serviço
+        return Err("quem atende a porta 7824 não provou ser o Ciclo Assist desta versão: feche o app e abra de novo".into());
+    }
     let url: tauri::Url = ENDERECO.parse().map_err(|e| format!("{e}"))?;
     let fixada = app.state::<EstadoApp>().0.lock().unwrap().fixada;
     let janela = tauri::webview::WebviewWindowBuilder::new(app, JANELA, WebviewUrl::External(url))

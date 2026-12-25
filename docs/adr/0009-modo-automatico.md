@@ -70,5 +70,7 @@ bin"* ser verdade, e não só mais rápido.
   modelo gravaria em caminho que ninguém arrastou, sem cartão. Duas trancas agora: o
   motor sobe com `--tools ""` (zero nativas), e o portão recusa por nome o que não for
   `mcp__ciclo__*` — ligado ou desligado, e sem virar cartão.
+- **Exceção (autor, 2026-12-24):** o `continuar_fluxo` que TROCA argumento de um passo pede o clique mesmo com o automático
+  ligado: o editor aprovou o plano de antes. Tentar de novo igual, pular e cancelar seguem sozinhos (`portao._corrige_argumentos`).
 - ⚠️ **Por medir:** o comportamento do automático numa sequência longa de escritas — dez
   `montar_corte` seguidos, por exemplo. Hoje nada limita quantas ações um turno dispara.

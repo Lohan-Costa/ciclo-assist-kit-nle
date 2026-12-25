@@ -15,7 +15,7 @@
   "result": {
     "sent": "Pronto — o Sincronizar abriu a lista de bins.",
     "opened": "Janela do Sincronizar à frente.",
-    "failed": "Não consegui falar com o Sincronizar: {{msg}}"
+    "failed": "Não deu certo: {{msg}}"
   },
   "panel": {
     "title": "Sincronizar",
@@ -235,13 +235,27 @@
     "installed": "Integração instalada. Feche e abra o Premiere.",
     "dropBin": "A bin da barra lateral não traz os clipes. Abra a bin e arraste os clipes de dentro dela.",
     "dropOffline": "Nenhum programa conectado para receber o arrasto.",
-    "reviewMarker": "Sincronizar: revisar corte",
-    "reviewComment": "{{name}} foi cortado pela tomada seguinte da mesma câmera, que ficou no TC dela (câmera lenta?). Confira o corte.",
-    "reviewCount": "{{n}} clipe(s) cortado(s) pela tomada seguinte: veja os marcadores “Sincronizar: revisar corte”.",
+    "reviewMarker": "Sincronizar: revisar sobreposição",
+    "reviewComment": "{{name}} se sobrepõe à tomada seguinte da mesma câmera pelo TC (câmera lenta ou relógio repetido?). Nada foi cortado: a seguinte ficou na trilha de cima. Confira.",
+    "reviewCount": "{{n}} clipe(s) se sobrepõem à tomada seguinte da mesma câmera, que foi para a trilha de cima (nada foi cortado): veja os marcadores “Sincronizar: revisar sobreposição”.",
+    "manyTracks": "A montagem pede {{n}} trilhas de um tipo só, mais de 99: confira se todas existem na sequência.",
+    "doubtMarker": "Sincronizar: conferir sync",
+    "doubt_ambiguous": "{{name}}: o som não decidiu o lugar deste clipe. Confira o sync.",
+    "doubt_unverified": "{{name}}: o som casou fraco e nada confirma a posição. Confira o sync.",
+    "doubt_weak_match": "{{name}}: casou com um som curto demais para confirmar. Confira se é o som desta tomada.",
+    "doubt_tc_only": "{{name}}: está no lugar que o timecode diz; o som não confirmou. Confira o sync.",
+    "doubt_chronology_locked": "{{name}}: está na ordem da câmera, mas o som dizia outro lugar. Confira o sync.",
+    "doubt_anchor_window_impossible": "{{name}}: não cabe entre os clipes vizinhos da mesma câmera. Confira a posição.",
+    "doubt_overlap_pushed": "{{name}}: foi afastado de outro clipe da mesma câmera, com quem se sobrepunha. Confira o sync.",
+    "doubt_overlap_unresolved": "{{name}}: está por cima de outro clipe da mesma câmera. Confira a posição.",
+    "doubtCount": "{{n}} clipe(s) com posição incerta, confira o sync: {{names}}.",
+    "dailiesFailed": "{{n}} diária(s) ficaram de fora, o sync delas falhou: {{names}}.",
+    "unreadCount": "{{n}} arquivo(s) que não consegui ler ou usar: {{names}}.",
     "jobReceived": "Pedido do Ciclo Assist: montando “{{name}}” no Premiere…",
     "mergedImporting": "Pedido do Ciclo Assist: importando os merged “{{name}}” no Premiere…",
     "mergedDone": "Pronto: {{n}} merged clips importados ({{bins}}).",
     "mergedNothing": "Os merged já estavam no projeto: nada novo importado.",
+    "otherProject": "o projeto ativo do Premiere é {{ativo}}, e este pedido é do {{pedido}}. Parei aqui: volte ao projeto certo e peça de novo.",
     "jobFailed": "O pedido do Ciclo Assist falhou: {{msg}}"
   }
 }

@@ -193,7 +193,7 @@ def _cob(**k):
 
 
 def test_plano_ancora_a_arte_no_corte():
-    plano = P.validar({"bin": "B", "nome": "MVC", "cortes": CORTES,
+    plano = P.validar({"bin": "B", "nome": "PROGRAMA-J", "cortes": CORTES,
                        "coberturas": [_cob(deslocamento_frames=30, trilha="V3")]})
     cob = plano.coberturas[0]
     assert plano.inicio_do_corte(cob.sobre_o_corte) + cob.deslocamento_frames == 130
@@ -209,7 +209,7 @@ def test_plano_ancora_a_arte_no_corte():
 ])
 def test_plano_recusa_cobertura_malformada(cob, frase):
     with pytest.raises(P.PlanoInvalido, match=frase):
-        P.validar({"bin": "B", "nome": "MVC", "cortes": CORTES, "coberturas": [cob]})
+        P.validar({"bin": "B", "nome": "PROGRAMA-J", "cortes": CORTES, "coberturas": [cob]})
 
 
 def test_montar_corte_poe_a_arte_na_v2_e_segue_o_drop_frame_do_projeto(base, tmp_path,
@@ -241,9 +241,9 @@ def test_montar_corte_poe_a_arte_na_v2_e_segue_o_drop_frame_do_projeto(base, tmp
             return None
 
     monkeypatch.setattr(C, "MediaComposer", _MC())
-    r = C.montar_corte(bin=str(caminho), nome="MVC 9 6", cortes=CORTES,
+    r = C.montar_corte(bin=str(caminho), nome="PROGRAMA-J 9 6", cortes=CORTES,
                        coberturas=[_cob(deslocamento_frames=30)])
     assert r["ok"] and r["coberturas"] == 1 and r["drop_frame"], r
-    leitura = TE.ler(tmp_path / "MVC 9 6.avb", "MVC 9 6")
+    leitura = TE.ler(tmp_path / "PROGRAMA-J 9 6.avb", "PROGRAMA-J 9 6")
     assert leitura["inicio"] == "01;00;00;00"
     assert leitura["trilhas"]["V2"][0].startswith("01;00;04;10 → ")   # 130 quadros

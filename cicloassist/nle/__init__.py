@@ -25,7 +25,11 @@ toda ferramenta chamada nele. Com o Avid e o Premiere abertos ao mesmo tempo, va
 
 from __future__ import annotations
 
+import subprocess
+import sys
 import threading
+import time
+from contextlib import contextmanager
 
 AVID = "avid"
 PREMIERE = "premiere"
@@ -50,8 +54,78 @@ def definir(nle: str) -> None:
 
 
 def atual() -> str:
+    de_fora = getattr(_de_fora, "valor", None)
+    if de_fora:
+        return de_fora
     with _trava:
         return _atual
+
+
+# ── o cliente MCP DE FORA, sem turno do app (2026-12-23) ─────────────────────────────────────────
+#: ⛔⛔ MEDIDO no PRODUCAO-P (22–23/12): o serviço ligado, o Premiere aberto com a ponte viva, e
+#: ninguém conversando pelo chat do app (só scripts e o Claude de fora, pelo `/externo`). O global
+#: ficou no Avid de fábrica, e o Claude de fora via as ferramentas do Media Composer — e nenhuma do
+#: Premiere, que era o programa aberto. Sem turno vivo, quem diz o NLE é o que está ABERTO.
+#: ⭐ Valor da THREAD que atende o pedido (a ferramenta roda nela), nunca o global: um turno do app
+#: que comece no meio continua dono do seu editor.
+_de_fora = threading.local()
+_cache_aberto: dict = {"quando": 0.0, "valor": None}
+_CACHE_ABERTO_S = 5.0
+
+
+def _avid_aberto() -> bool:
+    try:
+        if sys.platform == "win32":
+            p = subprocess.run(["tasklist", "/FI", "IMAGENAME eq AvidMediaComposer.exe", "/NH"],
+                               capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=10,
+                               creationflags=0x08000000)
+            return "avidmediacomposer.exe" in (p.stdout or "").lower()
+        p = subprocess.run(["pgrep", "-x", "AvidMediaComposer"], capture_output=True,
+                           stdin=subprocess.DEVNULL, timeout=10)
+        return p.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def _premiere_aberto() -> bool:
+    from .premiere import ponte
+    if ponte.painel_vivo():
+        return True
+    from .. import premiere_app
+    return premiere_app.processo_vivo()
+
+
+def quem_esta_aberto() -> str | None:
+    """O editor ABERTO nesta máquina, se for um só; os dois ou nenhum → `None` (não decide).
+    Guardado por alguns segundos: o cliente de fora faz vários pedidos seguidos."""
+    agora = time.monotonic()
+    if agora - _cache_aberto["quando"] < _CACHE_ABERTO_S:
+        return _cache_aberto["valor"]
+    premiere, avid = _premiere_aberto(), _avid_aberto()
+    valor = PREMIERE if premiere and not avid else AVID if avid and not premiere else None
+    _cache_aberto.update(quando=agora, valor=valor)
+    return valor
+
+
+def _sem_turno_do_app() -> bool:
+    from ..servico import turno
+    t = turno.atual()
+    return t is None or not getattr(t, "_vivo", False)
+
+
+@contextmanager
+def do_cliente_de_fora():
+    """Para o pedido MCP de fora (`/externo`): sem turno vivo do app, o NLE desta thread é o que
+    está aberto. Com turno vivo, vale o do turno (o editor está conversando e esperando)."""
+    antes = getattr(_de_fora, "valor", None)
+    try:
+        _de_fora.valor = quem_esta_aberto() if _sem_turno_do_app() else None
+    except Exception:  # noqa: BLE001 — na dúvida, o comportamento de antes
+        _de_fora.valor = None
+    try:
+        yield _de_fora.valor
+    finally:
+        _de_fora.valor = antes
 
 
 def nome() -> str:

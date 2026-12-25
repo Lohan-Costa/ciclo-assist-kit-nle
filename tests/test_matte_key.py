@@ -64,7 +64,7 @@ def test_montar_corte_recusa_matte_key_com_a_frase_certa(monkeypatch, tmp_path):
             return {"caminho": str(tmp_path), "fps_aprox": 29.97}
 
     monkeypatch.setattr(C, "MediaComposer", _MC)
-    r = C.montar_corte(bin=str(tmp_path / "B.avb"), nome="MVC", cortes=[
+    r = C.montar_corte(bin=str(tmp_path / "B.avb"), nome="PROGRAMA-J", cortes=[
         {"take": "Matte Key: rdp HJ.new.01", "duracao_frames": 30, "confianca": "inferido",
          "fonte": "roteiro", "porque": "cartela"}])
     assert "matte key" in r["erro"] and "preset" not in r["erro"]

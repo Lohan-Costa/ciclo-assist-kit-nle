@@ -189,6 +189,9 @@ def trilhas_de_segmentos(segments: list[dict], q, chave, masters: dict[str, dict
             g = ganho_db(s.get("subclipe_ganho_level"))
             if g:                                  # o ganho de clipe DENTRO do subclipe (ex. +12 dB): toca junto no Avid
                 c["ganho_no_item_db"] = g
+        if (s.get("merged") or {}).get("uid"):
+            # ⭐ a camada do MERGED do Premiere (C3, 2026-12-10): `itens.do_premiere` a troca pelo `sincronizado`
+            c["merged"] = str(s["merged"]["uid"])
         if s.get("disabled"):
             c["desligado"] = True
         if s.get("has_motion_effect"):

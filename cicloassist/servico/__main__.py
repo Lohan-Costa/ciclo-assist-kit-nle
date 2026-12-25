@@ -42,7 +42,9 @@ def _publicar_mcp_externo() -> None:
         pass
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
-        _json.dump({"url": f"http://127.0.0.1:{PORTA}/mcp/{SEGREDO_DO_MCP}", "pids": {"servico": os.getpid()},
+        # ⛔ `/externo`, como o sem janela: sem ele o agente de fora caía no papel "chat" e o conform recusava a pasta
+        #   que o editor deu ("Não tenho permissão para abrir ISOLADO") sempre que a janela estava aberta (2026-12-09).
+        _json.dump({"url": f"http://127.0.0.1:{PORTA}/mcp/{SEGREDO_DO_MCP}/externo", "pids": {"servico": os.getpid()},
                     "desde": _time.time()}, f)
     os.replace(tmp, destino)
 

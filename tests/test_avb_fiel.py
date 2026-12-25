@@ -43,7 +43,11 @@ def test_string_nula_le_como_vazia_para_quem_usa():
     ctx = AVBIOContext("little")
     s = ctx.read_string(io.BytesIO(b"\xff\xff"))
     assert s == "" and not s and isinstance(s, str)
-    assert isinstance(s, StringNula)
+    # ⚠️ Pelos BYTES, não pela classe: o Conformar carregado no mesmo processo (`carta/timeline.py`) põe o remendo dele, igual,
+    #   por cima do nosso, e a nula continua saindo `ff ff` (medido em 2026-12-24).
+    saida = io.BytesIO()
+    ctx.write_string(saida, s)
+    assert saida.getvalue() == b"\xff\xff"
 
 
 def test_string_vazia_de_verdade_continua_00_00():

@@ -31,8 +31,20 @@ from . import fftools, safepath
 PCM_RATE = 8000   # Hz — resolução suficiente para sync; muda só aqui se precisar
 
 
+class AudioIlegivel(RuntimeError):
+    """O som DESTE arquivo não se lê (codec sem decodificador, arquivo cortado, disco que não respondeu).
+
+    ⚠️ Tem classe própria (2026-12-24) para o motor separar "este arquivo" de "esta máquina": o primeiro marca o
+    clipe e a diária segue; o segundo (ffmpeg ausente) continua derrubando, porque nada mais seria lido."""
+
+
 def _run(cmd: list[str], path: str) -> np.ndarray:
-    result = subprocess.run(cmd, capture_output=True, timeout=300)
+    try:
+        result = subprocess.run(cmd, capture_output=True, timeout=300)
+    except subprocess.TimeoutExpired:
+        # A mensagem do TimeoutExpired traz a linha de comando inteira, com o caminho (ver abaixo).
+        logging.getLogger(__name__).error("ffmpeg passou de 300 s em %s", path)
+        raise AudioIlegivel("o disco demorou demais para entregar o áudio deste arquivo") from None
     if result.returncode != 0:
         # O stderr do ffmpeg e o caminho absoluto vão para o LOG (do dono da
         # máquina), não para a exceção — ela sobe até o cliente HTTP, e ali o
@@ -40,7 +52,7 @@ def _run(cmd: list[str], path: str) -> np.ndarray:
         logging.getLogger(__name__).error(
             "ffmpeg falhou em %s: %s", path, result.stderr.decode(errors="replace")[-2000:]
         )
-        raise RuntimeError("não consegui ler o áudio deste arquivo")
+        raise AudioIlegivel("não consegui ler o áudio deste arquivo")
     return np.frombuffer(result.stdout, dtype=np.float32).copy()
 
 

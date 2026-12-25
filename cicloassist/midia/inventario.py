@@ -337,6 +337,70 @@ def de_uma(midia: _cache.Midia, clipe: dict[str, Any] | None = None,
     )
 
 
+def pela_metade(raiz: Path | None = None) -> list[dict[str, Any]]:
+    """As mídias cuja análise de imagem só alcançou a PRIMEIRA METADE do clipe.
+
+    ⛔ Até 2026-12-24 a taxa do OP-Atom MPEG-2 vinha pela metade (`acervo._taxa_do_fluxo`), e
+    o que se analisou com ela continua em disco. Isto só LÊ e responde quais são: refazer
+    gasta a assinatura (ou o Mac) do editor, e é ele quem manda.
+
+    `[{chave, nome, origem, estagios}]`. A prova de cada estágio está no que ele gravou:
+    vetores nas posições que a amostragem daria com METADE dos quadros; micro com segundos
+    em dobro; decupagem quando todo quadro em disco é da primeira metade.
+    ⚠️ Depois de refazer só os vetores, há quadros do clipe inteiro em disco e a decupagem
+    velha deixa de ser reconhecível: os dois se refazem juntos.
+    """
+    from . import acervo as _acervo
+    from . import frames as _frames
+    from . import identidade as _identidade
+
+    clipes = _acervo.ler(raiz).get("clipes") or {}
+    saida = []
+    for midia in _cache.todas(raiz):
+        posicoes = midia._ler_json(midia.arquivo("vetores.json")).get("posicoes") or []
+        notas = midia.ler_notas()
+        if not posicoes and not notas:
+            continue
+        clipe = clipes.get(midia.chave) or {}
+        sonda: dict[str, Any] = {}
+        for a in [*((clipe.get("por_tipo") or {}).get("video") or []),
+                  *(midia.manifesto().get("arquivos") or [])]:
+            try:
+                if not Path(a).is_file():
+                    continue
+                sonda = _identidade.sondar(a)
+            except (_identidade.IdentidadeErro, OSError):
+                continue
+            if sonda.get("tipo") == "video":
+                break
+        # ⚠️ Só o arquivo diz: a taxa guardada na varredura pode ser a errada. Volume
+        #   desligado fica de fora, e aparece quando voltar.
+        if sonda.get("tipo") != "video" or not sonda.get("busca_suspeita"):
+            continue
+        taxa, duracao = Fraction(sonda["fps"]), float(sonda["duracao_s"])
+
+        def cobre(ate: int) -> bool:
+            alvos = _frames.distribuir(0, max(1, ate), _vetores.QUANTOS)
+            return all(any(abs(p - a) <= 1 for p in posicoes) for a in alvos)
+
+        meio = duracao * taxa / 2
+        estagios = []
+        if posicoes and not cobre(int(duracao * taxa)) and cobre(int(meio)):
+            estagios.append(_estagios.VETORES)
+        quadros = midia.quadros_guardados()
+        if any(n.get("escopo") == "midia" for n in notas) and quadros and quadros[-1] <= meio:
+            estagios.append(DECUPAGEM)
+        if any(n.get("escopo") == "trecho" and n.get("fim_s") and n.get("duracao_frames")
+               and abs(float(n["fim_s"]) - (int(n.get("inicio_frames") or 0)
+                                            + int(n["duracao_frames"])) / float(taxa / 2)) < 0.01
+               for n in notas):
+            estagios.append(MICRO)
+        if estagios:
+            saida.append({"chave": midia.chave, "nome": midia.nome or midia.chave[:12],
+                          "origem": midia.origem, "estagios": estagios})
+    return saida
+
+
 def listar(raiz: Path | None = None,
            clipes: dict[str, Any] | None = None,
            origem: str | None = None) -> list[Linha]:

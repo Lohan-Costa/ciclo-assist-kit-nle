@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Piloto ao vivo</title>
+<meta name="claude:search" content="Proposta de pesquisa sobre um piloto de computador que acompanha a tela continuamente sem gastar tokens. Traz medições de captura e leitura de texto, um diagrama em três camadas, comparação com o Skydive e projetos abertos, e as provas propostas. Relatório técnico em verde-água.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@400..700&display=swap">
+<link rel="stylesheet" href="tema.css">
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head><body>
+<header class="capa"><div class="wrap">
+  <p class="eyebrow">Piloto · linha de pesquisa</p>
+  <h1>Um olho sempre aberto, sem gastar token</h1><div class="barra"></div>
+  <p class="lead">A demora do piloto está em esperar o modelo olhar cada foto. <strong>A proposta é um olho local que acompanha a tela o tempo todo e resolve o que já é conhecido.</strong> O Claude planeja e entra só na exceção. O olho ainda não entrou no piloto.</p>
+  <div class="numeros">
+    <div class="numero"><b>3–6 s</b><span>achar um botão hoje, perguntando ao Claude</span></div>
+    <div class="numero"><b>41 ms</b><span>ler um diálogo no Mac (mediana de 619 fotos)</span></div>
+    <div class="numero"><b>79 de 79</b><span>botões apontados no lugar certo na P1</span></div>
+    <div class="numero"><b>0</b><span>tokens nessa leitura</span></div>
+  </div>
+</div></header>
+<main class="wrap">
+<section><div class="cab"><p class="eyebrow">O desenho</p><h2>Três camadas, da mais rápida à mais cara</h2></div>
+  <div class="diagrama"><svg viewBox="0 0 960 250" role="img" aria-label="A tela alimenta o olho local. O conhecido é resolvido pelas mãos. O que não tem texto vai ao modelo local. O desconhecido vai ao Claude, que devolve o plano.">
+    <defs><marker id="p" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto" markerUnits="userSpaceOnUse"><path class="ponta" d="M0 0L9 4.5L0 9z"/></marker></defs>
+    <rect class="no slate" x="10" y="85" width="140" height="80" rx="10"/><text class="nome" x="30" y="120">Tela</text><text class="apoio" x="30" y="142">vídeo local</text>
+    <rect class="destaque" x="220" y="70" width="250" height="110" rx="10"/><text class="nome branco" x="240" y="102">1 · Reflexo</text><text class="branco-apoio" x="240" y="127">mudou? assentou?</text><text class="branco-apoio" x="240" y="148">está no catálogo ou no texto?</text>
+    <rect class="no teal" x="740" y="85" width="210" height="80" rx="10"/><text class="nome" x="760" y="120">Mãos</text><text class="apoio" x="760" y="142">age, confere, segue</text>
+    <rect class="no violet" x="520" y="10" width="190" height="58" rx="10"/><text class="nome" x="538" y="35">2 · Modelo local</text><text class="apoio" x="538" y="55">ícone sem texto</text>
+    <rect class="no violet" x="520" y="182" width="190" height="58" rx="10"/><text class="nome" x="538" y="207">3 · Claude</text><text class="apoio" x="538" y="227">plano e exceção</text>
+    <path class="con" d="M150 125H212" marker-end="url(#p)"/><path class="con" d="M470 125H732" marker-end="url(#p)"/><text class="legenda" x="552" y="115">passo conhecido</text>
+    <path class="con" d="M400 70V39H512" marker-end="url(#p)"/><path class="con" d="M710 39H845V77" marker-end="url(#p)"/>
+    <path class="con" d="M400 180V211H512" marker-end="url(#p)"/><path class="con" d="M710 211H845V173" marker-end="url(#p)"/>
+  </svg></div>
+  <p>O Claude deixa de responder “onde clico agora?” e passa a escrever o roteiro: <strong>quando aparecer X, faça Y, com prazo Z.</strong> O reflexo cumpre o roteiro. Tela fora do previsto para tudo e devolve ao Claude os quadros que importam.</p>
+  <div class="card aviso"><p class="eyebrow">O que não muda</p><p>Diálogo desconhecido é foto e parar. O olho só age durante uma pilotagem. F12 para tudo. Um piloto por vez.</p></div>
+</section>
+<section><div class="cab"><p class="eyebrow">Medido em 24/12</p><h2>P1: em 2.342 fotos, nenhum botão errado</h2><p class="muted">Mac M4 de 16 GB, sobre as fotos guardadas do piloto e do laboratório. O Windows está na P2, abaixo.</p></div>
+  <div class="grade">
+    <div class="card acao"><h3>Funcionou</h3><p>Apontou 79 botões, 72 em fotos de diálogo e 7 em telas inteiras, e todos estavam certos. Ampliar a foto 2× antes de ler corrigiu o “Leave”, o “OK” e o “Quit”/“Continue” que falhavam.</p><p>Acompanhar a tela a 30 quadros por segundo e comparar cada quadro custou 2,4 % de um núcleo na sonda, sem contar o serviço de captura do sistema.</p></div>
+    <div class="card aviso"><h3>Limites</h3><p>Calou em 4 fotos de 2 avisos conhecidos: a lista de erros do AAF e uma variante do aviso de teclado. Não lê botão sem texto, como o × do Premiere.</p><p>Ler a tela inteira leva 0,3 s e ocupa perto de um núcleo: só vale quando algo muda. O Resolve não tem catálogo e ficou fora da régua.</p></div>
+  </div>
+  <div class="card aviso"><p class="eyebrow">Achado e corrigido no piloto</p><p>O catálogo por foto confundiu “Effect does not apply” com “Leave the application?”. O clique cairia na beirada do OK. Só podia acontecer enquanto o piloto fecha o MC. <strong>Corrigido em 24/12, no Windows e no Mac:</strong> a comparação passou a olhar o desenho das letras e dos botões. Nas 619 fotos de diálogo, só as duas do engano mudaram de resultado.</p></div>
+  <p>Isso pesa porque o MC não mostra botões para a acessibilidade do sistema. Ler a imagem é o único caminho geral nele.</p>
+</section>
+<section><div class="cab"><p class="eyebrow">Referências</p><h2>O que o Skydive e os projetos abertos ensinam</h2></div>
+  <div class="tabela"><table class="stack"><thead><tr><th>Projeto</th><th>Como olha</th><th>Resultado declarado</th><th>O que aproveitar</th></tr></thead><tbody>
+  <tr><td><a href="https://openai.com/pt-BR/index/meet-skydive/">Skydive</a></td><td>Vídeo contínuo enviado ao modelo</td><td>De 11 para 2 min por tarefa; 5 h por semana no Pro 100</td><td>Olhar enquanto age. O custo é o que se quer evitar</td></tr>
+  <tr><td><a href="https://github.com/19PINE-AI/aoi">AOI</a> (MIT)</td><td>3 vezes por segundo, só guarda o que mudou</td><td>+17 a +48 pontos em tarefas com movimento</td><td>Mandar ao Claude até 5 quadros-chave, não um vídeo</td></tr>
+  <tr><td><a href="https://github.com/FSQ-lab/swoop">swoop</a> (MIT)</td><td>4 quadros por segundo, espera assentar</td><td>Cerca de 3 s até a primeira ação</td><td>Agir enquanto o modelo ainda escreve o resto</td></tr>
+  <tr><td><a href="https://openskydive.ai/benchmarks/">OpenSkydive 9B</a></td><td>Modelo próprio, 8 a 9 vezes por segundo</td><td>40 % de 60 tarefas; pede placa de 24 GB</td><td>Separar quem planeja de quem move a mão</td></tr>
+  </tbody></table></div>
+  <p class="muted">A OpenAI não publicou taxa de quadros, resolução nem atraso em segundos.</p>
+</section>
+<section><div class="cab"><p class="eyebrow">Modelo local</p><h2>Serve para achar um ícone, ainda não para dirigir</h2></div>
+  <p>Na placa planejada para o servidor (RTX 5060 Ti, 16 GB) cabem o <a href="https://huggingface.co/Hcompany/Holo-3.1-4B">Holo-3.1-4B</a> e o <a href="https://huggingface.co/mPLUG/GUI-Owl-1.5-4B-Instruct">GUI-Owl-1.5-4B</a>. Nos testes do OpenSkydive, eles concluíram <strong>8 a 10 % das tarefas inteiras</strong> e acertaram perto da metade no teste de achar elementos, com 0,5 a 0,7 s por passo numa placa muito mais forte.</p>
+  <p>O papel possível é propor um ponto quando não há texto, sempre com conferência. Fica no servidor, nunca no notebook. Falta medir em telas do MC e nessa placa.</p>
+</section>
+<section><div class="cab"><p class="eyebrow">Provas propostas</p><h2>P1, P2 e P3 feitas</h2></div>
+  <div class="provas">
+  <div class="prova"><div class="n">P1</div><div class="corpo"><h3>Olho nas fotos guardadas</h3><p>Leitura de texto e catálogo sobre as fotos de MC, Premiere e Resolve.</p><p class="medido">Feita em 24/12: 79 apontados, nenhum errado</p></div></div>
+  <div class="prova"><div class="n">P2</div><div class="corpo"><h3>O mesmo no Windows</h3><p>Captura e leitor de texto do próprio Windows, com o MC aberto.</p><p class="medido">Feita em 24/12: os mesmos 12 botões do Mac no catálogo, nenhum errado. Diálogo em 13,5 ms, tela inteira em 35 ms. Com projeto aberto, a tela leva 46 ms. São só 20 fotos.</p></div></div>
+  <div class="prova"><div class="n">P3</div><div class="corpo"><h3>Sombra</h3><p>O olho acompanha uma pilotagem real sem agir e anota o que faria.</p><p class="medido">Feita em 24/12, com o Media Composer abrindo e fechando de verdade: 3 avisos, 3 apontados no lugar certo, nenhum a mais. Mas o olho chega de 0,3 a 1,5 s depois do app, que já reconhece esses avisos pela foto.</p></div></div>
+  <div class="prova"><div class="n">P4</div><div class="corpo"><h3>Modelo local</h3><p>50 alvos do MC para Holo, GUI-Owl e Claude.</p><p class="medido">Régua: acerto, tempo e erro calado</p></div></div>
+  <div class="prova"><div class="n">P5</div><div class="corpo"><h3>Claude já aberto</h3><p>Hoje o localizador abre um processo novo a cada pergunta. Comparar com uma sessão mantida viva.</p><p class="medido">Régua: segundos por pergunta</p></div></div>
+  </div>
+</section>
+<section><div class="cab"><p class="eyebrow">Decisões pendentes</p><h2>Próximo passo: ler o aviso desconhecido</h2></div>
+  <ol class="passos"><li><strong>Autorizar a leitura do aviso desconhecido.</strong> O app leria só a janela do aviso e mostraria a frase ao editor, sem clicar.</li>
+  <li><strong>A foto lida a cada 20 s.</strong> O olho poderia dispensá-la quando nada mudou na tela. A P3 não mediu isso.</li>
+  <li><strong>A placa do servidor.</strong> Não mudar o plano de 16 GB por causa do piloto antes da P4.</li></ol>
+</section>
+<footer class="rodape"><span>Ciclo Media · Piloto</span><span>24/12/2026 · investigação</span></footer>
+</main></body></html>

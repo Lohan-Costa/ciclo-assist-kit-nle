@@ -1,0 +1,50 @@
+[
+ {
+  "nome": "salvar_projeto_mac",
+  "titulo": "",
+  "largura": 386,
+  "altura": 260,
+  "camada": 8,
+  "acao": "salvar as alterações dos projetos antes de fechar (Salvar · Não salvar · Cancelar, com \"Aplicar a tudo\")",
+  "especial": "decisao",
+  "foto": "salvar_projeto_mac.png",
+  "medido": "Premiere 26.0.2, macOS 15.6, tela 1920×1080, ao sair com um projeto modificado aberto além do da frente",
+  "aprendido": "2026-12-10"
+ },
+ {
+  "nome": "salvar_projeto_um_mac",
+  "titulo": "",
+  "largura": 470,
+  "altura": 229,
+  "camada": 8,
+  "acao": "salvar as alterações do projeto antes de fechar (Salvar · Não salvar · Cancelar)",
+  "especial": "decisao",
+  "foto": "salvar_projeto_um_mac.png",
+  "medido": "Premiere 26.0.2 Mac, 2026-12-10: a variante de UM projeto, sem \"Aplicar a tudo\"",
+  "aprendido": "2026-12-10"
+ },
+ {
+  "nome": "salvando_projeto_mac",
+  "titulo": "",
+  "largura": 502,
+  "altura": 255,
+  "camada": 8,
+  "acao": "salvando o projeto",
+  "especial": "andamento",
+  "foto": "salvando_projeto_mac.png",
+  "medido": "Premiere 26.0.2 Mac, 2026-12-10: a barra \"Salvando projeto: <nome>\"",
+  "aprendido": "2026-12-10"
+ },
+ {
+  "nome": "importando_arquivos_mac",
+  "titulo": "Importar arquivos",
+  "largura": 390,
+  "altura": 143,
+  "camada": 8,
+  "acao": "importando arquivos (a barra \"Importar arquivos...\" com Cancelar)",
+  "especial": "andamento",
+  "foto": "importando_arquivos_mac.png",
+  "medido": "Premiere 26.0.2 Mac, 2026-12-10: o passo da mídia do Importar da Carta (10 arquivos, ~1 s)",
+  "aprendido": "2026-12-10"
+ }
+]

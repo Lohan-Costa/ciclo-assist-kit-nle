@@ -14,6 +14,7 @@ from __future__ import annotations
 import base64
 import logging
 from fractions import Fraction
+from pathlib import Path
 
 from ...midia import acervo as _acervo
 from ...midia import cache as _cache
@@ -31,6 +32,60 @@ log = logging.getLogger("cicloassist.mcp.midia")
 MAXIMO = 24
 
 
+def _clipe_do_manifesto(midia: _cache.Midia) -> dict:
+    """O clipe de uma mídia que o acervo do Avid não conhece — a do PREMIERE.
+
+    ⛔ 2026-12-24: `quadros_de` só olhava o acervo, que é a varredura da `Avid MediaFiles`. A
+    entrada do Premiere respondia "não sei onde está a imagem dessa mídia", com o caminho
+    escrito no manifesto dela. `quadros_da_cabeca` já fazia assim.
+    """
+    manifesto = midia.manifesto()
+    clipe = {"nome": midia.nome, "fps": str(manifesto.get("fps") or ""),
+             "duracao_s": float(manifesto.get("duracao_s") or 0), "por_tipo": {}}
+    for a in manifesto.get("arquivos") or []:
+        try:
+            sonda = _identidade.sondar(a)
+        except (_identidade.IdentidadeErro, OSError):
+            continue
+        if sonda.get("tipo") == "video":
+            clipe.update(fps=sonda.get("fps") or clipe["fps"],
+                         duracao_s=float(sonda.get("duracao_s") or clipe["duracao_s"]),
+                         por_tipo={"video": [str(a)]})
+            break
+    return clipe
+
+
+def _um_a_cada(guardados: list[int], quantos: int) -> list[int]:
+    # Espalha a escolha pelos quadros que há em vez de pegar os primeiros — que seriam
+    # sempre o começo do plano.
+    passo = len(guardados) / quantos
+    return [guardados[int(i * passo)] for i in range(quantos)]
+
+
+def _espalhados(guardados: list[int], clipe: dict, quantos: int) -> list[int] | None:
+    """Os quadros em disco que COBREM a mídia, ou `None` se eles não cobrem.
+
+    ⛔ 2026-12-24: contar não basta. Seis quadros de um subclipe, vistos numa conversa,
+    bastavam para a decupagem descrever um master de 10 min pelos 9 s do subclipe — e o
+    mesmo com os 12 de uma mídia analisada pela metade. Cada posição que se pediria tem de
+    ter um quadro a menos de meio passo dela.
+    """
+    try:
+        duracao = int(float(clipe.get("duracao_s") or 0) * Fraction(str(clipe["fps"])))
+    except (KeyError, ValueError, ZeroDivisionError):
+        duracao = 0
+    if duracao <= 0:
+        return _um_a_cada(guardados, quantos)   # ninguém mediu: como sempre foi
+    folga = duracao / (quantos + 1) / 2
+    saida = []
+    for alvo in _frames.distribuir(0, duracao, quantos):
+        perto = min(guardados, key=lambda p: abs(p - alvo))
+        if abs(perto - alvo) > folga or perto in saida:
+            return None
+        saida.append(perto)
+    return saida
+
+
 def quadros_de(chave: str, quantos: int = 6) -> tuple[list[bytes], list[int], dict]:
     """Os JPEG de um master, do cache quando houver. `(jpegs, posições, clipe)`.
 
@@ -38,18 +93,22 @@ def quadros_de(chave: str, quantos: int = 6) -> tuple[list[bytes], list[int], di
     quem já passou por ela não paga ffmpeg nenhum aqui.
     """
     midia = _cache.Midia(chave)
-    clipe = (_acervo.ler().get("clipes") or {}).get(midia.chave) or {}
+    clipe = ((_acervo.ler().get("clipes") or {}).get(midia.chave)
+             or _clipe_do_manifesto(midia))
+    arquivos = (clipe.get("por_tipo") or {}).get("video") or []
 
     guardados = midia.quadros_guardados()
     if len(guardados) >= quantos:
-        # Espalha a escolha pelo material em vez de pegar os primeiros — que seriam
-        # sempre o começo do plano.
-        passo = len(guardados) / quantos
-        posicoes = [guardados[int(i * passo)] for i in range(quantos)]
-        return [midia.caminho_do_quadro(p).read_bytes() for p in posicoes], posicoes, clipe
+        posicoes = _espalhados(guardados, clipe, quantos)
+        if posicoes is None and not any(Path(a).is_file() for a in arquivos):
+            # Material fora do ar: o que há em disco vale mais que nada, e o cabeçalho da
+            # resposta diz de que segundos os quadros são.
+            posicoes = _um_a_cada(guardados, quantos)
+        if posicoes is not None:
+            return ([midia.caminho_do_quadro(p).read_bytes() for p in posicoes], posicoes,
+                    clipe)
 
     # Não há quadros bastantes: extrai, e guarda para a próxima.
-    arquivos = (clipe.get("por_tipo") or {}).get("video") or []
     if not arquivos or not clipe.get("fps"):
         raise _vetores.ModeloIndisponivel(
             "não sei onde está a imagem dessa mídia; mande procurar a mídia primeiro"

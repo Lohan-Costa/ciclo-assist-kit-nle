@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import re
 import os
 import uuid
 from pathlib import Path
@@ -48,6 +49,20 @@ def guardar(proj: Projeto, caso: str, nome: str, pasta: str, visivel: bool, iden
         "arquivos": list(arquivos or []), "candidatos": candidatos, "porque": porque})
 
 
+_NOME_GUARDADO = re.compile(r"[0-9a-f]{32}\.json")
+
+
+def _guardado(proj: Projeto, caso: dict) -> Path:
+    """O arquivo do conteúdo guardado de um caso — só se o nome for o que NÓS damos (`<uuid>.json`).
+
+    ⛔ (2026-12-12, vermelho × azul, R3-H5) o `guardado` vem do diário, que outra ilha escreve: com um caminho absoluto
+    ali, o Cancelar apagava qualquer arquivo do editor e o próximo "mandar" o sobrescrevia com o JSON da timeline."""
+    nome = str(caso.get("guardado") or "")
+    if not _NOME_GUARDADO.fullmatch(nome):
+        raise CartaErro(f"o caso de {caso.get('nome') or '?'} tem um conteúdo guardado com nome estranho: recusado")
+    return proj.interna / PENDENTES / nome
+
+
 def guardar_timeline(proj: Projeto, nome: str, pasta: str, item: dict, entrou_por: dict,
                      caminho_existente: Path, existente: dict) -> dict:
     """A pergunta "atualizar, versionar ou cancelar?" para a timeline `nome`. Uma por timeline: mandar de novo antes
@@ -56,8 +71,9 @@ def guardar_timeline(proj: Projeto, nome: str, pasta: str, item: dict, entrou_po
     pasta_p = proj.interna / PENDENTES
     pasta_p.mkdir(parents=True, exist_ok=True)
     for p in pendentes(proj):
-        if p.get("caso") == "timeline" and p.get("existente") == existente["id"]:
-            gravar_json(pasta_p / p["guardado"], {"item": item, "entrou_por": entrou_por})
+        if (p.get("caso") == "timeline" and p.get("existente") == existente["id"]
+                and _NOME_GUARDADO.fullmatch(str(p.get("guardado") or ""))):   # o estranho fica de lado; nasce outro
+            gravar_json(_guardado(proj, p), {"item": item, "entrou_por": entrou_por})
             return p
     guardado = f"{uuid.uuid4().hex}.json"
     gravar_json(pasta_p / guardado, {"item": item, "entrou_por": entrou_por})
@@ -73,7 +89,7 @@ def _responder_timeline(proj: Projeto, caso: dict, resposta: str) -> dict:
     from . import itens
     if resposta not in RESPOSTAS_DA_TIMELINE:
         raise CartaErro(f"resposta desconhecida para a timeline: {resposta!r}")
-    arq = proj.interna / PENDENTES / str(caso.get("guardado") or "")
+    arq = _guardado(proj, caso)
     out = {"nome": caso["nome"], "resposta": resposta, "pasta": caso.get("pasta") or ""}
     if resposta == "cancelar":
         diario.acrescentar(proj, {"fato": "resolvido", "pendente": caso["id"], "resposta": "cancelar"})
@@ -81,8 +97,12 @@ def _responder_timeline(proj: Projeto, caso: dict, resposta: str) -> dict:
         return {**out, "mensagem": f"{caso['nome']}: cancelado, a timeline da Carta ficou como estava"}
     try:
         guardado = json.loads(arq.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError, RecursionError):
         raise CartaErro(f"o conteúdo novo de {caso['nome']} não está mais guardado: mande a timeline de novo") from None
+    from . import forma
+    if not (isinstance(guardado, dict) and isinstance(guardado.get("item"), dict)
+            and forma.dados({"id": "x", "nome": "x", **guardado["item"]})):
+        raise CartaErro(f"o conteúdo novo de {caso['nome']} está estragado: mande a timeline de novo")
     item, entrou_por = guardado["item"], guardado.get("entrou_por") or caso.get("entrou_por") or {}
     if resposta == "atualizar":
         achado = next(((c, d) for c, d in itens.todos(proj) if d["id"] == caso.get("existente")), None)

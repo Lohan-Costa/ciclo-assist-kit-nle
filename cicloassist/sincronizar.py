@@ -67,10 +67,16 @@ log = logging.getLogger("cicloassist.sincronizar")
 URL = "http://127.0.0.1:7817"
 #: Uma batida curta: o Sincronizar responde na hora ou não está lá.
 PRAZO_S = 8.0
-#: O sync de uma diária leva minutos; o polling é barato e o prazo é do EDITOR, não nosso.
-PRAZO_DO_SYNC_S = 60 * 30
-#: Montar é rápido — o que se espera aqui é o painel VIR BUSCAR, na batida dele (~4 s).
-PRAZO_DA_MONTAGEM_S = 60 * 5
+#: ⛔ O sync NÃO tem prazo total (2026-12-24): com 30 min, uma diária grande era dada como perdida com o Sincronizar
+#: ainda trabalhando, e o resultado sumia. O que tem prazo é ficar PARADO: estado, etapa e fração iguais por este tempo.
+PARADO_DEMAIS_S = 60 * 20
+#: Uma batida que falha (máquina ocupada, serviço reiniciando) não derruba a espera; falhar sem parar por este tempo, sim.
+TOLERANCIA_A_FALHAS_S = 60.0
+#: Na fila o que se espera é o painel VIR BUSCAR, na batida dele (~4 s).
+PRAZO_NA_FILA_S = 60 * 5
+#: Já montando: a página dá até 300 s para importar, 300 s para montar e 60 s para os marcadores
+#: (`pagina/painel.html::montarPeloPlano`). Um prazo menor que a soma desistia de uma montagem que ia dar certo.
+PRAZO_MONTANDO_S = 60 * 20
 INTERVALO_S = 1.0
 
 METODOS = {"hibrido": "hybrid", "timecode": "timecode", "forma_de_onda": "waveform"}
@@ -78,6 +84,11 @@ METODOS = {"hibrido": "hybrid", "timecode": "timecode", "forma_de_onda": "wavefo
 
 class SincronizarIndisponivel(RuntimeError):
     """O Sincronizar não está aberto, ou não respondeu."""
+
+
+class MontagemSemNoticia(SincronizarIndisponivel):
+    """A montagem foi pedida e não se sabe como terminou. ⛔ Não é "falhou" (2026-12-24): a sequência pode estar no
+    projeto, ou nascer daqui a pouco, e repetir o pedido faria outra."""
 
 
 class SincronizarOcupado(RuntimeError):
@@ -145,6 +156,20 @@ def pedir(caminho: str, corpo: dict | None = None, metodo: str = "",
           prazo: float = PRAZO_S, _repetiu: bool = False) -> dict[str, Any]:
     """Uma chamada ao Sincronizar, com o token. Stdlib — regra da casa."""
     dados = json.dumps(corpo).encode("utf-8") if corpo is not None else None
+    from .servico import nucleo as _nucleo
+    porta = int(URL.rsplit(":", 1)[1])
+    provou = _nucleo.porta_provada(porta, "/health", token())
+    if provou is False:                  # o token lido pode ser de um Assist anterior: relê uma vez (como no 401)
+        provou = _nucleo.porta_provada(porta, "/health", token(reler=True))
+    if provou is False:
+        # ⛔ P1 (vermelho × azul de 12/12): o token só vai a quem provar que é o Sincronizar do Ciclo Assist
+        raise SincronizarIndisponivel("quem responde na porta do Sincronizar não provou ser ele, e nada foi mandado. "
+                                      "Feche o Ciclo Assist e abra de novo (pode ser a versão anterior ainda no ar); "
+                                      "se repetir, outro programa está usando a porta")
+    if provou is not True:               # ⛔ S6 (2026-12-24): sem a prova, nada sai daqui — nem "deve ser ele, ocupado"
+        raise SincronizarIndisponivel(
+            f"o Sincronizar não respondeu em {URL}. Ele está aberto? Ele vive na bandeja "
+            f"do sistema quando a janela é fechada.")
     pedido = urllib.request.Request(
         URL + caminho, data=dados,
         headers={"Content-Type": "application/json", "X-Ciclo-Token": token()},
@@ -207,33 +232,77 @@ def andamento(job_id: str) -> dict[str, Any]:
     return pedir(f"/prproj/status?id={urllib.parse.quote(job_id)}")
 
 
+class _Paciencia:
+    """Pergunta ao Sincronizar perdoando falhas SEGUIDAS por até `TOLERANCIA_A_FALHAS_S`: devolve `None` na batida
+    perdida. O que ele RESPONDE com erro (`SincronizarFalhou`) sobe na hora: isso é resposta, não silêncio."""
+
+    def __init__(self) -> None:
+        self.mudo_desde: float | None = None
+
+    def perguntar(self, pergunta: Callable[[], dict[str, Any]]) -> dict[str, Any] | None:
+        try:
+            r = pergunta()
+        except SincronizarIndisponivel as e:
+            agora = time.monotonic()
+            if self.mudo_desde is None:
+                self.mudo_desde = agora
+                log.info("o Sincronizar não respondeu nesta batida (%s); continuo perguntando", e)
+            if agora - self.mudo_desde >= TOLERANCIA_A_FALHAS_S:
+                raise
+            return None
+        self.mudo_desde = None
+        return r
+
+
 def esperar(job_id: str, relatar: Callable[[str, float | None], None] | None = None,
-            prazo: float = PRAZO_DO_SYNC_S, conferir: Callable[[], None] | None = None) -> dict[str, Any]:
-    """Acompanha até acabar. Devolve o resultado; levanta com o motivo se falhar.
+            parado: float = PARADO_DEMAIS_S, conferir: Callable[[], None] | None = None) -> dict[str, Any]:
+    """Acompanha até acabar. Devolve o resultado; levanta com o motivo se falhar (a exceção leva o `job_id`).
+
+    ⭐ Sem prazo total: `parado` conta só o tempo SEM MUDANÇA de estado, etapa ou fração.
 
     `conferir` roda a cada volta e pode LEVANTAR para parar de esperar (o editor cancelou o fluxo).
     ⚠️ Parar de esperar não para o Sincronizar: ele não tem como cancelar um sync em curso (o "Abortar"
     do painel dele também só para de acompanhar — `httpserver.rs`)."""
-    limite = time.monotonic() + prazo
-    ultimo = ""
+    try:
+        return _esperar(job_id, relatar, parado, conferir)
+    except (SincronizarIndisponivel, SincronizarFalhou) as e:
+        e.job_id = job_id
+        raise
+
+
+def _esperar(job_id: str, relatar: Callable[[str, float | None], None] | None,
+             parado: float, conferir: Callable[[], None] | None) -> dict[str, Any]:
+    paciencia = _Paciencia()
+    mudou_em = time.monotonic()
+    antes: tuple | None = None
     while True:
         if conferir is not None:
             conferir()
-        estado = andamento(job_id)
-        etapa = str(estado.get("stage") or "")
-        fracao = estado.get("fraction")
-        if relatar and etapa and etapa != ultimo:
-            relatar(etapa, fracao if isinstance(fracao, (int, float)) else None)
-            ultimo = etapa
-        situacao = str(estado.get("state") or "")
-        if situacao == "done":
-            return estado.get("result") or {}
-        if situacao == "error":
-            raise SincronizarFalhou(str(estado.get("error") or "o sync falhou sem dizer por quê"))
-        if time.monotonic() > limite:
+        estado = paciencia.perguntar(lambda: andamento(job_id))
+        if estado is not None:
+            etapa = str(estado.get("stage") or "")
+            fracao = estado.get("fraction")
+            situacao = str(estado.get("state") or "")
+            if (situacao, etapa, fracao) != antes:
+                antes, mudou_em = (situacao, etapa, fracao), time.monotonic()
+                if relatar and etapa:
+                    relatar(etapa, fracao if isinstance(fracao, (int, float)) else None)
+            if situacao == "done":
+                return estado.get("result") or {}
+            if situacao == "error":
+                raise SincronizarFalhou(str(estado.get("error") or "o sync falhou sem dizer por quê"))
+        if time.monotonic() - mudou_em > parado:
             raise SincronizarIndisponivel(
-                f"o sync passou de {prazo / 60:.0f} minutos sem terminar; veja o Sincronizar.")
+                f"o sync está há {parado / 60:.0f} minutos sem avançar (última etapa: "
+                f"{(antes or ('', '', None))[1] or 'nenhuma'}). Ele pode ainda estar rodando do lado do Sincronizar: "
+                f"olhe a aba Preparar antes de pedir de novo.")
         time.sleep(INTERVALO_S)
+
+
+def job_da_falha(e: BaseException) -> dict[str, str]:
+    """`{"job_id": …}` do sync em que a falha aconteceu, para pôr na resposta; vazio se ele nem começou."""
+    job = str(getattr(e, "job_id", "") or "")
+    return {"job_id": job} if job else {}
 
 
 def info() -> dict[str, Any]:
@@ -259,7 +328,7 @@ def tem_painel(nle: str = "premiere") -> bool:
 
 
 def mandar_montar(job_id: str, nome: str = "", nle: str = "premiere",
-                  rotulos: dict[str, str] | None = None) -> str:
+                  rotulos: dict[str, str] | None = None, projeto: str = "") -> str:
     """Enfileira a MONTAGEM da sequência daquele sync. Devolve o id da montagem.
 
     ⛔⛔ **Nunca `GET /nlejob`**: quem lê aquela fila TIRA o trabalho do painel do Sincronizar,
@@ -268,12 +337,16 @@ def mandar_montar(job_id: str, nome: str = "", nle: str = "premiere",
 
     ⚠️ O mapa não viaja daqui: vai o `job_id` do sync que o próprio Sincronizar rodou. O
     formato do job do painel é assunto dele.
+
+    `projeto`: o caminho do `.prproj` do pedido; o painel recusa montar em outro (2026-12-24). Vazio = no ativo.
     """
     corpo: dict[str, Any] = {"job_id": job_id, "nle": nle}
     if nome:
         corpo["nome"] = nome
     if rotulos:
         corpo["labels"] = rotulos
+    if projeto:
+        corpo["projeto"] = projeto
     try:
         resposta = pedir("/api/v1/nlejob", corpo, prazo=30)
     except SincronizarFalhou as e:
@@ -292,28 +365,69 @@ def mandar_montar(job_id: str, nome: str = "", nle: str = "premiere",
 
 
 def esperar_montagem(montagem_id: str, relatar: Callable[[str, float | None], None] | None = None,
-                     prazo: float = PRAZO_DA_MONTAGEM_S) -> dict[str, Any]:
+                     conferir: Callable[[], None] | None = None) -> dict[str, Any]:
     """Acompanha a montagem até o painel devolver o resultado.
 
-    ⚠️ O prazo é curto perto do sync: montar é rápido (o material já está medido). O que
-    demora aqui é o painel VIR BUSCAR — ele pergunta na batida dele —, e por isso um
-    estouro de prazo não é "deu errado": é "não sei", e tem de ser dito assim.
+    ⛔ Depois de PEDIDA, tudo o que não for resposta é "não sei", nunca "não foi montada" (2026-12-24): o prazo
+    estourado, o serviço mudo e o id que ele esqueceu (reiniciou) levantam `MontagemSemNoticia`. O prazo conta por
+    situação: na fila espera-se o painel vir buscar; montando, o trabalho dele.
     """
-    limite = time.monotonic() + prazo
-    ultimo = ""
+    paciencia = _Paciencia()
+    ultimo, desde = "", time.monotonic()
     while True:
-        estado = pedir(f"/api/v1/montagem?id={urllib.parse.quote(montagem_id)}")
-        situacao = str(estado.get("estado") or "")
-        if relatar and situacao and situacao != ultimo:
-            relatar(situacao, None)
-            ultimo = situacao
-        if situacao in ("feito", "erro"):
-            return estado
-        if time.monotonic() > limite:
-            raise SincronizarIndisponivel(
-                f"o painel do Sincronizar não deu notícia da montagem em {prazo:.0f}s. O sync "
-                f"está pronto; veja o painel dele no NLE.")
+        if conferir is not None:
+            conferir()
+        try:
+            estado = paciencia.perguntar(
+                lambda: pedir(f"/api/v1/montagem?id={urllib.parse.quote(montagem_id)}"))
+        except SincronizarIndisponivel as e:
+            raise MontagemSemNoticia(f"o Sincronizar parou de responder com a montagem pedida ({e})") from None
+        except SincronizarFalhou as e:
+            if e.codigo != 404:
+                raise
+            raise MontagemSemNoticia("o Sincronizar não conhece mais esta montagem (ele reiniciou?)") from None
+        if estado is not None:
+            situacao = str(estado.get("estado") or "")
+            if situacao != ultimo:
+                ultimo, desde = situacao, time.monotonic()
+                if relatar and situacao:
+                    relatar(situacao, None)
+            if situacao in ("feito", "erro"):
+                return estado
+        prazo = PRAZO_MONTANDO_S if ultimo == "montando" else PRAZO_NA_FILA_S
+        if time.monotonic() - desde > prazo:
+            raise MontagemSemNoticia(
+                f"a montagem está há {prazo / 60:.0f} minutos em '{ultimo or 'sem estado'}' e o painel do Sincronizar "
+                f"não deu notícia" + ("" if ultimo == "montando" else
+                                      "; ela continua na fila e é montada quando a aba Preparar voltar a perguntar"))
         time.sleep(INTERVALO_S)
+
+
+def numeros_da_montagem(resumo: str) -> dict[str, int]:
+    """O `ok|placed=12|audio=3|missing=0|…` do painel em números. Campo que não é `nome=número` fica de fora."""
+    numeros: dict[str, int] = {}
+    for campo in str(resumo or "").split("|"):
+        nome, igual, valor = campo.partition("=")
+        if igual and valor.strip().lstrip("-").isdigit():
+            numeros[nome.strip()] = int(valor)
+    return numeros
+
+
+def o_que_faltou_na_montagem(numeros: dict[str, int]) -> str:
+    """A frase do que NÃO entrou na sequência; vazia = o painel não acusou falta (2026-12-24).
+
+    ⛔ O painel responde `ok` mesmo quando clipes não acharam o item no projeto (`missing`) ou o Premiere os recusou
+    (`failed`): ler só o `ok` dizia "montada" de uma sequência com buraco."""
+    partes = []
+    if numeros.get("missing"):
+        partes.append(f"{numeros['missing']} clipe(s) não foram achados no projeto")
+    if numeros.get("failed"):
+        partes.append(f"{numeros['failed']} clipe(s) o Premiere não aceitou na trilha")
+    if numeros.get("trilhas"):
+        partes.append(f"o plano pede {numeros['trilhas']} trilhas de um tipo só, mais de 99: confira se todas existem")
+    if "placed" in numeros and not numeros["placed"] and not numeros.get("audio"):
+        partes.append("nenhum clipe entrou na sequência")
+    return "; ".join(partes)
 
 
 def faz_merged() -> bool:
@@ -322,7 +436,7 @@ def faz_merged() -> bool:
 
 
 def fazer_merged(job_id: str, proxies: dict[str, str] | None = None, nome: str = "",
-                 premiere_alvo: str = "25") -> dict[str, Any]:
+                 premiere_alvo: str = "25", projeto: str = "") -> dict[str, Any]:
     """Pede os merged clips daquele sync: o Sincronizar escreve o `.prproj` (`CENAS/<cena>`, com o
     proxy de cada câmera anexado) e o painel dele o importa no projeto aberto.
 
@@ -337,6 +451,8 @@ def fazer_merged(job_id: str, proxies: dict[str, str] | None = None, nome: str =
                              "premiere_alvo": "2023" if premiere_alvo == "2023" else "25"}
     if nome:
         corpo["nome"] = nome
+    if projeto:
+        corpo["projeto"] = projeto           # como em `mandar_montar`
     try:
         resposta = pedir("/api/v1/merge", corpo, prazo=120)
     except SincronizarFalhou as e:
@@ -459,7 +575,28 @@ def resumo_do_mapa(resultado: dict[str, Any]) -> dict[str, Any]:
 
     ⚠️ Órfão não é erro: câmera sem som (ou som sem câmera) acontece em diária real. Mas
     tem de ser DITO, senão o editor descobre na timeline.
+
+    ⛔ O mesmo vale para o clipe que o motor POSICIONOU SEM CERTEZA e para o arquivo que ele não conseguiu ler
+    (2026-12-24): iam no mapa e ninguém dizia, e um par de confiança −1 passava por sync conferido.
     """
+    # Só o que tem posição e pode estar errado; `no_sound`, `no_audio` etc. já saem em `cameras_sem_som`.
+    a_conferir = {
+        "ambiguous": "o som não decidiu entre mais de um lugar",
+        "unverified": "o som casou fraco e nada confirma",
+        "weak_match": "casou com um som curto demais para confirmar",
+        "tc_only": "posicionado só pelo timecode, o som não confirmou",
+        "chronology_locked": "posicionado pela ordem da câmera, o som dizia outro lugar",
+        "anchor_window_impossible": "não cabe entre os clipes vizinhos",
+        "overlap_pushed": "foi afastado de outro clipe da mesma câmera",
+        "overlap_unresolved": "está por cima de outro clipe da mesma câmera",
+        "overlap_cut": "se sobrepõe à tomada seguinte da mesma câmera",
+    }
+    nao_usados = {
+        "unreadable": "o áudio não se deixou ler (ficou na timeline sem sync)",
+        "no_media": "sem imagem nem som que se leia (cópia interrompida?), ficou de fora",
+        "empty_sound": "som sem nada gravado, ficou de fora",
+        "missing": "não está mais no disco, ficou de fora",
+    }
     grupos = resultado.get("groups")
     diarias = grupos if isinstance(grupos, list) else [resultado]
     saida = []
@@ -481,4 +618,23 @@ def resumo_do_mapa(resultado: dict[str, Any]) -> dict[str, Any]:
             "cameras_sem_som": len(d.get("orphan_paths") or []),
             "sons_sem_camera": len(d.get("orphan_sounds") or []),
         })
+        if d.get("error"):
+            saida[-1]["erro"] = str(d["error"])
+        duvidas = [{"clipe": str(c.get("path") or "").replace("\\", "/").rsplit("/", 1)[-1],
+                    "por_que": a_conferir[c["flag_reason"]]}
+                   for g in fisicas for c in g["cameras"]
+                   if isinstance(c, dict) and c.get("flagged") and c.get("flag_reason") in a_conferir]
+        if duvidas:
+            saida[-1]["a_conferir"] = {"quantos": len(duvidas), "clipes": duvidas[:20],
+                                       "aviso": "posição incerta: diga ao editor quais são"}
+        ruins = [{"arquivo": p.get("name"), "por_que": nao_usados.get(p.get("reason"), "não deu para usar")}
+                 for p in d.get("problem_files") or [] if isinstance(p, dict)]
+        if ruins:
+            saida[-1]["arquivos_com_problema"] = {"quantos": len(ruins), "arquivos": ruins[:20],
+                                                  "aviso": "diga ao editor os nomes"}
     return {"diarias": saida, "quantas": len(saida)}
+
+
+def diarias_que_faltaram(resumo: dict[str, Any]) -> str:
+    """As diárias que o sync recusou, com o motivo, a partir do `resumo_do_mapa`; vazia = todas saíram (2026-12-24)."""
+    return "; ".join(f"{d.get('diaria') or 'sem nome'} ({d['erro']})" for d in resumo.get("diarias") or [] if d.get("erro"))

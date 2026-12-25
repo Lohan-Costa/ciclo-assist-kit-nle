@@ -755,15 +755,36 @@ def _carta_com_timeline(proj):
     return cam, tl
 
 
-def test_timeline_igual_com_o_mesmo_nome_e_recusada_e_dita(proj):
+def test_timeline_igual_na_mesma_bin_nao_grava_nada_e_diz(proj):
     from cicloassist.carta import decidir, itens
     cam, tl = _carta_com_timeline(proj)
     conta = itens.ContaItens()
     d = itens.registrar(proj, "Cortes", "corte 01", _timeline(cam["id"], 100), {"nle": "avid"}, conta)
     assert d["id"] == tl["id"] and not conta.novos and not conta.ja_estavam
-    assert "já há uma cópia salva" in conta.repetidas["corte 01"] and "Cortes" in conta.repetidas["corte 01"]
+    assert "já está nesta bin" in conta.repetidas["corte 01"]
     assert decidir.pendentes(proj) == []
     assert len([1 for _, x in itens.todos(proj) if x["tipo"] == "sequencia"]) == 1
+
+
+def test_timeline_igual_mandada_a_outra_bin_aparece_tambem_nela(proj):
+    """⭐ (autor, 2026-12-09) a do Premiere mandada a uma bin vazia, igual à que já está em outra: aparece ali também —
+    o MESMO item (mesmo `id`), sem cópia nova e sem pergunta."""
+    from cicloassist.carta import bins, decidir, itens
+    cam, tl = _carta_com_timeline(proj)
+    bin_(proj, "Vazia")
+    conta = itens.ContaItens()
+    d = itens.registrar(proj, "Vazia", "CORTE 01", _timeline(cam["id"], 100), {"nle": "premiere"}, conta)
+    assert d["id"] == tl["id"] and not conta.novos
+    assert "aparece também nesta bin" in conta.repetidas["CORTE 01"] and "Cortes" in conta.repetidas["CORTE 01"]
+    vistas = lambda b: [e["dados"]["id"] for e in bins.lida(bins.resolver(proj, b))["entradas"]  # noqa: E731
+                        if not e.get("oculta")]
+    assert tl["id"] in vistas("Vazia") and tl["id"] in vistas("Cortes")
+    assert decidir.pendentes(proj) == []
+    assert len({x["id"] for _, x in itens.todos(proj) if x["tipo"] == "sequencia"}) == 1
+    conta2 = itens.ContaItens()                                  # mandada de novo à mesma bin: nada muda
+    itens.registrar(proj, "Vazia", "CORTE 01", _timeline(cam["id"], 100), {"nle": "premiere"}, conta2)
+    assert "já está nesta bin" in conta2.repetidas["CORTE 01"]
+    assert vistas("Vazia").count(tl["id"]) == 1
 
 
 def test_timeline_diferente_com_o_mesmo_nome_pergunta(proj):

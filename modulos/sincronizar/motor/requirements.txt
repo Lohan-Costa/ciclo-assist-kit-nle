@@ -21,10 +21,8 @@
 # `package-lock.json` com integridade sha512 nos 232 pacotes. **Só o Python tinha
 # ficado de fora** — o projeto já sabia a prática, faltava aplicá-la aqui.
 #
-# ⚠️ Isto ainda NÃO é `--require-hashes`, que é o passo seguinte e o certo: pinar a
-# versão impede a resolução silenciosa, mas não prova que o artefato baixado é o
-# mesmo. Para fechar de vez, gerar com `pip-compile --generate-hashes` e passar
-# `--require-hashes` no CI. Registrado como o que falta.
+# ⭐ O que se INSTALA é o `requirements.lock` ao lado, com SHA-256 (2026-12-24). Subiu uma
+# versão aqui? Suba no lock e rode `python tools/lock.py --modulos` na raiz do Ciclo Assist.
 #
 # Ao subir uma versão aqui, respeite a quarentena: nada publicado há menos de 3 dias.
 

@@ -21,6 +21,7 @@ from __future__ import annotations
 import os
 import re
 import time
+from collections import Counter
 from pathlib import Path
 
 import registro
@@ -232,7 +233,8 @@ def fila_de_busca(arquivos: list[str], alvos: dict[str, dict]) -> list[str]:
 
 
 def varredura_dirigida(raizes: list[str], alvos: dict[str, dict],
-                       arquivos: list[str], on_progress=None
+                       arquivos: list[str], on_progress=None,
+                       ja_lidos: dict | None = None
                        ) -> tuple[dict[str, list[str]], set[str], set[str], bool]:
     """Procura SÓ os masters pedidos, e PARA quando todos estiverem completos.
 
@@ -269,6 +271,9 @@ def varredura_dirigida(raizes: list[str], alvos: dict[str, dict],
     ⚠️ Master cujo `Tracks` não se leu (`arquivos=None`) não tem parada: a fila vai
     até o fim por causa dele. É o comportamento de antes, e é o certo — o preço de
     não saber é ler tudo, não é adivinhar.
+
+    `ja_lidos` — `{caminho: OpAtomFile}` das buscas anteriores, completado aqui: o
+    clipe é montado com TUDO o que já se leu dele, não só com o que esta fila trouxe.
     """
     from media import opatom
 
@@ -283,7 +288,7 @@ def varredura_dirigida(raizes: list[str], alvos: dict[str, dict],
              if sem_parada else "")
     pendentes = {m: a for m, a in alvos.items()}
     achados: dict[str, set[str]] = {}
-    lidos: list = []
+    lidos: dict = {} if ja_lidos is None else ja_lidos
     vistos: set[str] = set()
     completos: set[str] = set()
     esgotada = True
@@ -322,7 +327,7 @@ def varredura_dirigida(raizes: list[str], alvos: dict[str, dict],
         lido = opatom.parse_probe(doc, caminho)
         if isinstance(lido, str):
             continue          # não é OP-Atom; segue como a varredura completa faz
-        lidos.append(lido)
+        lidos[caminho] = lido
         try:
             chave = mob_id_para_pyavb(lido.clip_umid)
         except Exception:
@@ -346,7 +351,7 @@ def varredura_dirigida(raizes: list[str], alvos: dict[str, dict],
 
     # Ler a fila inteira equivale a uma varredura completa DAQUELES arquivos: aí
     # todo clipe que apareceu apareceu inteiro.
-    por_umid, so_audio = _por_umid_de(lidos)
+    por_umid, so_audio = _por_umid_de(list(lidos.values()))
     if esgotada:
         completos.update(por_umid)
 
@@ -357,7 +362,7 @@ def varredura_dirigida(raizes: list[str], alvos: dict[str, dict],
     # completou os alvos, ou acabou a fila sem completar.
     log.info("Busca dirigida: %d/%d arquivo(s) lido(s), %d de %d alvo(s) completo(s), "
              "parou em %s, %.2f s",
-             len(vistos), len(fila), len(completos), len(alvos),
+             len(vistos), len(fila), len(alvos) - len(pendentes), len(alvos),
              "fila esgotada" if esgotada else "todos os alvos completos",
              time.perf_counter() - inicio)
     if pendentes:
@@ -450,7 +455,7 @@ def indice_da_midia_do_avid(raizes: list[str], alvos: dict[str, dict] | None = N
     est = _INDICE_DA_MIDIA.get(chave)
     if est is None or est["assinatura"] != assinatura:
         est = {"assinatura": assinatura, "por_umid": {}, "so_audio": set(),
-               "vistos": set(), "completos": set(), "completo": False}
+               "vistos": set(), "completos": set(), "completo": False, "lidos": {}}
         _INDICE_DA_MIDIA[chave] = est
 
     # ⛔ "Já está no índice" NÃO basta para dispensar a busca: uma busca anterior
@@ -478,16 +483,17 @@ def indice_da_midia_do_avid(raizes: list[str], alvos: dict[str, dict] | None = N
                      else [q for q in atuais if q not in est["vistos"]])
         por_umid, so_audio, vistos, esgotada, completos = varredura_dirigida(
             raizes, {m: alvos[m] for m in se_faltam}, restantes,
-            on_progress=on_progress)
-        for mob, arqs in por_umid.items():
-            # Quem veio COMPLETO manda; quem veio pela metade só preenche buraco.
-            if mob in completos:
-                est["por_umid"][mob] = arqs
-            else:
-                est["por_umid"].setdefault(mob, arqs)
-        est["so_audio"].update(so_audio)
+            on_progress=on_progress, ja_lidos=est["lidos"])
+        # ⛔ O clipe lido de passagem, em duas buscas (2026-12-24): a segunda metade
+        # apagava a primeira, e a câmera de que só se tinha lido o som ficava marcada
+        # como SOM para sempre. Agora ele é remontado com tudo o que já se leu, e
+        # "só áudio" só se afirma de quem está completo.
+        # Parcial nunca troca a entrada de quem já estava completo.
+        est["por_umid"].update({mob: arqs for mob, arqs in por_umid.items()
+                                if mob in completos or mob not in est["completos"]})
         est["vistos"].update(vistos)
         est["completos"].update(completos)
+        est["so_audio"] = so_audio & est["completos"]
         if esgotada and est["vistos"] >= set(atuais):
             est["completo"] = True
 
@@ -933,14 +939,34 @@ def pastas_de_midia_do_avid(colunas_por_master: list[dict]) -> list[str]:
     return fora
 
 
+def _chave_de_busca(p: str) -> str:
+    """O que a busca por nome nas bins enxerga de um arquivo: o nome sem extensão.
+
+    ⛔ Ser som não entra (2026-12-24): a bin não diz o que o master é, e `A001.mov` e
+    `A001.wav` recebiam os dois o primeiro master `A001` que aparecesse."""
+    return nome_base(Path(p).name)
+
+
+def _recusar_homonimos(quais: list[str]) -> None:
+    amostra = "; ".join(quais[:4]) + (f" (e mais {len(quais) - 4})" if len(quais) > 4 else "")
+    raise ValueError(
+        f"Há clipes diferentes com o mesmo nome, e pelo nome não dá para saber qual é qual no projeto do Media "
+        f"Composer: {amostra}. Adicione esses clipes arrastando-os da bin (ou pela seleção), que aí cada um vem "
+        f"identificado, e envie de novo.")
+
+
 def resolver(paths: list[str], mc=None,
              mob_ids: dict[str, str] | None = None,
              mob_lengths: dict[str, int] | None = None
              ) -> tuple[dict[str, str], dict[str, int], list[str]]:
     """`(master_ids, master_lengths, nao_resolvidos)` para os caminhos dados.
 
-    `master_ids` é `{nome do arquivo: mob_id do pyavb}` — a chave é o nome do
-    arquivo porque é isso que o adapter põe em `clip_name`.
+    `master_ids` é `{caminho do arquivo: mob_id do pyavb}`, e também `{nome: mob_id}`
+    para o nome que é de UM arquivo só.
+
+    ⛔ O nome sozinho não identifica (2026-12-24): as câmeras A e B têm ambas um
+    `C0001.MP4`, o último ganhava, e a V1 mostrava a imagem da câmera B sem erro
+    nenhum. Homônimo que chega aqui sem o MobID dele é RECUSADO, com os nomes.
 
     `mc` é uma conexão com o Media Composer, opcional: sem ela, só a mídia OP-Atom
     é resolvida. **Os não resolvidos são DEVOLVIDOS, nunca engolidos** — um clipe
@@ -962,32 +988,44 @@ def resolver(paths: list[str], mc=None,
     # resposta evita a busca — e a busca tem um efeito colateral visível: ela ABRE
     # cada bin na tela do editor. Ao enviar um sync, o Avid ficava coberto de bins
     # que ninguém pediu.
-    dados = mob_ids or {}
-    tamanhos = mob_lengths or {}
+    # `str(Path(…))` dos dois lados: no Windows o mapa pode vir com a outra barra.
+    dados = {str(Path(k)): v for k, v in (mob_ids or {}).items()}
+    tamanhos = {str(Path(k)): v for k, v in (mob_lengths or {}).items()}
+    distintos = list(dict.fromkeys(paths))
+    quantos = Counter(Path(p).name for p in distintos)
+
+    def nome_unico(p: str) -> str | None:
+        nome = Path(p).name
+        return nome if quantos[nome] == 1 else None
+
+    def guardar(p: str, h: str) -> None:
+        ids[p] = h
+        if nome_unico(p):
+            ids[Path(p).name] = h
+
     for p in paths:
-        cru = dados.get(p) or dados.get(Path(p).name)
+        cru = dados.get(str(Path(p))) or dados.get(nome_unico(p))
         if cru:
             try:
                 h = mob_id_para_pyavb(cru)
             except Exception:
                 continue
-            ids[Path(p).name] = h
-            L = tamanhos.get(p) or tamanhos.get(Path(p).name)
+            guardar(p, h)
+            L = tamanhos.get(str(Path(p))) or tamanhos.get(nome_unico(p))
             if L:
                 duracoes[h] = int(L)
 
     # ── 1. Mídia gerenciada: o arquivo já diz quem é o master ────────────────
     restantes: list[str] = []
-    for p in paths:
-        nome = Path(p).name
-        if nome in ids:
+    for p in distintos:
+        if p in ids:
             continue
         if Path(p).suffix.lower() == ".mxf":
             doc = opatom.probe_file(p)
             lido = opatom.parse_probe(doc, p) if doc is not None else "sem probe"
             if not isinstance(lido, str) and lido.clip_umid:
                 h = mob_id_para_pyavb(lido.clip_umid)
-                ids[nome] = h
+                guardar(p, h)
                 if lido.duration_frames:
                     duracoes[h] = lido.duration_frames
                 continue
@@ -999,6 +1037,12 @@ def resolver(paths: list[str], mc=None,
     # ── 2. O resto, pelo nome, perguntando ao Media Composer ─────────────────
     if mc is None:
         return ids, duracoes, [Path(p).name for p in restantes]
+
+    # ⛔ A busca nas bins é pelo NOME: com dois arquivos de mesmo nome na diária ela não tem como responder.
+    por_chave = Counter(_chave_de_busca(p) for p in distintos)
+    homonimos = [p for p in restantes if por_chave[_chave_de_busca(p)] > 1]
+    if homonimos:
+        _recusar_homonimos(homonimos)
 
     # ⚠️ AS BINS ABERTAS PRIMEIRO, e as outras só se sobrar quem procurar.
     #
@@ -1018,15 +1062,24 @@ def resolver(paths: list[str], mc=None,
             if not alvos:
                 return []
             por_base: dict[str, object] = {}
+            repetidos: set[str] = set()
             for m in mc.masters([caminho]):
-                por_base.setdefault(nome_base(m.name), m)
+                outro = por_base.setdefault(nome_base(m.name), m)
+                # Dois masters de mesmo nome na MESMA bin e com durações diferentes são clipes diferentes; com a mesma
+                # duração são cópias do mesmo material, e qualquer um serve (como sempre foi).
+                if (outro is not m and outro.mob_id != m.mob_id
+                        and outro.length_frames and m.length_frames and outro.length_frames != m.length_frames):
+                    repetidos.add(nome_base(m.name))
+            dubios = [q for q in alvos if nome_base(Path(q).name) in repetidos]
+            if dubios:
+                _recusar_homonimos(dubios)
             sobraram = []
             for q in alvos:
                 m = por_base.get(nome_base(Path(q).name))
                 if m is None:
                     sobraram.append(q)
                     continue
-                ids[Path(q).name] = m.mob_id
+                guardar(q, m.mob_id)
                 if m.length_frames:
                     duracoes[m.mob_id] = m.length_frames
             alvos = sobraram

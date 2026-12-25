@@ -1013,6 +1013,17 @@ def handle_command(cmd: dict) -> None:
         opts = params.get("options") or {}
         inc_cam_audio = bool(opts.get("include_camera_audio"))
 
+        # A diária que o sync recusou traz o MOTIVO no lugar das trilhas. Sem isto ela seguia para a montagem e o
+        # editor lia "fps inválido no resultado do sync: None" (2026-12-24).
+        falhas = [g for g in result.get("groups") or [] if isinstance(g, dict) and g.get("error")]
+        if falhas:
+            motivos = " · ".join(f"{g.get('name') or 'diária'}: {g['error']}" for g in falhas)
+            boas = [g for g in result["groups"] if not (isinstance(g, dict) and g.get("error"))]
+            if not boas:
+                respond_error(cmd_id, motivos)
+                return
+            result = {**result, "groups": boas}
+
         try:
             project = project_from_dict(result)
             if not project.groups:
@@ -1021,6 +1032,14 @@ def handle_command(cmd: dict) -> None:
 
             with MediaComposer() as mc:
                 pasta = mc.projeto()["path"]
+                # ⛔ O projeto de onde os clipes vieram (2026-12-24): o sync leva minutos, e trocado o projeto nesse
+                # meio a bin nascia no errado, com a mídia fora do ar.
+                pedido_de = str(params.get("projeto") or "")
+                aberto = Path(pasta.rstrip("/\\")).name
+                if pedido_de and pedido_de.casefold() != aberto.casefold():
+                    respond_error(cmd_id, f"o projeto aberto no Media Composer é {aberto}, e estes clipes são do "
+                                          f"{pedido_de}. Nada foi montado: volte ao projeto certo e peça de novo.")
+                    return
                 saidas, nomes = [], []
                 for daily in project.groups:
                     segs, _ = daily_to_avb_segments(
@@ -1076,7 +1095,8 @@ def handle_command(cmd: dict) -> None:
                 respond_error(cmd_id, "Nada para enviar (nenhuma diária com clipes).")
                 return
             respond(cmd_id, {"path": saidas[0], "paths": saidas,
-                             "count": len(saidas), "names": nomes})
+                             "count": len(saidas), "names": nomes,
+                             **({"failed": motivos} if falhas else {})})
         except (McApiError, AvbWriteError, ValueError) as e:
             respond_error(cmd_id, str(e))
         except Exception as e:

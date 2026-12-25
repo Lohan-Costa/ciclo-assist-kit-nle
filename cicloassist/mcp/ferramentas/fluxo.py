@@ -18,6 +18,9 @@ from ..registro import AMBOS, ferramenta
 
 
 def _plano_de(plano: dict | None, receita: str, parametros: dict | None) -> dict[str, Any]:
+    if plano and receita:
+        # ⛔ Os dois juntos (2026-12-24, IA-1): o cartão desenhava o plano e o que rodava era a receita.
+        raise _fluxo.PlanoInvalido("mande `plano` OU `receita`, nunca os dois: o editor aprova um só")
     if receita:
         r = _receitas.buscar(receita)
         if r is None:
@@ -48,7 +51,8 @@ def _conferir(plano: dict | None = None, receita: str = "", parametros: dict | N
         if registrada is None or registrada.previa is None or any("." in r for r in _fluxo._referencias(args)):
             continue
         try:
-            motivo = registrada.previa(**_fluxo.resolver(args, p.get("parametros") or {}, {}))
+            prontos = _fluxo.resolver(args, p.get("parametros") or {}, {})
+            motivo = _fluxo.recusa_da_rede(prontos) or registrada.previa(**prontos)
         except _fluxo.PlanoInvalido:
             continue    # o que falta aqui a conferência de estrutura já disse
         if motivo:
@@ -62,7 +66,8 @@ def _conferir(plano: dict | None = None, receita: str = "", parametros: dict | N
     if registrada is not None and registrada.conferir is not None and not any(
             "." in r for r in _fluxo._referencias(args)):
         try:
-            motivo = registrada.conferir(**_fluxo.resolver(args, p.get("parametros") or {}, {}))
+            prontos = _fluxo.resolver(args, p.get("parametros") or {}, {})
+            motivo = _fluxo.recusa_da_rede(prontos) or registrada.conferir(**prontos)
         except _fluxo.PlanoInvalido as e:
             motivo = str(e)
         if motivo:
@@ -167,10 +172,13 @@ def _conferir_continuar(acao: str = "", args: dict | None = None, **_) -> str:
     conferir=_conferir_continuar,
     nles=AMBOS,
 )
-def continuar_fluxo(acao: str = "", args: dict | None = None) -> dict:
+def continuar_fluxo(acao: str = "", args: dict | None = None, alvo: dict | None = None) -> dict:
+    # `alvo`: só o portão o põe (o passo e a tentativa que o cartão mostrou); o do modelo é descartado lá.
     f = _fluxo.em_aberto()
     if f is None:
         return {"erro": "não há fluxo parado"}
+    if alvo is not None and not _fluxo.ainda_vale(alvo):
+        return {"erro": "o fluxo andou desde este cartão; ele não vale mais. Nada foi feito"}
     try:
         _fluxo.decidir(acao, args)
     except (_fluxo.PlanoInvalido, _fluxo.FluxoOcupado, KeyError) as e:
@@ -235,10 +243,21 @@ def _texto(nome: str = "", descricao: str = "", parametros: dict | None = None, 
     return _receitas.texto_de(nome, descricao, parametros or {}, passos or [], titulo, condicoes)
 
 
+def _texto_conferido(**entrada) -> str:
+    """O arquivo da receita, relido como a janela o leria. ⛔ O que se lê tem de ser o que veio no pedido (2026-12-24,
+    IA-3): o cartão mostra o pedido, e um texto que mudasse o arquivo por dentro gravaria outros passos."""
+    texto = _texto(**entrada)
+    r = _receitas.conferir_texto(texto)
+    if r.nome != entrada.get("nome") or r.passos != (entrada.get("passos") or []) \
+            or r.parametros != {k: {"tipo": "texto", **v} for k, v in (entrada.get("parametros") or {}).items()}:
+        raise _receitas.ReceitaInvalida("algum texto muda o arquivo da receita por dentro; escreva-o em uma linha simples")
+    return texto
+
+
 def _conferir_receita(**entrada) -> str:
     """⭐ Roda ANTES do cartão: receita que não passa nunca chega ao editor para ele aprovar e ver falhar."""
     try:
-        _receitas.conferir_texto(_texto(**entrada))
+        _texto_conferido(**entrada)
     except _receitas.ReceitaInvalida as e:
         return f"A receita não passa: {e}"
     return ""
@@ -275,7 +294,8 @@ def _conferir_receita(**entrada) -> str:
 def salvar_receita(nome: str, descricao: str, parametros: dict, passos: list, titulo: str = "",
                    condicoes: str = "") -> dict:
     try:
-        destino = _receitas.salvar(_texto(nome, descricao, parametros, passos, titulo, condicoes))
+        destino = _receitas.salvar(_texto_conferido(nome=nome, descricao=descricao, parametros=parametros, passos=passos,
+                                                    titulo=titulo, condicoes=condicoes))
     except (_receitas.ReceitaInvalida, OSError) as e:
         return {"erro": str(e)}
     return {"receita": nome, "arquivo": str(destino),

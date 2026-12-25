@@ -30,6 +30,7 @@ mod arrasto_saida_win;
 mod carta;
 mod oficina;
 mod espera;
+mod fechar;
 mod registro;
 mod supervisor;
 use registro::registrar;
@@ -149,6 +150,85 @@ pub(crate) fn modulo_ativo() -> Option<(tauri::Webview, &'static str, f64)> {
     Some((wv, aba.funcao_do_arrasto(), ALTURA_DO_TOPO))
 }
 
+// ── P1 do vermelho × azul (2026-12-12): o motor na porta PROVA que é nosso ─────────────────────────────────────────
+// ⛔ Antes, "a porta atende TCP" bastava: um programa que ocupasse a 7824 (ou 7817/7823) antes do app era ADOTADO, a aba
+//    carregava a página dele e os módulos lhe mandavam o token. Agora o app manda um desafio à rota de saúde e confere
+//    `sha256(token:desafio:porta)` com o `plugin-token` (0600) — só o motor que lê esse arquivo sabe responder.
+// ⛔ A porta (V-PORTAS-1, 2026-12-24): a do socket em quem responde, a DISCADA aqui. Sem ela a prova era igual nos três
+//    motores, e o impostor na 7817 repassava o desafio ao serviço da 7824 e era adotado.
+
+/// O mesmo cálculo de `cicloassist/servico/nucleo.py`; o vetor fixo está nos testes dos dois lados.
+fn prova_esperada(token: &str, desafio: &str, porta: u16) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(format!("{token}:{desafio}:{porta}").as_bytes()))
+}
+
+/// `Some(true)` provou · `Some(false)` respondeu SEM a prova (impostor, ou um motor de antes de 24/12) · `None` não
+/// deu para saber (sem o `plugin-token` ainda, ou não respondeu a tempo): quem chama segue como antes.
+fn provou(porta: u16) -> Option<bool> {
+    let token = std::fs::read_to_string(pasta_dados()?.join("plugin-token")).ok()?.trim().to_string();
+    if token.is_empty() {
+        return None;
+    }
+    let desafio = desafio_novo();
+    let rota = if porta == 7824 { "/saude" } else { "/health" };
+    // ⛔ S6/S7 (24/12): quem responde qualquer outra coisa NÃO provou (antes virava "não sei" e a página dele era carregada),
+    //    e a prova não se guarda (valia 30 s: quem tomasse a porta nesse meio tempo passava por motor).
+    let resposta = resposta_crua(porta, &format!("{rota}?desafio={desafio}")).filter(|r| !r.is_empty())?;
+    let esperado = prova_esperada(&token, &desafio, porta);
+    let v = corpo_do_200(&resposta).and_then(|c| serde_json::from_str::<serde_json::Value>(&c).ok());
+    Some(v.as_ref().and_then(|v| v.get("prova")).and_then(|p| p.as_str()) == Some(esperado.as_str()))
+}
+
+/// Quem atende a porta respondeu e NÃO provou ser o motor do Ciclo Assist.
+pub(crate) fn impostor_na_porta(porta: u16) -> bool {
+    porta_ocupada(porta) && provou(porta) == Some(false)
+}
+
+/// 128 bits que não se repetem: o `RandomState` da stdlib (semeado pelo sistema) misturado com a hora e o pid.
+fn desafio_novo() -> String {
+    use std::collections::hash_map::RandomState;
+    use std::hash::{BuildHasher, Hasher};
+    let agora = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let parte = |sal: u64| {
+        let mut h = RandomState::new().build_hasher();
+        h.write_u128(agora);
+        h.write_u32(std::process::id());
+        h.write_u64(sal);
+        h.finish()
+    };
+    format!("{:016x}{:016x}", parte(1), parte(2))
+}
+
+/// Um GET a um motor, sem crate de HTTP (o mesmo jeito de `pedir_ao_assist`), com prazo curto. Só o corpo do 200.
+fn pedir_get(porta: u16, caminho: &str) -> Option<String> {
+    corpo_do_200(&resposta_crua(porta, caminho)?)
+}
+
+/// Tudo o que veio pelo socket, cabeçalho junto. `None`: não conectou. Vazio: conectou e não respondeu a tempo.
+fn resposta_crua(porta: u16, caminho: &str) -> Option<String> {
+    use std::io::{Read, Write};
+    use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+    use std::time::Duration;
+    let alvo = SocketAddr::from((Ipv4Addr::LOCALHOST, porta));
+    let mut s = TcpStream::connect_timeout(&alvo, Duration::from_millis(500)).ok()?;
+    let _ = s.set_read_timeout(Some(Duration::from_secs(3)));
+    let pedido = format!(
+        "GET {caminho} HTTP/1.1\r\nHost: 127.0.0.1:{porta}\r\nSec-Fetch-Site: same-origin\r\nConnection: close\r\n\r\n"
+    );
+    s.write_all(pedido.as_bytes()).ok()?;
+    let mut bruto = Vec::new();
+    let _ = s.take(1 << 20).read_to_end(&mut bruto);
+    Some(String::from_utf8_lossy(&bruto).into_owned())
+}
+
+fn corpo_do_200(texto: &str) -> Option<String> {
+    let (cabeca, corpo) = texto.split_once("\r\n\r\n")?;
+    cabeca.starts_with("HTTP/1.").then_some(())?;
+    cabeca.split_whitespace().nth(1).filter(|c| *c == "200")?;
+    Some(corpo.to_string())
+}
+
 fn porta_ocupada(porta: u16) -> bool {
     use std::net::{Ipv4Addr, SocketAddr, TcpStream};
     use std::time::Duration;
@@ -258,6 +338,39 @@ fn sem_janela(cmd: &mut Command) {
     let _ = cmd;
 }
 
+/// Nenhum trabalho em curso, dito pelo próprio serviço (`/app/trabalhos`). Resposta que não se entende = não sei = `false`.
+fn sem_trabalhos(corpo: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(corpo)
+        .ok()
+        .and_then(|v| v.get("trabalhos")?.as_array().map(|l| l.is_empty()))
+        == Some(true)
+}
+
+/// ⛔ MEDIDO (2026-12-24, Windows, pelo piloto): com o conjunto SEM JANELA no ar (o do app do Claude), o app trocava só o
+/// serviço do Assist e ADOTAVA o Sincronizar e o Conformar dele: o Conformar abria bloqueado ("este motor foi aberto sem
+/// o aplicativo") e os dois seguiam com o código de quando subiram. Aqui o conjunto inteiro sai ANTES de o app subir o
+/// dele, pelo `parar` da própria ferramenta (só encerra processo com a nossa assinatura). Com trabalho em curso, ou sem
+/// resposta, nada é encerrado e vale o caminho de antes (`subir_motor`).
+fn encerrar_o_conjunto_sem_janela() {
+    let Some((porta, _)) = Modulo::Assistir.motor() else { return };
+    if !porta_ocupada(porta) || !pedir_ao_assist("/saude").is_some_and(|c| saude_sem_janela(&c)) {
+        return;
+    }
+    if !pedir_ao_assist("/app/trabalhos").is_some_and(|c| sem_trabalhos(&c)) {
+        registrar("conjunto sem janela no ar com trabalho em curso (ou sem dizer): não encerro os motores dele");
+        return;
+    }
+    let Some(raiz) = raiz_do_assist() else { return };
+    let mut cmd = Command::new(python_do(&raiz));
+    cmd.arg(raiz.join("tools").join("servico_sem_janela.py")).arg("parar").current_dir(&raiz);
+    cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    sem_janela(&mut cmd);
+    let inicio = std::time::Instant::now();
+    let fim = cmd.status();
+    registrar(&format!("conjunto sem janela encerrado antes de subir os motores deste app: {fim:?} em {} ms",
+                       inicio.elapsed().as_millis()));
+}
+
 /// Sobe o motor do módulo — a menos que a porta já atenda (o app standalone aberto, ou a bancada): aí ele é usado
 /// como está, e não é nosso para encerrar.
 /// `religado`: o supervisor está religando um motor que caiu (não é o app abrindo). ⭐ O motor recebe
@@ -265,6 +378,38 @@ fn sem_janela(cmd: &mut Command) {
 /// caiu no meio de um turno e a conversa do editor sumiu junto — e cair não é gesto dele).
 fn subir_motor(app: &tauri::AppHandle, m: Modulo, religado: bool) -> Result<(), String> {
     let Some((porta, _)) = m.motor() else { return Ok(()) };
+    // ⛔ O serviço do Assist SEM JANELA (o do app do Claude: `tools/servico_sem_janela.py`, a ponte MCP) não sabe
+    //    reinvocar este app: o botão "Carta Aberta" caía no `window.open`, que na webview não abre nada (Mac,
+    //    2026-12-09). Adotá-lo deixava a janela muda; o app pede que ele saia e sobe o dele, que serve o MCP igual.
+    if m == Modulo::Assistir && porta_ocupada(porta) && pedir_ao_assist("/saude").is_some_and(|c| saude_sem_janela(&c)) {
+        registrar("motor do Assist: a porta 7824 é de um serviço sem janela — peço que saia e subo o deste app");
+        if pedir_saida_ao_assist() {
+            for _ in 0..40 {
+                if !porta_ocupada(porta) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+        }
+    }
+    if impostor_na_porta(porta) {
+        // ⛔ P1 (12/12): quem está na porta não provou ser o motor. Um serviço do Assist de antes da prova sai pelo
+        //    pedido de saída (o impostor não sai, e nada mais vai a ele).
+        registrar(&format!("motor de {}: a porta {porta} atende mas NÃO provou ser o Ciclo Assist", m.rotulo()));
+        if m == Modulo::Assistir && pedir_saida_ao_assist() {
+            for _ in 0..40 {
+                if !porta_ocupada(porta) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+        }
+        if impostor_na_porta(porta) {
+            // ⚠️ Pode ser um motor NOSSO de antes da atualização (a prova mudou em 24/12): a frase não acusa outro programa
+            return Err(format!("quem atende a porta {porta} não provou ser o Ciclo Assist desta versão — feche o app e abra \
+                                de novo; se repetir, reinicie o computador"));
+        }
+    }
     if porta_ocupada(porta) {
         // ⚠️ Dito no log (2026-11-07): era aqui que o supervisor "adotava" o motor de um app anterior morto à força —
         //    ele se encerra sozinho segundos depois (o `--pai` dele), e a aba ficava 15–90 s fora do ar.
@@ -387,6 +532,10 @@ fn levar_ao_painel(app: &tauri::AppHandle, m: Modulo) {
     let app = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(500));
+        if impostor_na_porta(porta) {
+            registrar(&format!("aba de {}: a porta {porta} não provou ser o Ciclo Assist — não carrego a página", m.rotulo()));
+            return;
+        }
         if let Ok(url) = format!("http://127.0.0.1:{porta}{caminho}").parse::<tauri::Url>() {
             navegar(&app, m, url);
         }
@@ -647,6 +796,9 @@ fn estado_do_topo(app: tauri::AppHandle) -> EstadoDoTopo {
 /// depois do cabeçalho. ⚠️ `Sec-Fetch-Site: same-origin` porque o porteiro do serviço só atende o painel — e este app
 /// é o dono do motor (`--app`), não uma página qualquer.
 fn pedir_ao_assist(caminho: &str) -> Option<String> {
+    if impostor_na_porta(7824) {
+        return None;                 // ⛔ P1 (12/12): o topo não lê o que um impostor diz
+    }
     use std::io::{Read, Write};
     use std::net::{Ipv4Addr, SocketAddr, TcpStream};
     use std::time::Duration;
@@ -662,6 +814,12 @@ fn pedir_ao_assist(caminho: &str) -> Option<String> {
     let texto = String::from_utf8_lossy(&bruto).into_owned();
     let (cabeca, corpo) = texto.split_once("\r\n\r\n")?;
     cabeca.starts_with("HTTP/1.1 200").then(|| corpo.to_string())
+}
+
+/// O `/saude` diz `"janela": false`: o serviço foi subido sem `--app` (sem a janela). ⚠️ Sem o campo (um serviço
+/// anterior a 2026-12-09) não se sabe, e não se derruba: adota-se, como antes.
+fn saude_sem_janela(corpo: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(corpo).ok().and_then(|v| v.get("janela")?.as_bool()) == Some(false)
 }
 
 /// O pedido de saída ao serviço do Assist (`/servico/sair`): ele solta os cadeados das bins e encerra. `true` = o
@@ -894,7 +1052,7 @@ fn sair(app: &tauri::AppHandle) {
 
 #[tauri::command]
 fn encerrar(app: tauri::AppHandle) {
-    sair(&app);
+    fechar::pedir(&app);
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -908,7 +1066,7 @@ pub fn run() {
             if tem("--fixar") || tem("--soltar") || tem("--fixar-mc") || tem("--soltar-mc") {
                 fixar(app, tem("--fixar") || tem("--fixar-mc"));
             } else if tem("--encerrar") {
-                sair(app);
+                fechar::pedir(app);
             } else if tem("--fluxos-e-agentes") {
                 // ⛔ Fora da thread da janela: criar janela nela trava no Windows (a mesma razão do `async` da engrenagem).
                 let app = app.clone();
@@ -977,8 +1135,18 @@ pub fn run() {
         .setup(|app| {
             let _ = APP.set(app.handle().clone());
             registro::iniciar(pasta_dados());
+            #[cfg(target_os = "macos")]
+            {
+                app.set_menu(fechar::menu(app.handle())?)?;
+                app.on_menu_event(|app, e| {
+                    if e.id().as_ref() == "encerrar" {
+                        fechar::pedir(app);
+                    }
+                });
+            }
             registro::vigiar_a_thread_da_janela(app.handle().clone());
             // Abrir o app É ligar os módulos. Falhar num não impede os outros: a aba dele diz o estado.
+            encerrar_o_conjunto_sem_janela();
             let mut iniciais = vec![];
             for m in Modulo::TODOS {
                 if m.motor().is_none() {
@@ -1024,7 +1192,12 @@ pub fn run() {
                 }
                 // ⚠️ Fechar a janela encerra os motores que ESTE app subiu. Os motores Python também se vigiam (`--pai`)
                 // e não morrem no meio de um trabalho: terminam e então saem.
-                tauri::WindowEvent::CloseRequested { .. } => registrar("fechar pedido (CloseRequested)"),
+                tauri::WindowEvent::CloseRequested { api, .. } => {
+                    // ⭐ (autor, 2026-12-24) com trabalho em andamento, avisa e deixa escolher (`fechar.rs`)
+                    registrar("fechar pedido (CloseRequested)");
+                    api.prevent_close();
+                    fechar::pedir(app);
+                }
                 tauri::WindowEvent::Destroyed => {
                     // as configurações não vivem sem a janela principal (e sem os motores, nada nelas responde)
                     if let Some(j) = app.get_window(ajustes::JANELA) {
@@ -1054,6 +1227,8 @@ pub fn run() {
             ajustes_inicio,
             abrir_pasta_de_dados,
             abrir_autor,
+            fechar::fechar_trabalhos,
+            fechar::fechar_escolha,
             encerrar
         ])
         .run(tauri::generate_context!())
@@ -1097,6 +1272,22 @@ mod testes {
     }
 
     #[test]
+    fn so_o_servico_que_diz_sem_janela_e_trocado() {
+        assert!(saude_sem_janela(r#"{"ok": true, "janela": false}"#));
+        assert!(!saude_sem_janela(r#"{"ok": true, "janela": true}"#));
+        assert!(!saude_sem_janela(r#"{"ok": true}"#), "um serviço antigo, sem o campo, é adotado");
+        assert!(!saude_sem_janela("não é json"));
+    }
+
+    #[test]
+    fn so_encerra_o_conjunto_sem_janela_quando_ele_diz_que_nao_trabalha() {
+        assert!(sem_trabalhos(r#"{"trabalhos": []}"#));
+        assert!(!sem_trabalhos(r#"{"trabalhos": [{"nome": "sincronizando"}]}"#));
+        assert!(!sem_trabalhos(r#"{"erro": "x"}"#), "não disse = não sei = não encerra");
+        assert!(!sem_trabalhos("não é json"));
+    }
+
+    #[test]
     fn acha_a_raiz_do_assist_e_os_motores() {
         let Some(assist) = raiz_do_assist() else { panic!("não achei a raiz do Assist") };
         assert!(assist.join("cicloassist/servico/__main__.py").is_file(), "{assist:?}");
@@ -1118,5 +1309,69 @@ mod testes {
             assert_eq!(&args[1..2], ["--pai"]);
             assert_eq!(cwd, assist);
         }
+    }
+}
+
+#[cfg(test)]
+mod prova_de_identidade {
+    //! P1 do vermelho × azul (2026-12-12): o impostor de porta não é adotado; o motor de verdade é.
+    use super::{prova_esperada, provou};
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+
+    /// Quem atende a porta de teste: o motor (prova com a porta dele), um impostor que não sabe, e um que REPASSA o desafio
+    /// a um motor de verdade de outra porta.
+    #[derive(Clone, Copy)]
+    enum Quem {
+        Motor,
+        NaoSabe,
+        /// Responde 200 com o que não é JSON.
+        Lixo,
+        Repassa(u16),
+    }
+
+    fn servidor(token: &'static str, quem: Quem) -> u16 {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let porta = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for s in l.incoming().take(4) {
+                let mut s = s.unwrap();
+                let mut linha = String::new();
+                BufReader::new(s.try_clone().unwrap()).read_line(&mut linha).unwrap();
+                let desafio = linha.split("desafio=").nth(1).and_then(|r| r.split_whitespace().next()).unwrap_or("");
+                let prova = match quem {
+                    Quem::Motor => prova_esperada(token, desafio, porta),
+                    Quem::NaoSabe | Quem::Lixo => "nao-sei".into(),
+                    Quem::Repassa(outra) => {
+                        let c = super::pedir_get(outra, &format!("/health?desafio={desafio}")).unwrap();
+                        serde_json::from_str::<serde_json::Value>(&c).unwrap()["prova"].as_str().unwrap().to_string()
+                    }
+                };
+                let corpo = if matches!(quem, Quem::Lixo) { "oi".into() } else { format!("{{\"ok\":true,\"prova\":\"{prova}\"}}") };
+                let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{corpo}", corpo.len());
+            }
+        });
+        porta
+    }
+
+    /// ⭐ O mesmo vetor de `tests/test_azul_2026_12_24_portas.py`: os dois lados calculam a mesma coisa.
+    #[test]
+    fn o_vetor_fixo_e_o_do_python() {
+        assert_eq!(prova_esperada("tok-de-teste", "00112233445566778899aabbccddeeff", 7817), "e3266e29e37547d98c2ad7a8e5ccf8e6a8c77c3afd1d564b482e63205eab62f5");
+    }
+
+    #[test]
+    fn impostor_nao_prova_e_o_motor_prova() {
+        let pasta = std::env::temp_dir().join(format!("prova-{}", std::process::id()));
+        std::fs::create_dir_all(&pasta).unwrap();
+        std::fs::write(pasta.join("plugin-token"), "tok-de-teste\n").unwrap();
+        std::env::set_var("CICLOASSIST_DADOS", &pasta);
+        assert_eq!(provou(servidor("tok-de-teste", Quem::NaoSabe)), Some(false), "o impostor respondeu sem a prova");
+        assert_eq!(provou(servidor("tok-de-teste", Quem::Lixo)), Some(false), "responder outra coisa não é dúvida, é recusa");
+        assert_eq!(provou(servidor("outro-token", Quem::Motor)), Some(false), "quem não lê o plugin-token não acerta");
+        let motor = servidor("tok-de-teste", Quem::Motor);
+        assert_eq!(provou(servidor("tok-de-teste", Quem::Repassa(motor))), Some(false), "a prova repassada é de outra porta");
+        assert_eq!(provou(motor), Some(true), "o motor de verdade prova");
+        let _ = std::fs::remove_dir_all(&pasta);
     }
 }

@@ -113,12 +113,14 @@ def selecao_pelo_nucleo(prazo: float = 30.0) -> dict:
     import urllib.error
     import urllib.request
 
-    from avid.canal_do_nucleo import ASSIST_FORA, HEADER, PORTA_DO_NUCLEO, pasta_do_ciclo
+    from avid.canal_do_nucleo import ASSIST_FORA, HEADER, NAO_PROVOU, PORTA_DO_NUCLEO, nucleo_provado, pasta_do_ciclo
 
     try:
         tok = (pasta_do_ciclo() / "plugin-token").read_text(encoding="utf-8").strip()
     except OSError:
         return {"ok": False, "aro": False, "erro": ASSIST_FORA}
+    if not nucleo_provado(tok, PORTA_DO_NUCLEO):
+        return {"ok": False, "aro": False, "erro": NAO_PROVOU.format(porta=PORTA_DO_NUCLEO)}
     req = urllib.request.Request(f"http://127.0.0.1:{PORTA_DO_NUCLEO}/nucleo/avid/aro/selecao", data=b"{}",
                                  method="POST", headers={"Content-Type": "application/json", HEADER: tok})
     try:

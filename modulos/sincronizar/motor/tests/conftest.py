@@ -621,3 +621,12 @@ def _escrever_sem_masters(caminho: Path) -> Path:
 def bin_nao_salva(tmp_path) -> Path:
     """A sequência sincronizada sem os masters — a bin com asterisco no MC."""
     return _escrever_sem_masters(tmp_path / "RECEM ENTREGUE.avb")
+
+
+@pytest.fixture(autouse=True)
+def _sem_o_mc_2021_da_maquina(monkeypatch):
+    """⛔ O `MediaComposer()` vira o adaptador do 2021 quando o MC 2021 está ABERTO nesta máquina (`avid/mc2021.py`):
+    medido em 2026-12-01, 9 testes caíram só porque o MC estava aberto. Teste não depende da máquina."""
+    from avid import mc2021
+
+    monkeypatch.setattr(mc2021, "e_o_2021", lambda: False)

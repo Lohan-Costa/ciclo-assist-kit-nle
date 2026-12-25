@@ -27,9 +27,16 @@ LEITURA = {
     ("POST", "/carta/nav/abaixo"), ("POST", "/carta/nav/arquivos"), ("POST", "/carta/nav/caminho"),
     ("POST", "/carta/nav/coluna"), ("POST", "/carta/nav/filhos"), ("POST", "/carta/nav/lista"),
     ("POST", "/carta/nav/locais"), ("POST", "/carta/tarefa"), ("POST", "/carta/tarefa/espera"),
+    ("POST", "/carta/nav/transcricao"),     # a aba Transcrição (C2, 2026-12-07)
+    ("POST", "/carta/nav/visual"), ("POST", "/carta/procurar"),   # a aba Análise visual e a busca por palavra (C3)
+    ("POST", "/carta/procurar-frase"),      # a busca por frase na imagem, pelo SigLIP do Mac (C4)
+    ("POST", "/carta/procurar-parecidos"),  # parecidos com esta imagem, sem modelo (C4.1)
 }
 
 ESCRITA = {
+    ("POST", "/carta/montar-dos-brutos"),   # o agente que monta a Carta dos brutos (C0, 2026-12-07); sem botão
+    ("POST", "/carta/preferencia"),         # "preferir convertidos / originais" (lê e grava; autor, 2026-12-10)
+    ("POST", "/carta/trazer-analise"),      # o agente traz a análise que já existe (C1, 2026-12-07); sem botão
     ("POST", "/carta/novo"), ("POST", "/carta/abrir"), ("POST", "/carta/nav/abrir"), ("POST", "/carta/mandar"),
     ("POST", "/carta/entregar"), ("POST", "/carta/anexar"), ("POST", "/carta/bin"), ("POST", "/carta/pasta"),
     ("POST", "/carta/pasta/renomear"), ("POST", "/carta/pasta/mover"), ("POST", "/carta/pasta/remover"),
@@ -69,6 +76,32 @@ def catalogo() -> list[dict]:
     return out
 
 
+def _recusa_do_caminho(corpo: dict | None) -> str:
+    """⛔ O modelo navega DENTRO das Cartas abertas (2026-12-24, IA-6): as colunas listavam qualquer pasta da máquina, sem
+    arrasto nem cartão. A janela não passa por aqui; o agente de fora (papel "externo") é o do editor, com o disco
+    dele, e perde só as pastas de configuração (IA-5)."""
+    from pathlib import Path
+
+    from ...servico import arrastados as _arrastados
+    from ...servico import config as _config
+    from .. import servidor as _servidor
+    caminho = str((corpo if isinstance(corpo, dict) else {}).get("caminho") or "").strip()
+    if not caminho:
+        return ""
+    if recusa := _arrastados.rede_nos_argumentos(caminho):
+        return recusa
+    if _arrastados.protegido(caminho):
+        return _arrastados.recusa(caminho)
+    if _servidor.papel() == "externo":
+        return ""
+    alvo = Path(caminho).resolve()
+    for raiz in _config.ler_estado().get("carta_projetos") or []:
+        if isinstance(raiz, str) and alvo.is_relative_to(Path(raiz).resolve()):
+            return ""
+    return ("só navego dentro de uma Carta que o editor abriu (as de /carta/projetos). Peça a ele para abrir o projeto "
+            "na janela da Carta.")
+
+
 def _chamar(rota: str, corpo: dict | None, permitidas: set, classe: str) -> str:
     from ...servico import http
     rota = str(rota or "").strip()
@@ -79,6 +112,9 @@ def _chamar(rota: str, corpo: dict | None, permitidas: set, classe: str) -> str:
                 "existe só pela janela (arrasto, pino, Finder, a própria página)" if any(c == rota for _m, c in SO_TELA)
                 else "não existe — carta_catalogo lista as rotas")
         return json.dumps({"ok": False, "erro": f"{rota} {onde}"}, ensure_ascii=False)
+    recusa = _recusa_do_caminho(corpo) if classe == "leitura" else ""
+    if recusa:
+        return json.dumps({"ok": False, "erro": recusa}, ensure_ascii=False)
     if alvo[0] == "GET" and corpo:
         return json.dumps({"ok": False, "erro": f"{rota} é GET: sem corpo"}, ensure_ascii=False)
     try:

@@ -30,6 +30,8 @@ def _mxf_de(pasta: Path) -> Path | None:
 def _conferir(projeto: str = "", pasta: str = "", **_) -> str:
     if not projeto.strip():
         return "Diga o nome do projeto do Resolve onde converter (o editor disse, ou o nome da diária)."
+    if de_rede := _arrastados.recusa_da_rede(pasta):      # no texto, antes de tocar no disco (2026-12-24)
+        return de_rede
     p = Path(pasta)
     if not pasta or not p.is_dir():
         return f"'{pasta}' não é uma pasta que eu alcance. Peça ao editor para arrastá-la para o chat."
@@ -47,6 +49,8 @@ def _conferir(projeto: str = "", pasta: str = "", **_) -> str:
 
 
 def _previa(pasta: str = "", **_) -> str:
+    if de_rede := _arrastados.recusa_da_rede(pasta):      # no texto, antes de tocar no disco (2026-12-24)
+        return de_rede
     p = Path(pasta)
     if not pasta or not p.is_dir():
         return f"'{pasta}' não é uma pasta que eu alcance."

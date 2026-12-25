@@ -180,7 +180,7 @@ def _set_field(block: str, tag: str, value: str) -> str:
     return block
 
 
-_META_CACHE: dict[str, tuple] = {}
+_META_CACHE = _sonda.PorArquivo()               # {caminho: (nb, fps, tc)}
 #: Arquivos cuja sondagem ESTOUROU O TEMPO (disco frio e disputado): não vão para o cache — lento
 #: não é ilegível. ⛔ Medido 2026-10-04 (PRODUCAO_B frio, 8 simultâneas): 5 ARRIRAW passaram de 60 s
 #: e eram tratados como ilegíveis. `_sondar_em_paralelo` os refaz em série.
@@ -194,8 +194,9 @@ _META_CACHE_OFFLINE: set[str] = set()
 def _media_meta(media_path: str) -> tuple:
     """(nb_frames, fps, tc_str) do arquivo via ffprobe (cacheado). tc_str = TC embutido
     'HH:MM:SS:FF' ou None. nb_frames cai p/ duração×fps se nb_frames vier ausente."""
-    if media_path in _META_CACHE:
+    if _META_CACHE.vale(media_path):
         return _META_CACHE[media_path]
+    marca = _sonda.assinatura(media_path)
     nb = fps = tc = None
     try:
         j = _sonda.ler(media_path)             # a leitura única (`media/sonda.py`)
@@ -228,7 +229,7 @@ def _media_meta(media_path: str) -> tuple:
         return (None, None, None)          # LENTO não é ilegível: sem cache (`_SONDA_LENTA`)
     except Exception:
         pass
-    _META_CACHE[media_path] = (nb, fps, tc)
+    _META_CACHE.guardar(media_path, (nb, fps, tc), marca)
     return _META_CACHE[media_path]
 
 
@@ -580,7 +581,7 @@ FORMA_ARRIRAW = os.path.join(os.path.dirname(os.path.abspath(__file__)), "formas
 FORMA_STILL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "formas_r21_still.xml")
 _EXT_STILL = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".psd", ".tga"}
 _FORMAS_NATIVAS: dict[str, str] = {}
-_FORMATO_CACHE: dict[str, dict] = {}
+_FORMATO_CACHE = _sonda.PorArquivo()
 #: codec de áudio do ffprobe → nome que o Resolve grava no campo 5 (medido no gabarito).
 _CODEC_AUDIO = {"aac": b"AAC"}
 
@@ -629,7 +630,7 @@ def _familia(caminho: str) -> str:
     return "braw" if os.path.splitext(caminho or "")[1].lower() == ".braw" else "video"
 
 
-_ARRIRAW_CACHE: dict[str, tuple[int, int] | None] = {}
+_ARRIRAW_CACHE = _sonda.PorArquivo()            # {caminho: (largura, altura) ou None}
 #: Operational Pattern OP1a no cabeçalho MXF (o gerenciado do Avid é OP-Atom: `…0d01020101 10…`).
 #: SMPTE 378: `06 0e 2b 34 04 01 01 vv 0d 01 02 01 01 01 qq 00` — `vv` = versão do registro e `qq` =
 #: os qualificadores (a ALEXA Mini do PRODUCAO_B grava 0x09). Antes só o 0x09 valia, e um ARRIRAW de
@@ -643,8 +644,9 @@ def _raster_arriraw(caminho: str) -> tuple[int, int] | None:
     raster lido dos local tags do descritor (StoredWidth 3203 / StoredHeight 3202) — o ffprobe
     dá 0×0 no ARRIRAW. Um MXF ProRes de câmera ARRI tem as duas primeiras e é decodificado
     pelo ffprobe: esse fica fora (`_formato_meta` com largura)."""
-    if caminho in _ARRIRAW_CACHE:
+    if _ARRIRAW_CACHE.vale(caminho):
         return _ARRIRAW_CACHE[caminho]
+    marca = None if _abs(caminho) in _META_CACHE_OFFLINE else _sonda.assinatura(caminho)
     r = None
     if _e_mxf(caminho) and _abs(caminho) not in _META_CACHE_OFFLINE:
         try:
@@ -663,7 +665,7 @@ def _raster_arriraw(caminho: str) -> tuple[int, int] | None:
             # disco desmontado, rede caída: NÃO guardar — um "não é ARRIRAW" no cache do serviço,
             # que fica no ar dias, valeria até reiniciar (revisão de código, 2026-10-03)
             return None
-    _ARRIRAW_CACHE[caminho] = r
+    _ARRIRAW_CACHE.guardar(caminho, r, marca)
     return r
 
 
@@ -727,8 +729,9 @@ def _braw_crop(caminho: str) -> tuple[int, int] | None:
 def _formato_meta(caminho: str) -> dict:
     """`{vtag, w, h, acodec}` do arquivo pelo ffprobe (cacheado). Vazio se offline ou falhar:
     aí fica o que a forma declara (o Resolve religa depois)."""
-    if caminho in _FORMATO_CACHE:
+    if _FORMATO_CACHE.vale(caminho):
         return _FORMATO_CACHE[caminho]
+    marca = None if _abs(caminho) in _META_CACHE_OFFLINE else _sonda.assinatura(caminho)
     meta: dict = {}
     if _abs(caminho) not in _META_CACHE_OFFLINE:
         try:
@@ -753,7 +756,7 @@ def _formato_meta(caminho: str) -> dict:
             return {}                      # LENTO não é ilegível: sem cache (`_SONDA_LENTA`)
         except Exception:
             meta = {}
-    _FORMATO_CACHE[caminho] = meta
+    _FORMATO_CACHE.guardar(caminho, meta, marca)
     return meta
 
 
@@ -1156,15 +1159,16 @@ def _empty_all_items(vec_xml: str) -> str:
 # --------------------------------------------------------------------------- #
 # Áudio (pool Sm2MpAudioClip + timeline Sm2TiAudioClip)
 # --------------------------------------------------------------------------- #
-_META_CACHE_A: dict[str, tuple] = {}
+_META_CACHE_A = _sonda.PorArquivo()
 
 
 def _audio_meta(path: str) -> tuple:
     """(media_start_seconds, duration_seconds, sample_rate, channels, duration_ts).
     Start do áudio = BWF `time_reference`(samples)/sample_rate → segundos. duration_ts =
     nº de samples (p/ o Duration do pool)."""
-    if path in _META_CACHE_A:
+    if _META_CACHE_A.vale(path):
         return _META_CACHE_A[path]
+    marca = _sonda.assinatura(path)
     sr = dur = ch = dts = None
     mst = 0.0
     try:
@@ -1191,7 +1195,7 @@ def _audio_meta(path: str) -> tuple:
         return (mst, dur, sr, ch, dts)     # LENTO não é ilegível: sem cache (`_SONDA_LENTA`)
     except Exception:
         pass
-    _META_CACHE_A[path] = (mst, dur, sr, ch, dts)
+    _META_CACHE_A.guardar(path, (mst, dur, sr, ch, dts), marca)
     return _META_CACHE_A[path]
 
 
@@ -1707,7 +1711,9 @@ def _transition_overrides(segments: list, matched: dict):
                 for j, sj in seq:
                     if sj.get("is_transition"):
                         continue
-                    if sj.get("is_gap"):
+                    if sj.get("is_gap") or (sj.get("disabled") and not sj.get("is_audio")):
+                        # o vídeo DESLIGADO não entra na timeline (abaixo): para a transição ele é vazio. Tomado por
+                        # parceiro, o plano visível era cortado no meio do dissolve (revisão de 2026-12-24)
                         return ("empty", None)
                     ini_j = _tf(sj)
                     if (ini_j + int(sj.get("duration_frames") or 0) < T_in) if antes else (ini_j > T_in + L):

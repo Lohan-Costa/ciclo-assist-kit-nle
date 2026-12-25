@@ -56,27 +56,68 @@
 
   /* "{diaria} CAMERA" com os parâmetros → "D01 CAMERA"; "{conv.pasta}" → "(a saída de conv)". */
   function preencher(valor, params) {
-    if (Array.isArray(valor)) { return valor.map(function (v) { return preencher(v, params); }).join(", "); }
-    if (valor && typeof valor === "object") { return JSON.stringify(valor); }
+    // ⛔ Lista e objeto por extenso, com os parâmetros de dentro preenchidos (2026-12-24, IA-3): um parâmetro que é
+    //   lista de objetos aparecia "[object Object]".
+    if (valor && typeof valor === "object") { return porExtenso(preenchido(valor, params)); }
     return String(valor === undefined || valor === null ? "" : valor).replace(
       /\{([a-zA-Z_][a-zA-Z0-9_]*)((?:\.[a-zA-Z0-9_]+)*)\}/g,
       function (_, raiz, resto) {
-        if (resto) { return "(a saída de " + raiz + ")"; }
-        return params && params[raiz] !== undefined ? String(params[raiz]) : "{" + raiz + "}";
+        if (resto) { return "(" + resto.slice(1) + ", a saída de " + raiz + ")"; }
+        return params && params[raiz] !== undefined ? porExtenso(params[raiz]) : "{" + raiz + "}";
       });
+  }
+
+  function preenchido(v, params) {
+    if (Array.isArray(v)) { return v.map(function (x) { return preenchido(x, params); }); }
+    if (v && typeof v === "object") {
+      var o = {};
+      Object.keys(v).forEach(function (k) { o[k] = preenchido(v[k], params); });
+      return o;
+    }
+    return typeof v === "string" ? preencher(v, params) : v;
+  }
+
+  /* `se`, `depois_de` e `volta` em português: mudam QUANDO o passo roda, e o cartão não os dizia (2026-12-24). */
+  function condicao(se) {
+    var campo = String(se.campo || "").split(".");
+    var oque = campo.slice(1).join(".") + ", a saída de " + campo[0] + ", ";
+    return oque + (se.e === "sim" ? "tiver valor" : se.e === "nao" ? "for vazio ou não" : "for igual a " + porExtenso(se.valor, true));
+  }
+  function quandoRoda(p) {
+    var partes = [];
+    if (p.depois_de) { partes.push(p.depois_de.length ? "depois de " + p.depois_de.join(" e ") : "sem esperar outro passo"); }
+    if (p.se) { partes.push("só se " + condicao(p.se)); }
+    if (p.volta) {
+      partes.push("volta a " + p.volta.para + ", até " + p.volta.teto + (p.volta.teto === 1 ? " vez" : " vezes") +
+        (p.volta.se ? ", se " + condicao(p.volta.se) : ""));
+    }
+    return partes.join("; ");
+  }
+
+  /* Um lado da troca `de → para`. ⛔ A seta DENTRO do valor vem entre aspas: senão ele escolhia o que parece o destino. */
+  function umLado(v) {
+    if (v === undefined || v === null || v === "") { return "(nada)"; }
+    var t = porExtenso(v);
+    return t.indexOf("→") >= 0 ? JSON.stringify(t) : t;
   }
 
   function linhaDoPasso(p, n, params) {
     var li = el("li", "fluxo-passo");
     var cab = el("div", "cab");
-    cab.appendChild(el("span", "op", rotuloDoPasso(p)));
+    // O id vai junto: é por ele que os outros passos citam este ("a saída de conv").
+    cab.appendChild(el("span", "op", rotuloDoPasso(p) + (p.id ? " (" + p.id + ")" : "")));
     li.appendChild(cab);
+    var quando = quandoRoda(p);
+    if (quando) { li.appendChild(el("div", "fluxo-nota", quando)); }
     var args = p.args || {};
-    var partes = Object.keys(args).map(function (k) {
-      var v = preencher(args[k], params);
-      return v ? k + ": " + v : "";
-    }).filter(Boolean);
-    if (partes.length) { li.appendChild(el("div", "prosa", partes.join(" · "))); }
+    // ⛔ Um argumento por linha, o nome e o valor em elementos separados (2026-12-24, 2ª rodada): numa linha só, um projeto
+    //   chamado "D01 · pasta: C:/CERTA" se passava pela pasta. E o vazio aparece: sumido, ninguém sabia que ele ia.
+    Object.keys(args).forEach(function (k) {
+      var campo = el("div", "campo");
+      campo.appendChild(el("span", "rot", k));
+      campo.appendChild(el("span", "", preencher(args[k], params) || "(vazio)"));
+      li.appendChild(campo);
+    });
     return li;
   }
 
@@ -93,6 +134,7 @@
     var lista = el("ol", "itens");
     (plano.passos || []).forEach(function (p, i) { lista.appendChild(linhaDoPasso(p, i, params)); });
     cartao.appendChild(lista);
+    abrirInteira(cartao, lista, (plano.passos || []).length, "passos");
     cartao.appendChild(el("div", "fluxo-nota",
       "Roda sozinho, um passo depois do outro. Pausar vale ao fim do passo em curso; Cancelar para na " +
       "hora durante o sync do Sincronizar e o conform, e ao fim do passo nos outros."));
@@ -417,16 +459,27 @@
       return;
     }
     if (c.motivo) { b.texto.appendChild(el("div", "fluxo-nota", c.motivo)); }
+    // ⛔ O que o clique TROCA, de → para (2026-12-24, IA-2): o botão dizia só "Tentar de novo".
+    var mudancas = c.mudancas || Object.keys(c.args || {}).map(function (k) { return { campo: k, para: c.args[k] }; });
+    if (mudancas.length) {
+      var lista = el("ul", "itens");
+      mudancas.forEach(function (m) {
+        lista.appendChild(el("li", "", m.campo + ": " +
+          umLado(m.de) + " → " + umLado(m.para)));
+      });
+      b.texto.appendChild(el("div", "fluxo-nota", "troca no passo:"));
+      b.texto.appendChild(lista);
+    }
     if (c.acao === "esperar" || !NOMES_DAS_ACOES[c.acao]) {
       if (tokens) { b.texto.appendChild(el("div", "fluxo-nota", tokens.slice(3))); }
       return;
     }
-    var botao = el("button", "botao compacto", NOMES_DAS_ACOES[c.acao]);
+    var botao = el("button", "botao compacto", NOMES_DAS_ACOES[c.acao] + (mudancas.length ? " com esta troca" : ""));
     botao.type = "button";
     botao.addEventListener("click", function () {
       botao.disabled = true;
       fetch("/fluxo/decidir", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ acao: c.acao, args: c.args || {} }) })
+        body: JSON.stringify({ acao: c.acao, args: c.args || {}, sobre: c.sobre }) })
         .then(function (r) { return r.json(); })
         .then(function (d) {
           if (d && d.fluxo) { pintar(d.fluxo); }

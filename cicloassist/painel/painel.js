@@ -254,6 +254,7 @@ function redesenharAConversa() {
           var vivo = bloco("ciclo assist", "de-ele");
           vivo.texto.className = "texto pensando reticencias";
           vivo.texto.textContent = "ainda respondendo (a tela foi recarregada no meio)";
+          acompanharOTurnoVivo(t.id, t.resposta ? b : null, vivo);
         }
       });
       oferecerFluxo();
@@ -264,6 +265,36 @@ function redesenharAConversa() {
       rolarParaOFim();
     })
     .catch(function () { /* sem histórico, a tela fica como sempre ficou: o aviso do fio basta */ });
+}
+
+/* ⭐ O turno que a recarga deixou para trás segue no serviço, e o fio dele (o SSE) não se refaz: a tela pergunta ao
+ * histórico até ele acabar (2026-12-24; antes o "ainda respondendo" ficava ali para sempre). `resposta` é o bloco com o
+ * que já tinha chegado (ou null) e `vivo`, o do aviso: ele sai no fim, ou passa a dizer como terminou. */
+function acompanharOTurnoVivo(id, resposta, vivo) {
+  setTimeout(function () {
+    if (vivo.raiz.parentNode !== conversaDoChat) { return; }     // o editor limpou a conversa
+    fetch("/conversa/historico", { cache: "no-store" })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        var t = ((d && d.turnos) || []).filter(function (x) { return x.id === id; })[0];
+        if (!t) { vivo.raiz.remove(); return; }
+        if (t.resposta) {
+          if (!resposta) {
+            resposta = bloco("ciclo assist", "de-ele");
+            conversaDoChat.insertBefore(resposta.raiz, vivo.raiz);
+          }
+          renderizar(resposta.texto, t.resposta);
+        }
+        if (t.estado === "correndo") { acompanharOTurnoVivo(id, resposta, vivo); return; }
+        if (t.perguntas && conversa === conversaDoChat) { mostrarPerguntas(t.perguntas); }
+        var fim = t.erro || (t.estado === "interrompido" ? "interrompido"
+          : t.estado === "caiu" ? "Este turno parou no meio: o serviço do Ciclo Assist caiu e foi religado." : "");
+        if (!fim) { vivo.raiz.remove(); return; }
+        vivo.texto.className = "texto";
+        vivo.texto.textContent = fim;
+      })
+      .catch(function () { acompanharOTurnoVivo(id, resposta, vivo); });
+  }, 2000);
 }
 
 /* ⭐ A janela travou e o registro foi guardado (2026-10-30). O dump (`logs/travamentos/`) só serve se
@@ -644,17 +675,60 @@ function caixaDeFerramentas() {
 
 var aprovacoes = {};
 
+/* ⛔⛔ Um valor por EXTENSO, em qualquer profundidade (2026-12-24, IA-3): o cartão dizia "[object Object]", e o editor
+ * aprovava os argumentos de um passo sem os ler. Texto de dentro que tenha pontuação de lista vem entre aspas, senão um
+ * nome escrito `x, rota: y` passaria por dois campos. */
+function porExtenso(v, dentro) {
+  if (Array.isArray(v)) {
+    var itens = v.map(function (x) { return porExtenso(x, true); }).join(", ");
+    return dentro || !v.length ? "[" + itens + "]" : itens;
+  }
+  if (v && typeof v === "object") {
+    var campos = Object.keys(v).map(function (k) { return k + ": " + porExtenso(v[k], true); }).join(", ");
+    return dentro || !campos ? "{" + campos + "}" : campos;
+  }
+  if (typeof v === "string") { return dentro && (v === "" || /[,:{}\[\]"\n]/.test(v)) ? JSON.stringify(v) : v; }
+  return String(v);
+}
+
+/* ⛔ O que o desenho próprio de um item NÃO mostra vem numa linha a mais: o cartão mostra tudo o que vai rodar. */
+function oResto(li, item, mostrados) {
+  var partes = Object.keys(item).filter(function (k) {
+    return mostrados.indexOf(k) < 0 && item[k] !== null && item[k] !== undefined && item[k] !== "";
+  }).map(function (k) { return k + ": " + porExtenso(item[k], true); });
+  if (partes.length) {
+    var p = document.createElement("div");
+    p.className = "prosa";
+    p.textContent = partes.join(" · ");
+    li.appendChild(p);
+  }
+  return li;
+}
+
+/* ⛔ A lista do cartão rola a partir de 300 px, e no Mac a barra de rolagem não aparece: o fim do plano sumia calado.
+ * Lista comprida diz quantos itens tem e abre inteira. */
+function abrirInteira(cartao, lista, quantos, oque) {
+  if (quantos < 5 && lista.textContent.length < 600) { return; }
+  var b = document.createElement("button");
+  b.type = "button";
+  b.className = "botao compacto";
+  b.textContent = "São " + quantos + " " + oque + ": ver a lista inteira";
+  b.addEventListener("click", function () { lista.style.maxHeight = "none"; b.hidden = true; });
+  cartao.appendChild(b);
+}
+
 /* Um item qualquer de uma lista de objetos — o caminho de qualquer ferramenta futura. */
 function itemGenerico(item) {
   var li = document.createElement("li");
+  if (!item || typeof item !== "object") { li.textContent = porExtenso(item); return li; }
   var curtos = [];
   var longos = [];
-  Object.keys(item || {}).forEach(function (ck) {
+  Object.keys(item).forEach(function (ck) {
     var cv = item[ck];
     if (cv === null || cv === undefined || cv === "") { return; }
-    var txt = String(cv);
+    var txt = ck + ": " + porExtenso(cv, true);
     // Prosa vai para a própria linha; o resto se junta numa só.
-    if (txt.length > 34) { longos.push(txt); } else { curtos.push(txt); }
+    if (txt.length > 44) { longos.push(txt); } else { curtos.push(txt); }
   });
   var cab = document.createElement("div");
   cab.className = "cab";
@@ -742,7 +816,8 @@ function corteDoPlano(item) {
     p.textContent = proc;
     li.appendChild(p);
   }
-  return li;
+  return oResto(li, item, ["take", "duracao_frames", "inicio_no_take", "porque", "fala", "confianca", "fonte"]
+    .concat(som || !item.som_frames ? ["corte_de_som", "som_frames"] : []));
 }
 
 /* ⭐ Uma edição na timeline do editor, em uma frase — é o que ele aprova.
@@ -768,7 +843,9 @@ function edicaoDoPlano(item) {
   }
   cab.textContent = frase;   // ⚠️ textContent: o nome do clipe vem do projeto do cliente
   li.appendChild(cab);
-  return li;
+  return oResto(li, item, ["tipo"].concat(item.tipo === "extrair" ? ["de", "ate"] :
+    item.tipo === "abrir_espaco" ? ["duracao_frames", "em"] :
+      ["imagem_em", "som_em", "duracao_frames", "clipe", "in_no_clipe", "em"]));
 }
 
 /* ⭐ Uma fala separada: o número do momento, o texto, e em que takes ela está.
@@ -793,7 +870,11 @@ function falaSeparada(item) {
 
   var onde = document.createElement("div");
   onde.className = "procedencia";
-  onde.textContent = takes.join(", ");
+  onde.textContent = (item.trechos || []).map(function (t) {
+    var resto = {};
+    Object.keys(t).forEach(function (k) { if (k !== "take") { resto[k] = t[k]; } });
+    return t.take + (Object.keys(resto).length ? " (" + porExtenso(resto) + ")" : "");
+  }).join(", ");
   li.appendChild(onde);
   if (item.porque) {
     var porque = document.createElement("div");
@@ -801,7 +882,7 @@ function falaSeparada(item) {
     porque.textContent = item.porque;
     li.appendChild(porque);
   }
-  return li;
+  return oResto(li, item, ["fala", "variante", "personagem", "trechos", "texto", "porque"]);
 }
 
 /* ⭐ O que ficou de FORA de uma separação de falas, com o porquê — lido ANTES de aprovar.
@@ -818,7 +899,7 @@ function deixadaDeFora(item) {
   porque.className = "porque";
   porque.textContent = item.porque || "";
   li.appendChild(porque);
-  return li;
+  return oResto(li, item, ["roteiro", "take", "porque"]);
 }
 
 /* ⭐ Uma operação de organizar o projeto do Premiere, em uma linha que se lê de uma vez:
@@ -831,19 +912,26 @@ function operacaoNoProjeto(item) {
   var porque = document.createElement("div");
   porque.className = "porque";
 
-  if (item.acao === "criar_bin") {
-    cab.textContent = "criar bin " + (item.nome || "?");
+  // ⛔ "criar_pasta" (MC) e "apagar_bin_vazia" (Premiere) caíam no fim e apareciam como "renomear" (2026-12-24).
+  var cria = item.acao === "criar_bin" || item.acao === "criar_pasta";
+  if (cria) {
+    cab.textContent = (item.acao === "criar_bin" ? "criar bin " : "criar pasta ") + (item.nome || "?");
     porque.textContent = "dentro de " + (item.dentro_de || "raiz do projeto");
   } else if (item.acao === "mover") {
     cab.textContent = "mover " + (item.item || "?");
     porque.textContent = "para " + (item.para || "raiz do projeto");
-  } else {
+  } else if (item.acao === "apagar_bin_vazia") {
+    cab.textContent = "apagar a bin vazia " + (item.item || "?");
+  } else if (item.acao === "renomear") {
     cab.textContent = "renomear " + (item.item || "?");
     porque.textContent = "para " + (item.nome || "?");
+  } else {
+    return itemGenerico(item);      // ação que este desenho não conhece: nunca com o nome de outra (2026-12-24)
   }
   li.appendChild(cab);
   li.appendChild(porque);
-  return li;
+  return oResto(li, item, ["acao"].concat(cria ? ["nome", "dentro_de"] :
+    item.acao === "mover" ? ["item", "para"] : item.acao === "renomear" ? ["item", "nome"] : ["item"]));
 }
 
 /* ⭐ As perguntas de um agente: uma caixa por pergunta (pedido do autor, 2026-11-08: uma mensagem só com todas as respostas é difícil de
@@ -982,7 +1070,9 @@ function mostrarAprovacao(dado, deAntes) {
   if (deAntes) {
     var lembrete = document.createElement("div");
     lembrete.className = "de-antes";
-    lembrete.textContent = "ficou esperando sua resposta";
+    lembrete.textContent = dado.estado === "executando" ? "você já autorizou, e está sendo feito" :
+      dado.estado === "interrompida" ? "você autorizou, e o Ciclo Assist fechou no meio" :
+      "ficou esperando sua resposta";
     cartao.appendChild(lembrete);
   }
 
@@ -991,7 +1081,8 @@ function mostrarAprovacao(dado, deAntes) {
   var chaves = Object.keys(entrada);
   if (entrada.plano && Array.isArray(entrada.plano.passos) && window.cartaoDoFluxo) {
     window.cartaoDoFluxo(cartao, entrada);
-    chaves = [];
+    // ⛔ O que vier ALÉM do plano também se lê (2026-12-24, IA-1): uma `receita` ao lado dele ficava calada.
+    chaves = chaves.filter(function (k) { return k !== "plano" && k !== "receita_de"; });
   }
   chaves.forEach(function (k) {
     var v = entrada[k];
@@ -1014,13 +1105,15 @@ function mostrarAprovacao(dado, deAntes) {
       var lista = document.createElement("ol");
       lista.className = "itens";
       v.forEach(function (item) {
-        lista.appendChild(k === "deixadas_de_fora" ? deixadaDeFora(item || {})
+        lista.appendChild(!item || typeof item !== "object" ? itemGenerico(item)
+          : k === "deixadas_de_fora" ? deixadaDeFora(item)
           : item && item.acao ? operacaoNoProjeto(item)
           : item && item.take ? corteDoPlano(item)
           : item && EDICOES[item.tipo] ? edicaoDoPlano(item)
           : item && Array.isArray(item.trechos) ? falaSeparada(item) : itemGenerico(item));
       });
       cartao.appendChild(lista);
+      abrirInteira(cartao, lista, v.length, "itens");
       return;
     }
 
@@ -1031,7 +1124,7 @@ function mostrarAprovacao(dado, deAntes) {
     rot.textContent = k;
     var val = document.createElement("span");
     // ⚠️ `textContent`: os argumentos carregam nome de bin e de arquivo do cliente.
-    val.textContent = typeof v === "string" ? v : JSON.stringify(v);
+    val.textContent = porExtenso(v);
     linha.appendChild(rot);
     linha.appendChild(val);
     cartao.appendChild(linha);
@@ -1081,15 +1174,21 @@ function mostrarAprovacao(dado, deAntes) {
 
   // ⚠️ O "Não" vem ANTES na ordem do DOM: quem navega por teclado chega nele primeiro,
   // e o gesto de menor consequência deve ser o mais fácil de alcançar.
-  acoes.appendChild(nao);
-  acoes.appendChild(sim);
+  // ⛔ Só o que ESPERA resposta tem os botões (2026-12-24): um Reload durante a ação trazia o "Pode fazer" vivo.
+  var decidida = dado.estado === "executando" || dado.estado === "interrompida";
+  if (!decidida) {
+    acoes.appendChild(nao);
+    acoes.appendChild(sim);
+  }
   cartao.appendChild(acoes);
+  if (dado.estado === "executando") { acompanharDeNovo(dado.id, cartao, acoes); }
+  if (dado.estado === "interrompida") { mostrarInterrompida(dado.id, cartao, acoes); }
 
   // ⭐⭐ "Salvar" no cartão de um plano feito na conversa (autor, 2026-11-04): quem não conhece o
   //    app não sabe que pode pedir "guarde como receita" — o botão mostra que dá. Não decide o
   //    cartão (Não / Pode fazer continuam), e o serviço guarda o plano da PENDÊNCIA, não o da página.
   //    ⚠️ Plano que já veio de uma receita (`receita_de`) não tem o que guardar: sem botão.
-  if (entrada.plano && !entrada.receita_de) {
+  if (entrada.plano && !entrada.receita_de && !decidida) {
     var salvar = document.createElement("button");
     salvar.type = "button";
     salvar.className = "salvar-receita";
@@ -1147,6 +1246,47 @@ function mostrarAprovacao(dado, deAntes) {
   aprovacoes[dado.id] = cartao;
   rolarParaOFim();
   sim.focus();
+}
+
+/* O cartão de uma ação que já corria quando a página abriu: o resultado foi para o pedido da página
+ * anterior, então aqui só se sabe quando ela ACABA (ou que o serviço caiu com ela no meio). */
+function acompanharDeNovo(id, cartao, acoes) {
+  trabalhando(acoes);
+  var parar = acompanharAcao(acoes);
+  var t = setInterval(function () {
+    fetch("/pendencias", { cache: "no-store" })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        var agora = ((d && d.pendencias) || []).filter(function (p) { return p.id === id; })[0];
+        if (agora && agora.estado === "executando") { return; }
+        clearInterval(t);
+        parar();
+        if (agora) { mostrarInterrompida(id, cartao, acoes); return; }
+        cartao.classList.add("decidida");
+        acoes.className = "veredito";
+        acoes.textContent = "terminou. Confira o resultado no programa.";
+      })
+      .catch(function () { /* o serviço pode estar religando; o próximo tique responde */ });
+  }, 2000);
+}
+
+/* Ninguém sabe se terminou: diz isso, e o único gesto é fechar o cartão. Refazer é um pedido novo. */
+function mostrarInterrompida(id, cartao, acoes) {
+  cartao.dataset.decisao = "falhou";
+  acoes.className = "veredito";
+  acoes.textContent = "✕ interrompida no meio. Confira no programa o que ficou feito antes de pedir de novo. ";
+  var fechar = document.createElement("button");
+  fechar.type = "button";
+  fechar.className = "recusar";
+  fechar.textContent = "Entendi";
+  fechar.addEventListener("click", function () {
+    fetch("/responder", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: id, permitido: false })
+    }).then(function () { cartao.remove(); }).catch(function () { /* fica na tela para tentar de novo */ });
+  });
+  acoes.appendChild(fechar);
 }
 
 /* ⚠️ "Fazendo…" não é enfeite: escrever a bin e abrir no Avid leva segundos, e um cartão
@@ -2074,7 +2214,10 @@ function filtrarPorFalante(nome) {
   procurarPorFrase();
 }
 
+var buscaVez = 0;   // (2026-12-24) a resposta lenta da busca anterior cobria a nova: só a última pinta
+
 function procurarPorFrase() {
+  var vez = ++buscaVez;
   var termos = busFrase.value.trim();
   var campos = filtrosEscolhidos();
   var temFiltro = Object.keys(campos).length > 0 || Boolean(busFalante);
@@ -2107,6 +2250,7 @@ function procurarPorFrase() {
   })
     .then(function (r) { return r.json(); })
     .then(function (d) {
+      if (vez !== buscaVez) { return; }
       busResumo.className = "bus-resumo";
       if (!d.ok) {
         // ⭐ A recusa do vocabulário JÁ diz os valores aceitos — mostrá-la inteira é o
@@ -2121,6 +2265,7 @@ function procurarPorFrase() {
       pintarAchados(d);
     })
     .catch(function (e) {
+      if (vez !== buscaVez) { return; }
       busResumo.className = "bus-resumo";
       busResumo.textContent = "";
       busRecado.textContent = "Não consegui falar com o serviço. (" + e.message + ")";
@@ -4565,11 +4710,13 @@ window.cicloArrasto = function (n) {
     if (n.fase === "soltou") { apagarRealce(); soltouDoPremiere(); }
     return;
   }
-  if (n.tipo === "bin" || n.tipo === "resolve" || n.tipo === "premiere" || n.tipo === "premiere_item") {
+  if (n.tipo === "bin" || n.tipo === "resolve" || n.tipo === "premiere" || n.tipo === "premiere_item" || n.tipo === "avid_antigo") {
     if (n.fase !== "soltou") { return; }
     apagarRealce();
     var b = bloco("problema", "de-erro");
-    b.texto.textContent = n.tipo === "bin"
+    b.texto.textContent = n.tipo === "avid_antigo"
+      ? "O arrasto deste Media Composer não disse quais clipes são, e esta janela não pede o arquivo (o Media Composer exportaria)."
+      : n.tipo === "bin"
       ? "A bin do painel lateral não viaja no arrasto — abra a bin e arraste os clipes ou a sequência de dentro dela."
       : n.tipo === "resolve"
         ? "Ainda não sei receber o que vem do Resolve. Arquivos do Explorer e clipes do Media Composer funcionam."
@@ -4630,6 +4777,7 @@ function escolherONle() {
         alvo = vivos.indexOf(escolhido) >= 0 ? escolhido : (NLE_PEDIDO || "avid");
       }
       if (alvo !== NLE && !ocupado) { trocarONle(alvo); }
+      else if (alvo !== NLE && seletor) { seletor.value = alvo; }   // a escolha fica à vista até o turno acabar
     })
     .catch(function () { /* sem serviço, o ponto do topo já diz */ });
 }
@@ -4651,7 +4799,9 @@ function trocarONle(alvo) {
     fetch("/nle", { method: "POST", headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ nle: alvo }) })
       .catch(function () { /* sem serviço, o ponto do topo já diz */ })
-      .then(function () { if (alvo !== NLE) { trocarONle(alvo); } });
+      // ⛔ No meio de uma resposta, não (2026-12-24): recarregar cortava a resposta. A escolha já está em `/nle`, e a
+      //   sondagem troca sozinha quando o turno acaba.
+      .then(function () { if (alvo !== NLE && !ocupado) { trocarONle(alvo); } });
   });
   escolherONle();
   setInterval(escolherONle, 15000);
